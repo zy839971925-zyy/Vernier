@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.LaunchedEffect
@@ -155,7 +154,7 @@ class MainActivity : ComponentActivity() {
             val effectiveStatusBarDark = if (isPhysicalNow) skyChrome.isDarkTop else isDark
             val effectiveNavBarDark = if (isPhysicalNow) skyChrome.isDarkBottom else isDark
 
-            SideEffect {
+            LaunchedEffect(effectiveStatusBarDark, effectiveNavBarDark) {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !effectiveStatusBarDark
                     isAppearanceLightNavigationBars = !effectiveNavBarDark

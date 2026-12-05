@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,7 +85,8 @@ fun MultiDayTimeTape(
     onReturnNow: () -> Unit,
     instrumentNote: String = "",
     isAlertNote: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPointerHeld: (Boolean) -> Unit = {}
 ) {
     if (slots.isEmpty()) return
     val colors = KonghouTheme.colors
@@ -101,6 +103,7 @@ fun MultiDayTimeTape(
         label = "TapeNeedleColor"
     )
     val scope = rememberCoroutineScope()
+    val pointerHeld by rememberUpdatedState(onPointerHeld)
     val currentSlot = slots.getOrElse(selectedIndex) { slots.first() }
     val isNow = selectedIndex == nowSlotIndex
     val animateLabels = motionEnabled && !controller.isEngaged
@@ -280,56 +283,66 @@ fun MultiDayTimeTape(
                         var lockedHorizontal = false
                         var originVal = controller.visualVal
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (change.isConsumed && !lockedHorizontal) break
-                            if (!change.pressed) {
-                                if (!lockedHorizontal) {
-                                    val tapTravel = (change.position - startPos).getDistance()
-                                    if (tapTravel >= touchSlopPx) break
-                                    val tapDelta = (change.position.x - size.width * 0.5f) / pitchPx
-                                    val target = (controller.visualVal + tapDelta).roundToInt()
-                                        .coerceIn(0, slots.lastIndex)
-                                    snapJob?.cancel()
-                                    snapJob = scope.launch {
-                                        controller.animateToTarget(target, motionEnabled)
+                        var pressRevision: Int? = null
+                        var handedOff = false
+                        pointerHeld(true)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed && !lockedHorizontal) break
+                                if (!change.pressed) {
+                                    if (!lockedHorizontal) {
+                                        val tapTravel = (change.position - startPos).getDistance()
+                                        val heldMs = change.uptimeMillis - down.uptimeMillis
+                                        if (tapTravel >= touchSlopPx || heldMs >= viewConfiguration.longPressTimeoutMillis) break
+                                        val tapDelta = (change.position.x - size.width * 0.5f) / pitchPx
+                                        val target = (controller.visualVal + tapDelta).roundToInt()
+                                            .coerceIn(0, slots.lastIndex)
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch {
+                                            controller.animateToTarget(target, motionEnabled)
+                                        }
+                                    } else {
+                                        val target = controller.detent
+                                        handedOff = true
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch {
+                                            controller.animateToTarget(
+                                                targetIndex = target,
+                                                motionEnabled = motionEnabled,
+                                                carryReleaseVelocity = true
+                                            )
+                                        }
                                     }
-                                } else {
-                                    val target = controller.detent
-                                    snapJob?.cancel()
-                                    snapJob = scope.launch {
-                                        controller.animateToTarget(
-                                            targetIndex = target,
-                                            motionEnabled = motionEnabled,
-                                            carryReleaseVelocity = true
-                                        )
-                                    }
+                                    change.consume()
+                                    break
                                 }
-                                change.consume()
-                                break
-                            }
 
-                            val dx = change.position.x - startPos.x
-                            val dy = change.position.y - startPos.y
-                            if (!lockedHorizontal) {
-                                if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 1.4f) {
-                                    lockedHorizontal = true
-                                    snapJob?.cancel()
-                                    controller.beginPress()
-                                    originVal = controller.visualVal
-                                } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx)) {
-                                    return@awaitEachGesture
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                if (!lockedHorizontal) {
+                                    if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 1.4f) {
+                                        lockedHorizontal = true
+                                        snapJob?.cancel()
+                                        pressRevision = controller.beginPress()
+                                        originVal = controller.visualVal
+                                    } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx)) {
+                                        return@awaitEachGesture
+                                    }
+                                }
+                                if (lockedHorizontal) {
+                                    change.consume()
+                                    val raw = originVal - dx / pitchPx
+                                    controller.updateDragRaw(raw, System.nanoTime())
+                                } else {
+                                    val settled = awaitPointerEvent(PointerEventPass.Final)
+                                    if (settled.changes.any { it.id == down.id && it.isConsumed }) break
                                 }
                             }
-                            if (lockedHorizontal) {
-                                change.consume()
-                                val raw = originVal - dx / pitchPx
-                                controller.updateDragRaw(raw, System.nanoTime())
-                            } else {
-                                val settled = awaitPointerEvent(PointerEventPass.Final)
-                                if (settled.changes.any { it.id == down.id && it.isConsumed }) break
-                            }
+                        } finally {
+                            if (!handedOff) pressRevision?.let(controller::cancelPress)
+                            pointerHeld(false)
                         }
                     }
                 }

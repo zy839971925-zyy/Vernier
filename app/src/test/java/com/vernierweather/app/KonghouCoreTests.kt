@@ -97,6 +97,25 @@ class KonghouCoreTests {
     }
 
     @Test
+    fun cancelledTapePressDoesNotEndANewerDrag() {
+        val controller = DialPhysicsController(
+            minIndex = { 0 }, maxIndex = { 48 }, nowAnchorIndex = { 6 },
+            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = {},
+            initialIndex = 8
+        )
+        val old = controller.beginPress()
+        val active = controller.beginPress()
+        controller.updateDragRaw(9.2f, 1_000_000_000L)
+        controller.cancelPress(old)
+        assertTrue(controller.isEngaged)
+        assertEquals(9.2f, controller.visualVal, 0.001f)
+
+        controller.cancelPress(active)
+        assertEquals(false, controller.isEngaged)
+        assertEquals(9f, controller.visualVal, 0.001f)
+    }
+
+    @Test
     fun wmoMapperFormatsChineseCopyCleanly() {
         assertEquals("晴间多云", WmoWeatherMapper.toChineseShortName(2, isDay = true))
         assertEquals("多云夜", WmoWeatherMapper.toChineseShortName(2, isDay = false))

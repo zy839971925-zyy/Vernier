@@ -72,13 +72,18 @@ class DialPhysicsController(
         hitBoundaryOnce = false
     }
 
-    fun beginPress() {
+    fun beginPress(): Int {
         animationRevision++
         isEngaged = true
         velocity = 0f
         lastStrokeNanos = 0L
         hitBoundaryOnce = false
         onFeedback(DialFeedbackEvent.PRESS_DOWN)
+        return animationRevision
+    }
+
+    fun cancelPress(revision: Int) {
+        if (isEngaged && revision == animationRevision) syncTo(detent)
     }
 
     fun updateDragRaw(rawValue: Float, nowNanos: Long) {

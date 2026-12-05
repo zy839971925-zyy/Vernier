@@ -53,8 +53,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import android.os.Build
-import android.view.View
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -78,6 +76,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -253,30 +252,26 @@ fun NowScreen(
         )
     }
 
-    // 带 [0.24, 0.30] 施密特迟滞的全屏天光极性判定，彻底杜绝晨昏临界线闪烁
-    val hysteresisRef = remember(bundle.city.id) { booleanArrayOf(skyFrame.isDarkSky) }
-    val liveDarkSky by remember(dialController, skyLut, usePhysicalSky, baseColors.isDark) {
-        derivedStateOf {
-            if (!usePhysicalSky) return@derivedStateOf baseColors.isDark
-            val v = dialController.visualVal.coerceIn(0f, skyLut.lastIndex.toFloat())
-            val i0 = floor(v).toInt().coerceIn(0, skyLut.lastIndex)
-            val i1 = (i0 + 1).coerceAtMost(skyLut.lastIndex)
-            val fr = v - i0
-            val lum = skyLut[i0].overallLuminance * (1f - fr) + skyLut[i1].overallLuminance * fr
-            val cur = hysteresisRef[0]
-            val next = when {
-                cur && lum > 0.30f -> false
-                !cur && lum < 0.24f -> true
-                else -> cur
-            }
-            hysteresisRef[0] = next
-            next
-        }
+    // The backdrop keeps tracking the continuous position. Freeze chrome and weather
+    // decoration until release, so crossing a luminance or weather boundary cannot flash.
+    var settledFrame by remember(dialController) { mutableStateOf(skyFrame) }
+    var settledGlyph by remember(dialController) { mutableStateOf(glyphType) }
+    var settledDark by remember(dialController, usePhysicalSky) { mutableStateOf(skyFrame.isDarkSky) }
+    var tapeHeld by remember(dialController) { mutableStateOf(false) }
+    val scrubbing = tapeHeld || dialController.isEngaged
+    val chromeFrame = if (scrubbing) settledFrame else skyFrame
+    val decorGlyph = if (scrubbing) settledGlyph else glyphType
+    val liveDarkSky = if (!usePhysicalSky) baseColors.isDark else if (scrubbing) {
+        settledDark
+    } else if (settledDark) {
+        skyFrame.overallLuminance <= 0.30f
+    } else {
+        skyFrame.overallLuminance < 0.24f
     }
 
     val atmosphericColors = atmosphericKonghouColors(
         base = baseColors,
-        skyFrame = skyFrame,
+        skyFrame = chromeFrame,
         isDarkSky = liveDarkSky
     )
     val colors = atmosphericColors
@@ -295,18 +290,23 @@ fun NowScreen(
     }
 
     SideEffect {
-        skyChrome.activeFrame = if (usePhysicalSky) skyFrame else null
+        if (!scrubbing) {
+            settledFrame = skyFrame
+            settledGlyph = glyphType
+            settledDark = liveDarkSky
+        }
+        skyChrome.activeFrame = if (usePhysicalSky) chromeFrame else null
         skyChrome.isDarkSky = liveDarkSky
-        skyChrome.isDarkTop = if (usePhysicalSky) (skyFrame.isDarkTop || liveDarkSky) else baseColors.isDark
-        skyChrome.isDarkBottom = if (usePhysicalSky) (skyFrame.isDarkBottom || liveDarkSky) else baseColors.isDark
-        skyChrome.liveFloorColor = if (usePhysicalSky) skyFrame.extendedFloorColor else Color.Transparent
+        skyChrome.isDarkTop = if (usePhysicalSky) (chromeFrame.isDarkTop || liveDarkSky) else baseColors.isDark
+        skyChrome.isDarkBottom = if (usePhysicalSky) (chromeFrame.isDarkBottom || liveDarkSky) else baseColors.isDark
+        skyChrome.liveFloorColor = if (usePhysicalSky) chromeFrame.extendedFloorColor else Color.Transparent
     }
 
     // 顶栏位于渐变的第一段。用两端中较差的对比度选字色，
     // 避免晨昏切换时在深浅字色之间插值出低对比度灰色。
     val headerInk = if (usePhysicalSky) {
-        val top = skyFrame.colorAt(0).luminance()
-        val lower = skyFrame.colorAt(1).luminance()
+        val top = chromeFrame.colorAt(0).luminance()
+        val lower = chromeFrame.colorAt(1).luminance()
         val darkContrast = (minOf(top, lower) + 0.05f) / 0.05f
         val lightContrast = 1.05f / (maxOf(top, lower) + 0.05f)
         if (darkContrast >= lightContrast) Color.Black else Color.White
@@ -387,25 +387,11 @@ fun NowScreen(
         else -> colors.ink
     }
     val ledColor by animateColorAsState(targetLedColor, if (state.preferences.motionEnabled) KonghouMotionTokens.ColorEffects else snap(), label = "LedColor")
-    val nowSubAlpha by animateFloatAsState(if (!isNow) 1f else 0f, if (state.preferences.motionEnabled) KonghouMotionTokens.FastEffects else snap(), label = "NowSubAlpha")
     val heroTempAlpha by animateFloatAsState(if (isNow) 1f else 0.86f, if (state.preferences.motionEnabled) KonghouMotionTokens.FastEffects else snap(), label = "HeroAlpha")
 
     val returnNowAction: () -> Unit = {
         scope.launch {
             dialController.animateToTarget(bundle.nowSlotIndex, state.preferences.motionEnabled)
-        }
-    }
-
-    val needsHighRefresh by remember(scrollState, dialController) {
-        derivedStateOf { scrollState.isScrollInProgress || dialController.isEngaged }
-    }
-    DisposableEffect(view, needsHighRefresh, state.preferences.motionEnabled) {
-        if (Build.VERSION.SDK_INT >= 35 && needsHighRefresh && state.preferences.motionEnabled) {
-            val previous = view.requestedFrameRate
-            view.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            onDispose { view.requestedFrameRate = previous }
-        } else {
-            onDispose { }
         }
     }
 
@@ -445,12 +431,12 @@ fun NowScreen(
 
             if (usePhysicalSky) {
                 LiveWeatherAtmosphereLayer(
-                    glyphType = glyphType,
+                    glyphType = decorGlyph,
                     windSpeedKmh = activeSlot.windSpeedKmh.toFloat(),
-                    isDarkSky = skyFrame.isDarkTop,
-                    isTwilight = skyFrame.isTwilight,
+                    isDarkSky = chromeFrame.isDarkTop,
+                    isTwilight = chromeFrame.isTwilight,
                     motionEnabled = state.preferences.motionEnabled && state.preferences.ambientMotionEnabled,
-                    pauseMotion = !isForeground || !animateBackdrop || dialController.isEngaged,
+                    pauseMotion = !isForeground || !animateBackdrop || scrubbing,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -550,31 +536,32 @@ fun NowScreen(
                                 Text(text = name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = headerInk)
                             }
                         }
-                        if (!isNow) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(
-                                        if (colors.isPhysicalSky) Color.White.copy(alpha = if (colors.isDark) 0.05f else 0.14f)
-                                        else colors.stripWell.copy(alpha = 0.65f)
-                                    )
-                                    .border(
-                                        0.5.dp,
-                                        if (colors.isPhysicalSky) Color.White.copy(alpha = 0.14f)
-                                        else colors.hairline,
-                                        RoundedCornerShape(99.dp)
-                                    )
-                                    .clickable(onClick = returnNowAction)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "↺ 此刻 ${nowTempDisplay}° $nowWeatherName",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = headerInk.copy(alpha = 0.88f)
+                        // Keep the vertical footprint when the selection passes the live anchor.
+                        Box(
+                            modifier = Modifier
+                                .graphicsLayer { alpha = if (isNow) 0f else 1f }
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (colors.isPhysicalSky) Color.White.copy(alpha = if (colors.isDark) 0.05f else 0.14f)
+                                    else colors.stripWell.copy(alpha = 0.65f)
                                 )
-                            }
+                                .border(
+                                    0.5.dp,
+                                    if (colors.isPhysicalSky) Color.White.copy(alpha = 0.14f)
+                                    else colors.hairline,
+                                    RoundedCornerShape(99.dp)
+                                )
+                                .then(if (isNow) Modifier.clearAndSetSemantics { }
+                                    else Modifier.clickable(onClick = returnNowAction))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "↺ 此刻 ${nowTempDisplay}° $nowWeatherName",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = headerInk.copy(alpha = 0.88f)
+                            )
                         }
                     }
 
@@ -644,7 +631,7 @@ fun NowScreen(
                             ),
                             flowDir = state.flowDir,
                             motionEnabled = state.preferences.motionEnabled,
-                            pauseMotion = !animateBackdrop,
+                            pauseMotion = !animateBackdrop || (tapeHeld && !dialController.isEngaged),
                             isScrubbing = dialController.isEngaged
                         )
                     }
@@ -724,6 +711,7 @@ fun NowScreen(
                             controller = dialController,
                             motionEnabled = state.preferences.motionEnabled,
                             onReturnNow = returnNowAction,
+                            onPointerHeld = { tapeHeld = it },
                             instrumentNote = instrumentNote,
                             isAlertNote = isAlertNote
                         )
