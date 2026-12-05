@@ -25,9 +25,14 @@ jobs:
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Build and run unit tests
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest
+        run: ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
           name: vernier-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vernier-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
