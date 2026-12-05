@@ -6,11 +6,11 @@
 
 机械拨盘 · 点阵天气图案 · 随时间变化的天空
 
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7">下载 v6.0.7</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8">下载 v6.0.8</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk">直接下载 APK</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk">直接下载 Android APK（Debug）</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa">直接下载 IPA</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa">直接下载 IPA（unsigned）</a>
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/tree/ios">iOS 分支</a>
 ·
@@ -47,22 +47,22 @@ Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分�
 
 |  | Android | iOS |
 | --- | --- | --- |
-| **当前版本** | 6.0.7（`6.0.7-Vernier`，`versionCode 18`） | 1.0（build 1，`ios` 分支） |
+| **当前版本** | 6.0.8（`6.0.8-Vernier`，`versionCode 19`） | 1.1.0（build 2，`ios` 分支） |
 | **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
 | **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
 | **源码分支** | `main` | `ios` |
-| **安装包** | [Vernier-6.0.7-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | [Vernier-6.0.7-ios.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa) |
-| **签名状态** | 已签名，可覆盖安装 | **unsigned，不能直接真机安装** |
-| **Release 页** | [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) | 同一 Release，见 iOS 一节 |
+| **安装包** | 本 Release：[Vernier-6.0.8-debug.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk)（可装） / [Vernier-6.0.8-release-unsigned.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-release-unsigned.apk)（未签名，需补原证书重签）；上版 [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | [Vernier-6.0.8-ios-1.1.0.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa) |
+| **签名状态** | Debug 包已签名可装；release 包 **unsigned，需用 v6.0.7 同一发布证书（8458b0ea…）重签后才能覆盖安装** | **unsigned，不能直接真机安装** |
+| **Release 页** | [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8) | [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8)，见 iOS 一节 |
 
 **Android**：下载后用 Android 文件管理器打开 APK，按系统提示允许当前来源安装。安装后可手动搜索城市，也可使用系统定位。
 
 > **Android 校验与升级**
 >
-> 同一 Release 内的 `SHA256SUMS` 可用于核对下载完整性（APK 与 IPA 两行）。
-> 与旧版 6.0.6，使用同一签名，直接覆盖安装即可升级。
+> 同一 Release 内的 `SHA256SUMS` 可用于核对下载完整性（两个 APK 与 IPA 共三行）。
+> 本次 release 包尚未用原发布证书签名，v6.0.7 可覆盖安装的已签名包仍在 [v6.0.7 Release](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7)；补齐原 keystore（`scripts/sign-release.sh`）并以指纹 8458b0ea… 核验后，本页 release 包才能覆盖安装。
 
-**iOS**：`Vernier-6.0.7-ios.ipa` 由 GitHub Actions（run 47505640892）在 `ios` 分支用 Xcode 26.4.1 构建，包内无 `_CodeSignature`。要装到真机，需要先按下面「iOS 源码构建」补上 Apple 签名 secrets，再重跑 workflow 导出签名版 IPA；模拟器构建产物不能作为真机 IPA 分发。
+**iOS**：`Vernier-6.0.8-ios-1.1.0.ipa` 由 GitHub Actions（run 47508187730）在 `ios` 分支用 Xcode 26.4.1 构建，包内无 `_CodeSignature`。要装到真机，需要先按下面「iOS 源码构建」补上 Apple 签名 secrets，再重跑 workflow 导出签名版 IPA；模拟器构建产物不能作为真机 IPA 分发。
 
 ---
 
@@ -146,6 +146,6 @@ GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner �
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) &nbsp;|&nbsp; APK · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) &nbsp;|&nbsp; IPA（unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8) &nbsp;|&nbsp; Android APK（Debug） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk) &nbsp;|&nbsp; IPA（unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa) &nbsp;|&nbsp; 上版签名 APK · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
 
 </div>
