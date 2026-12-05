@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN" data-bg="sky">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vernier v6.0 — 20-Icon Precision Asset Catalog</title>
+<style>
+:root {
+  --bg: linear-gradient(165deg, #1E3A5F 0%, #3B6998 48%, #7FA8CC 100%);
+  --ink: #F6F8FC;
+  --sub: rgba(214,224,238,0.82);
+  --hairline: rgba(255,255,255,0.16);
+  --hover: rgba(255,255,255,0.10);
+  --sig: #FF5A36;
+  --icon-size: 24px;
+}
+html[data-bg="paper"] {
+  --bg: #F8F8F8;
+  --ink: #1D1D1D;
+  --sub: #5A5A5A;
+  --hairline: rgba(20,20,20,0.14);
+  --hover: rgba(20,20,20,0.05);
+  --sig: #D9462F;
+}
+html[data-bg="noir"] {
+  --bg: #0B0B0C;
+  --ink: #E8E8EA;
+  --sub: #9A9AA0;
+  --hairline: rgba(255,255,255,0.14);
+  --hover: rgba(255,255,255,0.07);
+  --sig: #FF5A36;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  transition: background 240ms ease, color 180ms ease;
+  padding: 32px 24px 64px;
+}
+.wrap { max-width: 980px; margin: 0 auto; }
+header {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px;
+  padding-bottom: 18px; border-bottom: 0.5px solid var(--hairline);
+}
+h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.meta { font-size: 12px; color: var(--sub); margin-top: 4px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.seg {
+  display: inline-flex; border: 0.5px solid var(--hairline); border-radius: 99px; padding: 2px; gap: 2px;
+}
+.seg button {
+  border: none; background: transparent; color: var(--sub); font-size: 12px; font-weight: 500;
+  padding: 5px 12px; border-radius: 99px; cursor: pointer; transition: all 140ms ease;
+}
+.seg button.active { background: var(--ink); color: #0B0B0C; }
+html[data-bg="paper"] .seg button.active { color: #F8F8F8; }
+h2 {
+  margin: 28px 0 12px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--sub); font-weight: 600;
+}
+.grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  border-top: 0.5px solid var(--hairline); border-left: 0.5px solid var(--hairline);
+}
+.cell {
+  border-right: 0.5px solid var(--hairline); border-bottom: 0.5px solid var(--hairline);
+  padding: 20px 12px 14px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  cursor: pointer; transition: background 140ms ease; text-align: center;
+}
+.cell:hover { background: var(--hover); }
+.glyph-box {
+  height: 52px; display: grid; place-items: center;
+}
+.glyph-box svg {
+  width: var(--icon-size); height: var(--icon-size);
+  transition: width 160ms ease, height 160ms ease;
+}
+.accent-on .glyph-box svg .sig { stroke: var(--sig); }
+.accent-on .glyph-box svg circle.sig[fill="currentColor"] { fill: var(--sig); stroke: none; }
+.id { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; font-weight: 600; }
+.zh { font-size: 11px; color: var(--sub); }
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: var(--ink); color: #0B0B0C; font-size: 12px; font-weight: 600;
+  padding: 8px 16px; border-radius: 99px; opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+}
+html[data-bg="paper"] .toast { color: #F8F8F8; }
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body class="accent-on">
+<div class="wrap">
+  <header>
+    <div>
+      <h1>VERNIER v6.0 — Precision Icon Specimen</h1>
+      <div class="meta">20 Bespoke Vectors · 24×24 Grid · 1.5px Uniform Stroke · Zero Emojis · Click any cell to copy SVG</div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="bgSeg">
+        <button class="active" data-bg="sky">Physical Sky</button>
+        <button data-bg="paper">Paper Light</button>
+        <button data-bg="noir">Noir Dark</button>
+      </div>
+      <div class="seg" id="sizeSeg">
+        <button data-size="16px">16px</button>
+        <button class="active" data-size="24px">24px</button>
+        <button data-size="48px">48px</button>
+      </div>
+      <div class="seg" id="accentSeg">
+        <button class="active" data-acc="on">Signal Accent</button>
+        <button data-acc="off">Pure Mono</button>
+      </div>
+    </div>
+  </header>
+  <h2>01 / Weather States (12)</h2>
+  <div class="grid" id="weatherGrid"></div>
+  <h2>02 / Instrument UI &amp; Advice Micro-Icons (8)</h2>
+  <div class="grid" id="uiGrid"></div>
+</div>
+<div class="toast" id="toast">Copied SVG</div>
+<script>
+const ITEMS = [{"id": "clear-day", "category": "weather", "labelZh": "晴朗", "labelEn": "Clear Day", "wmo": [0, 1], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle class=\"sig\" cx=\"12\" cy=\"12\" r=\"4.2\"/><path class=\"sig\" d=\"M12 2.8V5.1M12 18.9V21.2M2.8 12H5.1M18.9 12H21.2M5.5 5.5L7.1 7.1M16.9 16.9L18.5 18.5M18.5 5.5L16.9 7.1M7.1 16.9L5.5 18.5\"/></svg>"}, {"id": "partly-cloudy-day", "category": "weather", "labelZh": "晴间多云", "labelEn": "Partly Cloudy Day", "wmo": [2], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"sig\" d=\"M14.2 9.2A2.9 2.9 0 1 1 19.3 10.6\"/><path class=\"sig\" d=\"M16.5 3.4V4.8M20.6 5.4L19.6 6.4M21.8 9.2H20.4\"/><path d=\"M6.8 17.6H16.8A3.0 3.0 0 0 0 17.2 11.7A4.6 4.6 0 0 0 8.5 10.8A3.4 3.4 0 0 0 6.8 17.6Z\"/></svg>"}, {"id": "overcast", "category": "weather", "labelZh": "阴天", "labelEn": "Overcast", "wmo": [3], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 16.8H17.2A3.2 3.2 0 0 0 17.6 10.5A4.9 4.9 0 0 0 8.3 9.5A3.7 3.7 0 0 0 6.6 16.8Z\"/></svg>"}, {"id": "fog-haze", "category": "weather", "labelZh": "雾霾", "labelEn": "Fog & Haze", "wmo": [45, 48], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.2 8.2H15.8M7.8 12.2H19.8M5.2 16.2H14.8\"/><circle class=\"sig\" cx=\"18.2\" cy=\"16.2\" r=\"0.8\" fill=\"currentColor\" stroke=\"none\"/></svg>"}, {"id": "light-rain", "category": "weather", "labelZh": "小雨", "labelEn": "Light Rain", "wmo": [51, 53, 55, 61, 80], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 14.4H17.2A3.1 3.1 0 0 0 17.6 8.3A4.8 4.8 0 0 0 8.4 7.3A3.6 3.6 0 0 0 6.6 14.4Z\"/><path class=\"sig\" d=\"M9.6 17.0L8.5 20.1M14.6 17.0L13.5 20.1\"/></svg>"}, {"id": "heavy-rain", "category": "weather", "labelZh": "中到大雨", "labelEn": "Heavy Rain", "wmo": [63, 65, 81, 82], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 14.0H17.2A3.1 3.1 0 0 0 17.6 7.9A4.8 4.8 0 0 0 8.4 6.9A3.6 3.6 0 0 0 6.6 14.0Z\"/><path class=\"sig\" d=\"M8.0 16.5L6.5 20.8M12.2 16.5L10.7 20.8M16.4 16.5L14.9 20.8\"/></svg>"}, {"id": "thunderstorm", "category": "weather", "labelZh": "雷阵雨", "labelEn": "Thunderstorm", "wmo": [95, 96, 99], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 13.8H17.2A3.1 3.1 0 0 0 17.6 7.7A4.8 4.8 0 0 0 8.4 6.7A3.6 3.6 0 0 0 6.6 13.8Z\"/><path class=\"sig\" d=\"M12.8 14.6L10.1 18.2H13.1L10.9 21.8\"/></svg>"}, {"id": "snow", "category": "weather", "labelZh": "降雪", "labelEn": "Snow", "wmo": [71, 73, 75, 77, 85, 86], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 14.2H17.2A3.1 3.1 0 0 0 17.6 8.1A4.8 4.8 0 0 0 8.4 7.1A3.6 3.6 0 0 0 6.6 14.2Z\"/><circle class=\"sig\" cx=\"8.2\" cy=\"17.8\" r=\"1.1\" fill=\"currentColor\" stroke=\"none\"/><circle class=\"sig\" cx=\"12.0\" cy=\"20.2\" r=\"1.1\" fill=\"currentColor\" stroke=\"none\"/><circle class=\"sig\" cx=\"15.8\" cy=\"17.8\" r=\"1.1\" fill=\"currentColor\" stroke=\"none\"/></svg>"}, {"id": "sleet", "category": "weather", "labelZh": "雨夹雪", "labelEn": "Sleet", "wmo": [56, 57, 66, 67], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6.6 14.2H17.2A3.1 3.1 0 0 0 17.6 8.1A4.8 4.8 0 0 0 8.4 7.1A3.6 3.6 0 0 0 6.6 14.2Z\"/><path class=\"sig\" d=\"M9.4 16.8L8.2 20.1\"/><circle class=\"sig\" cx=\"14.8\" cy=\"18.6\" r=\"1.15\" fill=\"currentColor\" stroke=\"none\"/></svg>"}, {"id": "windy-dust", "category": "weather", "labelZh": "大风扬沙", "labelEn": "Windy & Dust", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3.5 8.5H15.2A2.2 2.2 0 1 0 13.6 4.8\"/><path d=\"M3.5 12.5H18.4A2.2 2.2 0 1 1 16.8 16.2\"/><path class=\"sig\" d=\"M6.2 16.5H12.4\"/></svg>"}, {"id": "clear-night", "category": "weather", "labelZh": "晴夜", "labelEn": "Clear Night", "wmo": [0, 1], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"sig\" d=\"M18.4 14.8C14.6 16.2 9.9 13.6 9.4 5.6C5.3 7.2 3.9 12.2 6.3 16.1C8.7 20.0 14.3 20.1 18.4 14.8Z\"/></svg>"}, {"id": "cloudy-night", "category": "weather", "labelZh": "多云夜", "labelEn": "Cloudy Night", "wmo": [2], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"sig\" d=\"M19.8 9.6C17.7 10.2 15.4 8.8 15.4 5.2C13.8 6.2 13.6 8.8 15.2 10.2C16.6 11.4 18.6 11.0 19.8 9.6Z\"/><path d=\"M6.6 17.8H16.8A3.0 3.0 0 0 0 17.2 11.9A4.6 4.6 0 0 0 8.5 11.0A3.4 3.4 0 0 0 6.6 17.8Z\"/></svg>"}, {"id": "adv-dress", "category": "ui", "labelZh": "穿衣指数", "labelEn": "Dress Advice", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8.5 4.8L5.2 7.2L6.8 10.2L8.4 9.2V19.2H15.6V9.2L17.2 10.2L18.8 7.2L15.5 4.8\"/><path class=\"sig\" d=\"M9.6 4.8A2.4 2.4 0 0 0 14.4 4.8\"/></svg>"}, {"id": "adv-umbrella", "category": "ui", "labelZh": "带伞建议", "labelEn": "Umbrella Advice", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.2 12.2A7.8 7.8 0 0 1 19.8 12.2Z\"/><path class=\"sig\" d=\"M12 4.4V3.2M12 12.2V18.2A1.9 1.9 0 0 1 8.2 18.2\"/></svg>"}, {"id": "adv-uv", "category": "ui", "labelZh": "防晒紫外", "labelEn": "UV Index", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"sig\" d=\"M7.5 14.8A4.5 4.5 0 0 1 16.5 14.8\"/><path d=\"M4.2 17.6H19.8M12 5.4V7.2M6.4 8.2L7.7 9.5M17.6 8.2L16.3 9.5\"/></svg>"}, {"id": "adv-aqi", "category": "ui", "labelZh": "空气质量", "labelEn": "Air Quality", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.2 9.2H14.6A2.0 2.0 0 1 0 13.1 5.9\"/><path d=\"M4.2 13.2H17.6A2.0 2.0 0 1 1 16.1 16.5\"/><circle class=\"sig\" cx=\"7.4\" cy=\"17.2\" r=\"1.0\" fill=\"currentColor\" stroke=\"none\"/></svg>"}, {"id": "tab-now", "category": "ui", "labelZh": "此刻天气", "labelEn": "Tab: Now", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle class=\"sig\" cx=\"12\" cy=\"12\" r=\"4.5\"/><path d=\"M12 3.2V5.2M12 18.8V20.8M3.2 12H5.2M18.8 12H20.8M5.8 5.8L7.2 7.2M16.8 16.8L18.2 18.2M18.2 5.8L16.8 7.2M7.2 16.8L5.8 18.2\"/></svg>"}, {"id": "tab-radar", "category": "ui", "labelZh": "雷达降水", "labelEn": "Tab: Radar", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10.5 4.2S4.6 11.4 4.6 14.8a5.9 5.9 0 0 0 11.8 0c0-3.4-5.9-10.6-5.9-10.6Z\"/><path class=\"sig\" d=\"M15.2 5.2a6.5 6.5 0 0 1 4.2 5.4\"/></svg>"}, {"id": "tab-cities", "category": "ui", "labelZh": "城市管理", "labelEn": "Tab: Cities", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path fill-rule=\"evenodd\" d=\"M12 21s6.2-5.9 6.2-10.8a6.2 6.2 0 1 0-12.4 0C5.8 15.1 12 21 12 21ZM12 12.4a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4Z\"/></svg>"}, {"id": "action-return-now", "category": "ui", "labelZh": "返回此刻", "labelEn": "Return to Now", "wmo": [], "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5.4 10.6A6.8 6.8 0 1 1 6.4 15.8\"/><path d=\"M5.4 6.2V10.6H9.8\"/><circle class=\"sig\" cx=\"12\" cy=\"12\" r=\"1.4\" fill=\"currentColor\" stroke=\"none\"/></svg>"}];
+const toast = document.getElementById('toast');
+let toastTimer;
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 1400);
+}
+function renderGrid(cat, targetId) {
+  const el = document.getElementById(targetId);
+  el.innerHTML = ITEMS.filter(x => x.category === cat).map(x => `
+    <div class="cell" data-id="${x.id}" title="Click to copy SVG">
+      <div class="glyph-box">${x.svg}</div>
+      <div class="id">${x.id}</div>
+      <div class="zh">${x.labelZh} · ${x.labelEn}</div>
+    </div>
+  `).join('');
+  el.querySelectorAll('.cell').forEach(cell => {
+    cell.onclick = () => {
+      const item = ITEMS.find(i => i.id === cell.dataset.id);
+      if (!item) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(item.svg).then(() => showToast('Copied ' + item.id + '.svg'));
+      } else {
+        showToast(item.id + '.svg');
+      }
+    };
+  });
+}
+renderGrid('weather', 'weatherGrid');
+renderGrid('ui', 'uiGrid');
+document.querySelectorAll('#bgSeg button').forEach(b => b.onclick = () => {
+  document.documentElement.setAttribute('data-bg', b.dataset.bg);
+  document.querySelectorAll('#bgSeg button').forEach(x => x.classList.toggle('active', x === b));
+});
+document.querySelectorAll('#sizeSeg button').forEach(b => b.onclick = () => {
+  document.documentElement.style.setProperty('--icon-size', b.dataset.size);
+  document.querySelectorAll('#sizeSeg button').forEach(x => x.classList.toggle('active', x === b));
+});
+document.querySelectorAll('#accentSeg button').forEach(b => b.onclick = () => {
+  document.body.classList.toggle('accent-on', b.dataset.acc === 'on');
+  document.querySelectorAll('#accentSeg button').forEach(x => x.classList.toggle('active', x === b));
+});
+</script>
+</body>
+</html>

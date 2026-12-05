@@ -1,0 +1,18 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+*.jks
+*.keystore
+*.p12
+captures/
+
+# Local credentials and detached signatures
+.env
+.env.*
+*.idsig
+key.properties
+*.pem
+release/*.apk
+release/SHA256SUMS

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vernier</string>
+    <string name="app_brand_caps">VERNIER</string>
+    <string name="app_nameplate">VERNIER · METEOROLOGICAL INSTRUMENT</string>
+    <string name="widget_matrix_label">Vernier Matrix</string>
+    <string name="widget_hourly_label">Vernier Strip</string>
+</resources>

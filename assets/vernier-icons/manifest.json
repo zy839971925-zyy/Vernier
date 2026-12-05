@@ -1,0 +1,236 @@
+{
+  "name": "Vernier Precision Icon Library",
+  "version": "6.0.0",
+  "spec": {
+    "viewBox": "0 0 24 24",
+    "strokeWidth": 1.5,
+    "strokeLinecap": "round",
+    "strokeLinejoin": "round",
+    "colorModel": "monochrome currentColor + .sig signal accent",
+    "totalIcons": 20
+  },
+  "categories": {
+    "weather": [
+      {
+        "id": "clear-day",
+        "symbolId": "vernier-clear-day",
+        "glyph": "CLEAR_DAY",
+        "labelZh": "晴朗",
+        "labelEn": "Clear Day",
+        "wmoCodes": [
+          0,
+          1
+        ],
+        "svgPath": "weather/clear-day.svg",
+        "androidDrawable": "ic_vernier_clear_day.xml"
+      },
+      {
+        "id": "partly-cloudy-day",
+        "symbolId": "vernier-partly-cloudy-day",
+        "glyph": "PARTLY_CLOUDY_DAY",
+        "labelZh": "晴间多云",
+        "labelEn": "Partly Cloudy Day",
+        "wmoCodes": [
+          2
+        ],
+        "svgPath": "weather/partly-cloudy-day.svg",
+        "androidDrawable": "ic_vernier_partly_cloudy_day.xml"
+      },
+      {
+        "id": "overcast",
+        "symbolId": "vernier-overcast",
+        "glyph": "OVERCAST",
+        "labelZh": "阴天",
+        "labelEn": "Overcast",
+        "wmoCodes": [
+          3
+        ],
+        "svgPath": "weather/overcast.svg",
+        "androidDrawable": "ic_vernier_overcast.xml"
+      },
+      {
+        "id": "fog-haze",
+        "symbolId": "vernier-fog-haze",
+        "glyph": "FOG_HAZE",
+        "labelZh": "雾霾",
+        "labelEn": "Fog & Haze",
+        "wmoCodes": [
+          45,
+          48
+        ],
+        "svgPath": "weather/fog-haze.svg",
+        "androidDrawable": "ic_vernier_fog_haze.xml"
+      },
+      {
+        "id": "light-rain",
+        "symbolId": "vernier-light-rain",
+        "glyph": "LIGHT_RAIN",
+        "labelZh": "小雨",
+        "labelEn": "Light Rain",
+        "wmoCodes": [
+          51,
+          53,
+          55,
+          61,
+          80
+        ],
+        "svgPath": "weather/light-rain.svg",
+        "androidDrawable": "ic_vernier_light_rain.xml"
+      },
+      {
+        "id": "heavy-rain",
+        "symbolId": "vernier-heavy-rain",
+        "glyph": "HEAVY_RAIN",
+        "labelZh": "中到大雨",
+        "labelEn": "Heavy Rain",
+        "wmoCodes": [
+          63,
+          65,
+          81,
+          82
+        ],
+        "svgPath": "weather/heavy-rain.svg",
+        "androidDrawable": "ic_vernier_heavy_rain.xml"
+      },
+      {
+        "id": "thunderstorm",
+        "symbolId": "vernier-thunderstorm",
+        "glyph": "THUNDERSTORM",
+        "labelZh": "雷阵雨",
+        "labelEn": "Thunderstorm",
+        "wmoCodes": [
+          95,
+          96,
+          99
+        ],
+        "svgPath": "weather/thunderstorm.svg",
+        "androidDrawable": "ic_vernier_thunderstorm.xml"
+      },
+      {
+        "id": "snow",
+        "symbolId": "vernier-snow",
+        "glyph": "SNOW",
+        "labelZh": "降雪",
+        "labelEn": "Snow",
+        "wmoCodes": [
+          71,
+          73,
+          75,
+          77,
+          85,
+          86
+        ],
+        "svgPath": "weather/snow.svg",
+        "androidDrawable": "ic_vernier_snow.xml"
+      },
+      {
+        "id": "sleet",
+        "symbolId": "vernier-sleet",
+        "glyph": "SLEET",
+        "labelZh": "雨夹雪",
+        "labelEn": "Sleet",
+        "wmoCodes": [
+          56,
+          57,
+          66,
+          67
+        ],
+        "svgPath": "weather/sleet.svg",
+        "androidDrawable": "ic_vernier_sleet.xml"
+      },
+      {
+        "id": "windy-dust",
+        "symbolId": "vernier-windy-dust",
+        "glyph": "WINDY_DUST",
+        "labelZh": "大风扬沙",
+        "labelEn": "Windy & Dust",
+        "wmoCodes": [],
+        "svgPath": "weather/windy-dust.svg",
+        "androidDrawable": "ic_vernier_windy_dust.xml"
+      },
+      {
+        "id": "clear-night",
+        "symbolId": "vernier-clear-night",
+        "glyph": "CLEAR_NIGHT",
+        "labelZh": "晴夜",
+        "labelEn": "Clear Night",
+        "wmoCodes": [
+          0,
+          1
+        ],
+        "svgPath": "weather/clear-night.svg",
+        "androidDrawable": "ic_vernier_clear_night.xml"
+      },
+      {
+        "id": "cloudy-night",
+        "symbolId": "vernier-cloudy-night",
+        "glyph": "CLOUDY_NIGHT",
+        "labelZh": "多云夜",
+        "labelEn": "Cloudy Night",
+        "wmoCodes": [
+          2
+        ],
+        "svgPath": "weather/cloudy-night.svg",
+        "androidDrawable": "ic_vernier_cloudy_night.xml"
+      }
+    ],
+    "ui": [
+      {
+        "id": "adv-dress",
+        "symbolId": "vernier-adv-dress",
+        "labelZh": "穿衣指数",
+        "labelEn": "Dress Advice",
+        "svgPath": "ui/adv-dress.svg"
+      },
+      {
+        "id": "adv-umbrella",
+        "symbolId": "vernier-adv-umbrella",
+        "labelZh": "带伞建议",
+        "labelEn": "Umbrella Advice",
+        "svgPath": "ui/adv-umbrella.svg"
+      },
+      {
+        "id": "adv-uv",
+        "symbolId": "vernier-adv-uv",
+        "labelZh": "防晒紫外",
+        "labelEn": "UV Index",
+        "svgPath": "ui/adv-uv.svg"
+      },
+      {
+        "id": "adv-aqi",
+        "symbolId": "vernier-adv-aqi",
+        "labelZh": "空气质量",
+        "labelEn": "Air Quality",
+        "svgPath": "ui/adv-aqi.svg"
+      },
+      {
+        "id": "tab-now",
+        "symbolId": "vernier-tab-now",
+        "labelZh": "此刻天气",
+        "labelEn": "Tab: Now",
+        "svgPath": "ui/tab-now.svg"
+      },
+      {
+        "id": "tab-radar",
+        "symbolId": "vernier-tab-radar",
+        "labelZh": "雷达降水",
+        "labelEn": "Tab: Radar",
+        "svgPath": "ui/tab-radar.svg"
+      },
+      {
+        "id": "tab-cities",
+        "symbolId": "vernier-tab-cities",
+        "labelZh": "城市管理",
+        "labelEn": "Tab: Cities",
+        "svgPath": "ui/tab-cities.svg"
+      },
+      {
+        "id": "action-return-now",
+        "symbolId": "vernier-action-return-now",
+        "labelZh": "返回此刻",
+        "labelEn": "Return to Now",
+        "svgPath": "ui/action-return-now.svg"
+      }
+    ]
+  }
+}
