@@ -2,13 +2,17 @@
 
 # Vernier
 
-### 中文优先的原生 Android 天气应用
+### 中文优先的原生天气应用 · Android + iOS 双端
 
 机械拨盘 · 点阵天气图案 · 随时间变化的天空
 
 <a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7">下载 v6.0.7</a>
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk">直接下载 APK</a>
+·
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa">直接下载 IPA</a>
+·
+<a href="https://github.com/zy839971925-zyy/Vernier/tree/ios">iOS 分支</a>
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/blob/main/CHANGELOG.md">更新记录</a>
 
@@ -35,25 +39,30 @@
 
 Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时间轴，就能在已过去的时段和未来预报之间切换。天空配色会随时间段变化，天气图案用点阵呈现，不堆砌图标。
 
+Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分支](https://github.com/zy839971925-zyy/Vernier/tree/ios) 维护，源码在 `ios/` 目录。
+
 ---
 
 ## 下载与安装
 
-|  |  |
-| --- | --- |
-| **当前版本** | 6.0.7（`6.0.7-Vernier`，`versionCode 18`） |
-| **系统要求** | Android 8.0（API 26）及以上 |
-| **包名** | `com.vernierweather.app` |
-| **Release 页** | [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) |
-| **APK 直链** | [Vernier-6.0.7-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) |
-| **仓库** | [zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) |
+|  | Android | iOS |
+| --- | --- | --- |
+| **当前版本** | 6.0.7（`6.0.7-Vernier`，`versionCode 18`） | 1.0（build 1，`ios` 分支） |
+| **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
+| **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
+| **源码分支** | `main` | `ios` |
+| **安装包** | [Vernier-6.0.7-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | [Vernier-6.0.7-ios.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa) |
+| **签名状态** | 已签名，可覆盖安装 | **unsigned，不能直接真机安装** |
+| **Release 页** | [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) | 同一 Release，见 iOS 一节 |
 
-下载后用 Android 文件管理器打开 APK，按系统提示允许当前来源安装。安装后可手动搜索城市，也可使用系统定位。
+**Android**：下载后用 Android 文件管理器打开 APK，按系统提示允许当前来源安装。安装后可手动搜索城市，也可使用系统定位。
 
-> **校验与升级**
+> **Android 校验与升级**
 >
-> 同一 Release 内的 `SHA256SUMS` 可用于核对下载完整性。
+> 同一 Release 内的 `SHA256SUMS` 可用于核对下载完整性（APK 与 IPA 两行）。
 > 与旧版 6.0.6，使用同一签名，直接覆盖安装即可升级。
+
+**iOS**：`Vernier-6.0.7-ios.ipa` 由 GitHub Actions（run 47505640892）在 `ios` 分支用 Xcode 26.4.1 构建，包内无 `_CodeSignature`。要装到真机，需要先按下面「iOS 源码构建」补上 Apple 签名 secrets，再重跑 workflow 导出签名版 IPA；模拟器构建产物不能作为真机 IPA 分发。
 
 ---
 
@@ -64,11 +73,15 @@ Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时
 | **天气** | 当地实况、逐时与逐日预报、空气质量、降水和出行提示。拨盘与时间轴共享时间选择，往过去回看、往未来推演都是一次滑动。 |
 | **雷达** | 降水时间带、拨盘与回放。实况来自 RainViewer，未来时段为基于预报生成的推演。默认锁定「此刻」，向右滑动看未来 6 小时，向左回看实况。 |
 | **城市** | 查找城市或区县，保存常用地点，切换当前天气。网络异常时优先展示本地缓存和数据状态，不会白屏。 |
-| **交互与设置** | 三页横滑切换、可展开的玻璃导航、主题与物理天空、动效与玻璃强度、触觉、声音和单位设置。支持 Android 桌面天气小组件。 |
+| **交互与设置** | 三页横滑切换、可展开的玻璃导航、主题与物理天空、动效与玻璃强度、触觉、声音和单位设置。Android 另有桌面天气小组件； iOS 使用系统 Liquid Glass（iOS 26）/ 系统材质（iOS 17–25）。 |
+
+iOS 细节见 [ios/README.md](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/README.md)。
 
 ---
 
 ## 源码构建
+
+### Android
 
 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。
 
@@ -80,15 +93,46 @@ Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时
 
 Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 和依赖。Debug APK 位于 `app/build/outputs/apk/debug/`。
 
+CI：`.github/workflows/build-apk.yml`（`main` 分支）。
+
+### iOS
+
+需要 macOS、**Xcode 26 或更新版本**、XcodeGen 2.42 或更新版本。源码在 `ios` 分支的 `ios/` 目录，入口为 `ios/project.yml`，最低 iOS 17。
+
+```sh
+git switch ios
+cd ios
+xcodegen generate
+xcodebuild -list -project Vernier.xcodeproj
+xcodebuild -project Vernier.xcodeproj -scheme Vernier \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner 为 `macos-26`，会显式选中 Xcode 26、安装 XcodeGen、先做模拟器编译，再做真机目标构建。
+
+签名导出：默认 Bundle ID 为 `com.vernierweather.app`，Apple Team 与分发方式由维护者决定。仓库需在 Settings → Secrets 中配置：
+
+- `APPLE_TEAM_ID`
+- `APPLE_CERTIFICATE_P12_BASE64`
+- `APPLE_CERTIFICATE_PASSWORD`
+- `PROVISIONING_PROFILE_BASE64`
+- `PROVISIONING_PROFILE_NAME`
+
+补齐后重跑 workflow 会自动走归档与 `exportArchive` 导出签名 IPA；未补齐时只产出 unsigned IPA artifact，不能真机安装。完整步骤见 [BUILD-IPA.md](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/BUILD-IPA.md)。
+
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [技术架构](docs/ARCHITECTURE.md) | 应用状态、数据流、渲染、手势、小组件 |
-| [交互与视觉设计](docs/DESIGN.md) | 导航形态、切页和拨盘设计 |
-| [构建、签名与发布](docs/BUILD.md) | 环境、构建、验签、版本管理和 CI |
-| [验收与排障](docs/QA.md) | 最小验收与常见问题 |
+| [技术架构](docs/ARCHITECTURE.md) | 应用状态、数据流、渲染、手势、小组件（Android） |
+| [交互与视觉设计](docs/DESIGN.md) | 导航形态、切页和拨盘设计（Android） |
+| [构建、签名与发布](docs/BUILD.md) | 环境、构建、验签、版本管理和 CI（Android） |
+| [验收与排障](docs/QA.md) | 最小验收与常见问题（Android） |
 | [数据与隐私](docs/DATA-AND-PRIVACY.md) | 服务、定位、缓存与许可边界 |
+| [iOS 说明](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/README.md) | SwiftUI 移植说明、布局与能力 |
+| [iOS 构建与签名](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/BUILD-IPA.md) | XcodeGen、归档、IPA 导出与 secrets |
+| [iOS 工程说明](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/ENGINEERING.md) | 实现、数据和验收（iOS） |
 | [第三方声明](THIRD_PARTY_NOTICES.md) | 依赖和素材归属 |
 | [更新记录](CHANGELOG.md) | 当前版本改动 |
 
@@ -102,6 +146,6 @@ Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 和依赖�
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) &nbsp;|&nbsp; APK · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7) &nbsp;|&nbsp; APK · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) &nbsp;|&nbsp; IPA（unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-ios.ipa)
 
 </div>
