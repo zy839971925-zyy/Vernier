@@ -1,0 +1,10 @@
+/Vernier.xcodeproj/
+/Generated/
+/DerivedData/
+*.ipa
+*.xcarchive
+*.p12
+*.mobileprovision
+*.xcuserstate
+xcuserdata/
+.DS_Store

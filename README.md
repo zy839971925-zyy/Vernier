@@ -16,6 +16,8 @@
 
 ---
 
+> iOS 原生移植说明见 [ios/README.md](ios/README.md)。本页介绍 Android 发布版。
+
 ## 预览
 
 <table>
