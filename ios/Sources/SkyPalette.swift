@@ -1,34 +1,175 @@
 import SwiftUI
 
-enum SkyPalette {
-    private struct RGB {
-        let red: Double
-        let green: Double
-        let blue: Double
-        var color: Color { Color(red: red, green: green, blue: blue) }
+enum AtmosphericKind: String {
+    case clearDay = "CLEAR_DAY", partlyCloudyDay = "PARTLY_CLOUDY_DAY", overcast = "OVERCAST"
+    case fogHaze = "FOG_HAZE", lightRain = "LIGHT_RAIN", heavyRain = "HEAVY_RAIN"
+    case thunderstorm = "THUNDERSTORM", snow = "SNOW", sleet = "SLEET", windyDust = "WINDY_DUST"
+    case clearNight = "CLEAR_NIGHT", cloudyNight = "CLOUDY_NIGHT"
 
-        func mix(_ next: RGB, _ weight: Double) -> RGB {
-            RGB(red: red + (next.red - red) * weight,
-                green: green + (next.green - green) * weight,
-                blue: blue + (next.blue - blue) * weight)
+    init(_ reading: Reading) {
+        let code = reading.code ?? 2
+        if (reading.wind ?? 0) >= 38 && (0...3).contains(code) { self = .windyDust; return }
+        switch code {
+        case 0, 1: self = reading.day ? .clearDay : .clearNight
+        case 2: self = reading.day ? .partlyCloudyDay : .cloudyNight
+        case 3: self = .overcast
+        case 45, 48: self = .fogHaze
+        case 51, 53, 55, 56, 57: self = .lightRain
+        case 61, 80: self = (reading.rain ?? 0) >= 4 ? .heavyRain : .lightRain
+        case 63, 65, 81, 82: self = .heavyRain
+        case 66, 67: self = .sleet
+        case 71, 73, 75, 77, 85, 86: self = .snow
+        case 95, 96, 99: self = .thunderstorm
+        default: self = reading.day ? .partlyCloudyDay : .cloudyNight
         }
     }
+}
 
-    // J2000 solar elevation, ported from the Android AtmosphericOpticsEngine.
-    static func colors(for city: City, reading: Reading) -> [Color] {
-        let elevation = solarElevation(date: reading.time, city: city)
-        let dawn = smooth(-15, -3, elevation)
-        let daylight = smooth(-5, 20, elevation)
-        let wet = [.rain, .drizzle, .fog, .snow, .storm].contains(reading.weather) ? 0.69 : 0.0
-        let zenith = RGB(red: 0.04, green: 0.06, blue: 0.11)
-            .mix(RGB(red: 0.15, green: 0.18, blue: 0.30), dawn)
-            .mix(RGB(red: 0.12, green: 0.24, blue: 0.38), daylight)
-            .mix(RGB(red: 0.12, green: 0.16, blue: 0.20), wet * dawn)
-        let horizon = RGB(red: 0.10, green: 0.14, blue: 0.23)
-            .mix(RGB(red: 0.40, green: 0.24, blue: 0.26), dawn)
-            .mix(RGB(red: 0.25, green: 0.37, blue: 0.47), daylight)
-            .mix(RGB(red: 0.24, green: 0.30, blue: 0.35), wet * dawn)
-        return [zenith.color, zenith.mix(horizon, 0.47).color, horizon.color]
+struct SkyRGB {
+    var r: Double
+    var g: Double
+    var b: Double
+
+    init(_ r: Double, _ g: Double, _ b: Double) {
+        self.r = r
+        self.g = g
+        self.b = b
+    }
+
+    init(hex: UInt32) {
+        self.init(Double((hex >> 16) & 255) / 255, Double((hex >> 8) & 255) / 255, Double(hex & 255) / 255)
+    }
+
+    var color: Color { Color(.sRGB, red: r, green: g, blue: b) }
+    var luma: Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    var luminance: Double {
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    func map(_ transform: (Double) -> Double) -> Self { .init(transform(r), transform(g), transform(b)) }
+    func mix(_ other: Self, _ t: Double) -> Self {
+        self * (1 - t) + other * t
+    }
+
+    static func + (a: Self, b: Self) -> Self { .init(a.r + b.r, a.g + b.g, a.b + b.b) }
+    static func * (a: Self, weight: Double) -> Self { a.map { $0 * weight } }
+    static func * (a: Self, b: Self) -> Self { .init(a.r * b.r, a.g * b.g, a.b * b.b) }
+}
+
+private struct SkyWeather {
+    let desaturation: Double
+    let dim: Double
+    let cloud: Double
+    let target: SkyRGB
+    let night: SkyRGB
+    let accent: SkyRGB
+
+    init(_ desat: Double, _ dim: Double, _ cloud: Double, _ r: Double, _ g: Double, _ b: Double,
+         _ nr: Double, _ ng: Double, _ nb: Double, _ hex: UInt32) {
+        desaturation = desat
+        self.dim = dim
+        self.cloud = cloud
+        target = SkyRGB(r, g, b)
+        night = SkyRGB(nr, ng, nb)
+        accent = SkyRGB(hex: hex)
+    }
+}
+
+struct OpticalSky {
+    let stops: [SkyRGB]
+    let luminance: Double
+    let accent: Color
+    let twilight: Bool
+    let phase: String
+
+    func gradient(toward next: Self, fraction: Double) -> LinearGradient {
+        let locations = [0.0, 0.22, 0.46, 0.68, 0.86, 1.0]
+        let colors = locations.indices.map { i in
+            Gradient.Stop(color: stops[i].mix(next.stops[i], fraction).color, location: locations[i])
+        }
+        return LinearGradient(stops: colors, startPoint: .top, endPoint: .bottom)
+    }
+}
+
+// Solar angle, five sky stops, exposure, saturation, and the floor fade follow Android's optics engine.
+enum SkyPalette {
+    private static let day: [SkyRGB] = [
+        SkyRGB(0.29, 0.46, 0.64),
+        SkyRGB(0.42, 0.58, 0.74),
+        SkyRGB(0.57, 0.70, 0.82),
+        SkyRGB(0.71, 0.79, 0.87),
+        SkyRGB(0.80, 0.85, 0.90),
+    ]
+    private static let gold: [SkyRGB] = [
+        SkyRGB(0.24, 0.34, 0.47),
+        SkyRGB(0.38, 0.45, 0.55),
+        SkyRGB(0.58, 0.58, 0.60),
+        SkyRGB(0.76, 0.65, 0.54),
+        SkyRGB(0.82, 0.67, 0.51),
+    ]
+    private static let blue: [SkyRGB] = [
+        SkyRGB(0.08, 0.13, 0.22),
+        SkyRGB(0.13, 0.20, 0.31),
+        SkyRGB(0.20, 0.28, 0.40),
+        SkyRGB(0.31, 0.36, 0.45),
+        SkyRGB(0.44, 0.44, 0.47),
+    ]
+    private static let night: [SkyRGB] = [
+        SkyRGB(0.05, 0.08, 0.13),
+        SkyRGB(0.07, 0.10, 0.16),
+        SkyRGB(0.09, 0.13, 0.20),
+        SkyRGB(0.11, 0.15, 0.23),
+        SkyRGB(0.13, 0.18, 0.26),
+    ]
+    private static let mods: [AtmosphericKind: SkyWeather] = [
+        .clearDay: SkyWeather(0.00, 1.00, 0.00, 0.80, 0.85, 0.90, 0.95, 1.00, 1.06, 0xFF3B82F6),
+        .partlyCloudyDay: SkyWeather(0.18, 0.97, 0.24, 0.76, 0.81, 0.86, 0.96, 1.00, 1.04, 0xFF60A5FA),
+        .overcast: SkyWeather(0.74, 0.86, 0.72, 0.65, 0.69, 0.73, 0.95, 0.98, 1.02, 0xFF64748B),
+        .fogHaze: SkyWeather(0.64, 0.90, 0.64, 0.75, 0.73, 0.68, 1.04, 1.00, 0.92, 0xFFB48A5A),
+        .lightRain: SkyWeather(0.68, 0.68, 0.78, 0.34, 0.42, 0.50, 0.88, 0.98, 1.06, 0xFF7DD3FC),
+        .heavyRain: SkyWeather(0.74, 0.50, 0.88, 0.24, 0.30, 0.38, 0.86, 0.94, 1.04, 0xFF93C5FD),
+        .thunderstorm: SkyWeather(0.66, 0.38, 0.92, 0.17, 0.21, 0.30, 0.88, 0.92, 1.08, 0xFFA5B4FC),
+        .snow: SkyWeather(0.66, 0.95, 0.60, 0.78, 0.83, 0.87, 0.96, 1.02, 1.08, 0xFF7DD3FC),
+        .sleet: SkyWeather(0.74, 0.64, 0.80, 0.36, 0.42, 0.49, 0.92, 0.98, 1.05, 0xFFBAE6FD),
+        .windyDust: SkyWeather(0.46, 0.82, 0.58, 0.72, 0.65, 0.56, 1.06, 0.98, 0.86, 0xFFD97706),
+        .clearNight: SkyWeather(0.06, 1.00, 0.00, 0.10, 0.14, 0.21, 0.95, 1.00, 1.06, 0xFF93C5FD),
+        .cloudyNight: SkyWeather(0.46, 0.92, 0.38, 0.15, 0.18, 0.24, 0.96, 0.99, 1.03, 0xFF94A3B8),
+    ]
+
+    static func frame(for city: City, reading: Reading) -> OpticalSky {
+        let sun = solarElevation(date: reading.time, city: city)
+        let model = mods[AtmosphericKind(reading)]!
+        var wn = 1 - smooth(-10.5, -3.5, sun)
+        var wb = smooth(-11, -4.5, sun) * (1 - smooth(-3, 3.5, sun))
+        var wg = smooth(-3.5, 2.5, sun) * (1 - smooth(4.5, 14.5, sun))
+        var wd = smooth(5, 15, sun)
+        let total = max(0.00001, wn + wb + wg + wd)
+        wn /= total; wb /= total; wg /= total; wd /= total
+        var stops = (0..<5).map { i -> SkyRGB in
+            let base = night[i] * wn + blue[i] * wb + gold[i] * wg + day[i] * wd
+            let target = model.target * (0.72 + 0.38 * Double(i) / 4)
+            let dim = 1 + (model.dim - 1) * (1 - wn * 0.80)
+            var rgb = base.mix(target, model.cloud * (1 - wn * 0.72)) * dim
+            let luma = rgb.luma
+            rgb = rgb.mix(SkyRGB(luma, luma, luma), model.desaturation * 0.55)
+            if wn > 0.01 { rgb = rgb * SkyRGB(1, 1, 1).mix(model.night, wn) }
+            rgb = rgb.map { min(1, max(0, $0)) }
+            if rgb.r > rgb.g && rgb.b > rgb.g { rgb.g = max(rgb.g, min(rgb.r, rgb.b) * 0.94) }
+            let hi = max(rgb.r, max(rgb.g, rgb.b))
+            let lo = min(rgb.r, min(rgb.g, rgb.b))
+            let mid = (hi + lo) * 0.5
+            let saturation = (hi - lo) / max(0.0001, 1 - abs(2 * mid - 1))
+            if saturation > 0.40 { rgb = SkyRGB(mid, mid, mid).mix(rgb, 0.40 / saturation) }
+            return rgb.map { ($0 * 255).rounded() / 255 }
+        }
+        let top = (stops[0].luminance + stops[1].luminance) / 2
+        let bottom = (stops[3].luminance + stops[4].luminance) / 2
+        let illumination = 0.28 * top + 0.44 * stops[2].luminance + 0.28 * bottom
+        stops.append(stops[4] * (bottom < 0.24 ? 0.80 : 0.92))
+        let phase = sun < -7.8 ? "星夜" : sun <= -1 ? "蓝调时刻" : sun <= 8.5 ? "黄金时刻" : "白昼"
+        return OpticalSky(stops: stops, luminance: illumination, accent: model.accent.color,
+                          twilight: (-7.8...8.5).contains(sun), phase: phase)
     }
 
     private static func solarElevation(date: Date, city: City) -> Double {

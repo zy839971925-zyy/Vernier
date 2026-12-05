@@ -25,7 +25,7 @@ struct CitiesPage: View {
                         if store.location.busy { ProgressView().frame(width: 44, height: 44) }
                         else { Image(systemName: "location").frame(width: 44, height: 44) }
                     }
-                    .buttonStyle(.bordered)
+                    .nativeWeatherButton()
                     .buttonBorderShape(.circle)
                     .disabled(store.location.busy)
                     .accessibilityLabel("使用当前位置")

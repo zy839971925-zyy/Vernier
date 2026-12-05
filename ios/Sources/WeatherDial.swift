@@ -4,13 +4,14 @@ struct WeatherDial: View {
     let reading: Reading
     let forecast: Forecast
     @Binding var selection: Date?
+    @Binding var previewIndex: Double?
+    @Environment(\.colorScheme) private var scheme
     let animate: Bool
     let feedback: Bool
     @State private var previousAngle: Double?
     @State private var floatingIndex = 0.0
     @State private var dragging = false
-    @State private var basePhase = 0.0
-    @State private var baseIndex = 0.0
+    @GestureState private var touching = false
 
     private var index: Int {
         if let selection, let i = forecast.hours.firstIndex(where: { $0.time == selection }) { return i }
@@ -18,19 +19,23 @@ struct WeatherDial: View {
     }
 
     private var angle: Double {
-        if dragging {
-            return (basePhase + floatingIndex - baseIndex) * .pi / 12
+        if let previewIndex, !forecast.hours.isEmpty {
+            let position = min(Double(forecast.hours.count - 1), max(0, previewIndex))
+            let left = Int(position)
+            let right = min(left + 1, forecast.hours.count - 1)
+            let a = phase(at: forecast.hours[left].time)
+            let b = phase(at: forecast.hours[right].time)
+            return (a + (b - a) * (position - Double(left))) * .pi / 12
         }
-        return phase * .pi / 12
+        let date = forecast.hours.value(at: index)?.time ?? reading.time
+        return phase(at: date) * .pi / 12
     }
 
-    private var phase: Double {
-        let local = reading.time.timeIntervalSince1970 + Double(forecast.zone.secondsFromGMT(for: reading.time))
-        let hours = local / 3_600
-        // The unwrapped angle keeps transitions across midnight rotating through the short distance.
+    private func phase(at date: Date) -> Double {
+        let local = date.timeIntervalSince1970 + Double(forecast.zone.secondsFromGMT(for: date))
         let day = floor((forecast.current.time.timeIntervalSince1970
                          + Double(forecast.zone.secondsFromGMT(for: forecast.current.time))) / 86_400)
-        return hours - day * 24
+        return local / 3_600 - day * 24
     }
 
     var body: some View {
@@ -39,8 +44,12 @@ struct WeatherDial: View {
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
             ZStack {
                 Circle()
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1) }
+                    .fill(RadialGradient(colors: wellColors, center: UnitPoint(x: 0.39, y: 0.24),
+                                         startRadius: 0, endRadius: side * 0.48))
+                    .overlay {
+                        Circle().inset(by: 3).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    }
+                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.20), lineWidth: 1) }
                     .frame(width: side * 0.72, height: side * 0.72)
                 Canvas { context, size in
                     let radius = min(size.width, size.height) * 0.47
@@ -58,8 +67,8 @@ struct WeatherDial: View {
                                        style: StrokeStyle(lineWidth: major ? 2 : 1, lineCap: .round))
                     }
                 }
-                DotWeatherGlyph(kind: reading.weather)
-                    .frame(width: side * 0.48, height: side * 0.48)
+                FlowingWeatherMatrix(reading: reading, animate: animate, scrubbing: previewIndex != nil)
+                    .frame(width: side * 0.67, height: side * 0.67)
                 VStack {
                     Capsule().fill(.orange).frame(width: 3, height: side * 0.052)
                     Spacer(minLength: 0)
@@ -67,11 +76,12 @@ struct WeatherDial: View {
                 .frame(width: side, height: side)
                 .padding(.top, side * 0.006)
                 .rotationEffect(.radians(angle))
-                .animation(animate && !dragging ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angle)
+                .animation(animate && previewIndex == nil ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angle)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 3)
+                .updating($touching) { _, active, _ in active = true }
                 .onChanged { value in
                     let startRadius = hypot(value.startLocation.x - center.x, value.startLocation.y - center.y)
                     guard startRadius >= side * 0.31, !forecast.hours.isEmpty else { return }
@@ -81,18 +91,20 @@ struct WeatherDial: View {
                     if let previousAngle {
                         let delta = atan2(sin(nextAngle - previousAngle), cos(nextAngle - previousAngle))
                         floatingIndex = min(Double(forecast.hours.count - 1), max(0, floatingIndex + delta * 12 / .pi))
+                        previewIndex = floatingIndex
                         commit(Int(floatingIndex.rounded()))
                     } else if !dragging {
-                        basePhase = phase
-                        baseIndex = Double(index)
-                        floatingIndex = baseIndex
+                        floatingIndex = Double(index)
                         dragging = true
+                        previewIndex = floatingIndex
                         if feedback { VernierHaptics.shared.prepare() }
                     }
                     previousAngle = nextAngle
                 }
-                .onEnded { _ in previousAngle = nil; dragging = false })
-            .onChange(of: forecast.fetched) { _, _ in previousAngle = nil; dragging = false }
+                .onEnded { _ in resetDrag() })
+            .onChange(of: touching) { _, active in if !active { resetDrag() } }
+            .onChange(of: forecast.fetched) { _, _ in resetDrag() }
+            .onDisappear { resetDrag() }
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .ignore)
@@ -107,6 +119,21 @@ struct WeatherDial: View {
         }
     }
 
+    private var wellColors: [Color] {
+        if scheme == .dark {
+            [Color(red: 0.10, green: 0.14, blue: 0.21).opacity(0.65),
+             Color(red: 0.06, green: 0.09, blue: 0.15).opacity(0.88)]
+        } else {
+            [.white.opacity(0.72), Color(red: 0.76, green: 0.82, blue: 0.89).opacity(0.68)]
+        }
+    }
+
+    private func resetDrag() {
+        if dragging { previewIndex = nil }
+        previousAngle = nil
+        dragging = false
+    }
+
     private func commit(_ index: Int) {
         guard let hour = forecast.hours.value(at: index), hour.id != selection, index != self.index else { return }
         selection = hour.id
@@ -118,51 +145,5 @@ private enum DialGeometry {
     static let ticks: [CGPoint] = (0..<120).map {
         let angle = Double($0) * .pi / 60
         return CGPoint(x: sin(angle), y: -cos(angle))
-    }
-}
-
-private struct DotWeatherGlyph: View {
-    let kind: WeatherKind
-    var body: some View {
-        Canvas { context, size in
-            let cell = min(size.width, size.height) / 23
-            let edge = cell * 0.64
-            var brightDots = Path()
-            var dimDots = Path()
-            for row in 0..<23 {
-                for column in 0..<23 {
-                    let x = (Double(column) - 11) / 11
-                    let y = (Double(row) - 11) / 11
-                    let bright = lit(x, y)
-                    let rectangle = CGRect(x: CGFloat(column) * cell + (cell - edge) / 2,
-                                           y: CGFloat(row) * cell + (cell - edge) / 2, width: edge, height: edge)
-                    if bright { brightDots.addEllipse(in: rectangle) } else { dimDots.addEllipse(in: rectangle) }
-                }
-            }
-            context.fill(dimDots, with: .color(.primary.opacity(0.08)))
-            context.fill(brightDots, with: .color(.primary.opacity(0.88)))
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func lit(_ x: Double, _ y: Double) -> Bool {
-        func disk(_ cx: Double, _ cy: Double, _ radius: Double) -> Bool { hypot(x - cx, y - cy) <= radius }
-        let cloud = disk(-0.39, -0.16, 0.31) || disk(0.0, -0.38, 0.39) || disk(0.40, -0.15, 0.33)
-            || (abs(x) < 0.55 && y > -0.39 && y < 0.18)
-        switch kind {
-        case .clear:
-            let r = hypot(x, y)
-            return r < 0.42 || (r > 0.63 && r < 0.92 && abs(sin(atan2(y, x) * 4)) < 0.28)
-        case .night: return disk(-0.11, 0, 0.70) && !disk(0.29, -0.27, 0.59)
-        case .clouds: return cloud
-        case .fog: return cloud || (abs(x) < 0.79 && (abs(y - 0.38) < 0.06 || abs(y - 0.64) < 0.06))
-        case .rain, .drizzle:
-            return cloud || (y > 0.26 && y < 0.80 && abs(sin((x + y * 0.3) * 9.8)) < 0.33 && abs(x) < 0.66)
-        case .snow:
-            return cloud || disk(-0.49, 0.47, 0.12) || disk(0.03, 0.70, 0.12) || disk(0.49, 0.43, 0.12)
-        case .storm:
-            return cloud || (y > 0.1 && y < 0.9 && abs(x + y * 0.64 - (y > 0.50 ? 0.12 : 0.36)) < 0.17)
-        case .unknown: return disk(0, 0, 0.21)
-        }
     }
 }

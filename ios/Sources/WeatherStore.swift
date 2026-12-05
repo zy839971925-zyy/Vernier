@@ -12,6 +12,9 @@ final class WeatherStore {
     private(set) var refreshing = false
     private(set) var issue: String?
     var selectedTime: Date?
+    var previewIndex: Double?
+    private(set) var skyFrames: [OpticalSky] = []
+    private(set) var currentSky: OpticalSky?
     let api = WeatherAPI()
     let location = LocationLookup()
 
@@ -32,6 +35,9 @@ final class WeatherStore {
         else { saved.append(place) }
         if place != city {
             selectedTime = nil
+            previewIndex = nil
+            skyFrames = []
+            currentSky = nil
             forecast = nil
             issue = nil
             city = place
@@ -53,18 +59,32 @@ final class WeatherStore {
         issue = nil
         defer { if loadID == token { refreshing = false } }
         if forecast == nil, let cached = await cache.load(cacheKey(place)), loadID == token, city == place {
-            forecast = cached
+            apply(cached, for: place)
         }
         guard !Task.isCancelled, loadID == token, city == place else { return }
         do {
             let fresh = try await api.forecast(place)
             guard !Task.isCancelled, loadID == token, city == place else { return }
-            forecast = fresh
+            apply(fresh, for: place)
             await cache.save(fresh, for: cacheKey(place))
         } catch {
             guard !Task.isCancelled, loadID == token, city == place else { return }
             issue = forecast == nil ? "暂时无法获取天气" : "更新失败 · 正在显示缓存"
         }
+    }
+
+    private func apply(_ forecast: Forecast, for city: City) {
+        previewIndex = nil
+        if let selectedTime, !forecast.hours.contains(where: { $0.time == selectedTime }) {
+            self.selectedTime = nil
+        }
+        let live = SkyPalette.frame(for: city, reading: forecast.current)
+        let anchor = forecast.hours.lastIndex { $0.time <= forecast.current.time }
+        skyFrames = forecast.hours.enumerated().map { index, hour in
+            index == anchor ? live : SkyPalette.frame(for: city, reading: hour)
+        }
+        currentSky = live
+        self.forecast = forecast
     }
 
     private func cacheKey(_ place: City) -> String {

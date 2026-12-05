@@ -103,7 +103,7 @@ struct RadarPage: View {
                         Image(systemName: playing ? "pause.fill" : "play.fill")
                             .frame(minWidth: 44, minHeight: 44)
                     }
-                    .buttonStyle(.bordered)
+                    .nativeWeatherButton()
                     .disabled(frameCount < 2)
                     .accessibilityLabel(playing ? "暂停回放" : "播放时间序列")
                 }

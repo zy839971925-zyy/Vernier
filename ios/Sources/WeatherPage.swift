@@ -8,7 +8,9 @@ struct WeatherPage: View {
     let openSettings: () -> Void
     let swipe: (Int) -> Void
     @AppStorage("vernier.units") private var units = "c"
+    @AppStorage("vernier.matrixType") private var matrixType = true
     @AppStorage("vernier.motion") private var motion = true
+    @AppStorage("vernier.sky") private var physicalSky = true
     @AppStorage("vernier.feedback") private var feedback = true
     @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize = 67.0
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -44,7 +46,7 @@ struct WeatherPage: View {
                     } description: {
                         Text("检查网络连接，或在城市页选择其他地点。")
                     } actions: {
-                        Button("重试") { Task { await store.reload() } }.buttonStyle(.bordered)
+                        Button("重试") { Task { await store.reload() } }.nativeWeatherButton()
                     }
                 }
             }
@@ -63,11 +65,21 @@ struct WeatherPage: View {
             Button(action: selectCities) {
                 Image(systemName: "location").frame(width: 46, height: 46)
             }
-            .buttonStyle(.bordered)
+            .nativeWeatherButton()
             .buttonBorderShape(.circle)
             .accessibilityLabel("选择城市")
+            Button {
+                physicalSky.toggle()
+                if feedback { VernierHaptics.shared.confirm() }
+            } label: {
+                Image(systemName: physicalSky ? "circle.lefthalf.filled" : "sun.horizon")
+                    .frame(width: 44, height: 44)
+            }
+            .nativeWeatherButton()
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("切换物理天空")
             Button(action: openSettings) { Image(systemName: "slider.horizontal.3").frame(width: 46, height: 46) }
-                .buttonStyle(.bordered)
+                .nativeWeatherButton()
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("天气设置")
         }
@@ -76,18 +88,21 @@ struct WeatherPage: View {
     private func instrument(_ forecast: Forecast, _ reading: Reading) -> some View {
         VStack(spacing: isShort ? 8 : 17) {
             WeatherDial(reading: reading, forecast: forecast, selection: $store.selectedTime,
-                        animate: animate, feedback: feedback)
+                        previewIndex: $store.previewIndex, animate: animate, feedback: feedback)
                 .frame(maxWidth: isShort ? 210 : (usesColumns ? 365 : 306))
                 .padding(.top, 4)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(temperature(reading.temperature, unit: units))
-                        .font(.system(size: isShort ? temperatureSize * 0.68 : temperatureSize,
+                        .font(matrixType && reading.temperature != nil
+                            ? .custom("KonghouMatrix-Bold", fixedSize: isShort ? temperatureSize * 0.68 : temperatureSize)
+                            : .system(size: isShort ? temperatureSize * 0.68 : temperatureSize,
                                       weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                         .minimumScaleFactor(0.58)
-                        .contentTransition(animate ? .numericText() : .identity)
-                        .animation(animate ? .smooth(duration: 0.18) : nil, value: reading.temperature)
+                        .contentTransition(animate && store.previewIndex == nil ? .numericText() : .identity)
+                        .animation(animate && store.previewIndex == nil ? .smooth(duration: 0.18) : nil,
+                                   value: reading.temperature)
                     Label(reading.weather.label, systemImage: reading.weather.symbol)
                         .font(.subheadline.weight(.medium))
                 }
@@ -102,7 +117,8 @@ struct WeatherPage: View {
                 .font(.footnote.monospacedDigit())
             }
         }
-        .weatherPanel()
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
     }
 
     private func details(_ forecast: Forecast, _ reading: Reading) -> some View {
@@ -124,20 +140,22 @@ struct WeatherPage: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if !isCurrent {
-                        Button {
-                            withAnimation(animate ? .smooth(duration: 0.20) : nil) { store.selectedTime = nil }
-                            if feedback { VernierHaptics.shared.confirm() }
-                        } label: { Label("此刻", systemImage: "arrow.uturn.backward") }
-                        .buttonStyle(.bordered)
-                    }
+                    Button {
+                        withAnimation(animate ? .smooth(duration: 0.20) : nil) { store.selectedTime = nil }
+                        if feedback { VernierHaptics.shared.confirm() }
+                    } label: { Label("此刻", systemImage: "arrow.uturn.backward") }
+                    .nativeWeatherButton()
+                    .opacity(isCurrent ? 0 : 1)
+                    .disabled(isCurrent)
+                    .accessibilityHidden(isCurrent)
                 }
                 if let chance = supporting?.rainChance, chance >= 55 {
                     Label("降水概率 \(chance)% · 出门可带伞", systemImage: "umbrella")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                HourlyStrip(forecast: forecast, selected: $store.selectedTime, unit: units, feedback: feedback)
+                TimeTape(forecast: forecast, selected: $store.selectedTime,
+                         preview: $store.previewIndex, feedback: feedback)
             }
             .weatherPanel()
             VStack(alignment: .leading, spacing: 13) {
@@ -151,6 +169,11 @@ struct WeatherPage: View {
                     metric("空气质量 · 此刻", forecast.aqi.map(String.init))
                     metric("降水量", reading.rain.map { $0.formatted(.number.precision(.fractionLength(1))) + " mm" })
                 }
+            }
+            .weatherPanel()
+            VStack(alignment: .leading, spacing: 11) {
+                Text("逐时预报").font(.headline).accessibilityAddTraits(.isHeader)
+                HourlyStrip(forecast: forecast, selected: $store.selectedTime, unit: units, feedback: feedback)
             }
             .weatherPanel()
             VStack(alignment: .leading, spacing: 11) {

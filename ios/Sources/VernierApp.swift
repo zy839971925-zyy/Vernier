@@ -31,9 +31,14 @@ struct VernierRoot: View {
     @State private var tab = VernierTab.weather
     @State private var settings = false
     @State private var direction = Edge.trailing
+    @State private var skyDark = true
+    @State private var ambientReading: Reading?
+    @State private var ambientSky: OpticalSky?
     @AppStorage("vernier.motion") private var motion = true
     @AppStorage("vernier.feedback") private var feedback = true
     @AppStorage("vernier.glass") private var glass = true
+    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
+    @AppStorage("vernier.ambientMotion") private var ambientMotion = true
     @AppStorage("vernier.sky") private var physicalSky = true
     @AppStorage("vernier.theme") private var theme = "system"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,10 +50,23 @@ struct VernierRoot: View {
         return forecast.hours.first { $0.time == store.selectedTime } ?? forecast.current
     }
 
+    private var activeSky: OpticalSky? {
+        if let selected = store.selectedTime,
+           let index = store.forecast?.hours.firstIndex(where: { $0.time == selected }) {
+            return store.skyFrames.value(at: index)
+        }
+        return store.currentSky
+    }
+
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 sky.ignoresSafeArea()
+                if physicalSky, tab == .weather, let reading = ambientReading, let frame = ambientSky {
+                    WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
+                                      paused: store.previewIndex != nil)
+                        .ignoresSafeArea()
+                }
                 ZStack {
                     switch tab {
                     case .weather:
@@ -70,29 +88,51 @@ struct VernierRoot: View {
                 .clipped()
             }
             .overlay(alignment: .bottomLeading) {
-                FloatingNavigation(selection: tab, animate: animate, glass: glass, feedback: feedback,
+                FloatingNavigation(selection: tab, animate: animate, glass: glass, clear: glassLevel == "clear", feedback: feedback,
                                    onSelect: select)
                     .padding(.leading, proxy.size.width > 650 ? 24 : 16)
                     .padding(.bottom, 7)
             }
         }
-        .preferredColorScheme(physicalSky && currentReading != nil ? .dark : chosenScheme)
+        .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
+        .tint(physicalSky ? activeSky?.accent : nil)
         .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
         .task(id: store.city) { await store.reload() }
+        .onChange(of: store.forecast?.fetched, initial: true) { _, _ in updateSkyAppearance() }
+        .onChange(of: store.selectedTime) { _, _ in
+            if store.previewIndex == nil { updateSkyAppearance() }
+        }
+        .onChange(of: store.previewIndex == nil) { _, idle in
+            if idle { updateSkyAppearance() }
+        }
     }
 
-    private var sky: some View {
-        let colors: [Color]
-        if physicalSky, let reading = currentReading {
-            colors = SkyPalette.colors(for: store.city, reading: reading)
+    @ViewBuilder private var sky: some View {
+        if physicalSky, let active = activeSky {
+            if let preview = store.previewIndex, !store.skyFrames.isEmpty {
+                let clamped = min(Double(store.skyFrames.count - 1), max(0, preview))
+                let lower = Int(clamped)
+                let next = min(lower + 1, store.skyFrames.count - 1)
+                store.skyFrames[lower].gradient(toward: store.skyFrames[next], fraction: clamped - Double(lower))
+            } else {
+                active.gradient(toward: active, fraction: 0)
+            }
         } else {
-            colors = [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)]
+            LinearGradient(colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
+                           startPoint: .top, endPoint: .bottom)
         }
-        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private func updateSkyAppearance() {
+        ambientReading = currentReading
+        ambientSky = activeSky
+        guard let activeSky else { return }
+        skyDark = skyDark ? activeSky.luminance <= 0.30 : activeSky.luminance < 0.24
     }
 
     private func select(_ next: VernierTab) {
         guard next != tab else { return }
+        store.previewIndex = nil
         direction = next.rawValue > tab.rawValue ? .trailing : .leading
         withAnimation(animate ? .smooth(duration: 0.25) : nil) { tab = next }
         if feedback { VernierHaptics.shared.confirm() }
@@ -107,6 +147,7 @@ struct FloatingNavigation: View {
     let selection: VernierTab
     let animate: Bool
     let glass: Bool
+    let clear: Bool
     let feedback: Bool
     let onSelect: (VernierTab) -> Void
     @State private var expanded = false
@@ -118,14 +159,14 @@ struct FloatingNavigation: View {
         Group {
             if #available(iOS 26.0, *), glass, !reduceTransparency {
                 GlassEffectContainer(spacing: 8) {
-                    controls.glassEffect(.regular.interactive(), in: Capsule())
+                    controls.glassEffect((clear ? Glass.clear : Glass.regular).interactive(), in: Capsule())
                 }
             } else {
                 controls.background {
                     if reduceTransparency || !glass {
                         Capsule().fill(Color(uiColor: .secondarySystemBackground))
                     } else {
-                        Capsule().fill(.regularMaterial)
+                        Capsule().fill(clear ? Material.ultraThinMaterial : Material.regularMaterial)
                     }
                 }
                 .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
@@ -207,14 +248,38 @@ struct PressScale: ButtonStyle {
     }
 }
 
+struct NativeWeatherButton: ViewModifier {
+    @AppStorage("vernier.glass") private var glass = true
+    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
+    @Environment(\.accessibilityReduceTransparency) private var reducedTransparency
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), glass, !reducedTransparency {
+            content.buttonStyle(.glass(glassLevel == "clear" ? .clear : .regular))
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
 struct WeatherPanel: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("vernier.sky") private var physicalSky = true
+    @AppStorage("vernier.glass") private var glass = true
+    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if reduceTransparency { shape.fill(Color(uiColor: .secondarySystemBackground)) }
-                else { shape.fill(.thinMaterial) }
+                if reduceTransparency || !glass {
+                    shape.fill(Color(uiColor: .secondarySystemBackground))
+                } else if physicalSky {
+                    shape.fill(scheme == .dark ? Color(red: 0.05, green: 0.07, blue: 0.12).opacity(glassLevel == "clear" ? 0.27 : 0.39)
+                                               : Color.white.opacity(glassLevel == "clear" ? 0.23 : 0.32))
+                } else {
+                    shape.fill(.thinMaterial)
+                }
             }
             .overlay { shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1).allowsHitTesting(false) }
     }
@@ -222,6 +287,7 @@ struct WeatherPanel: ViewModifier {
 
 extension View {
     func weatherPanel() -> some View { modifier(WeatherPanel()) }
+    func nativeWeatherButton() -> some View { modifier(NativeWeatherButton()) }
 }
 
 struct SectionHeader: View {
@@ -246,8 +312,11 @@ struct SectionHeader: View {
 struct VernierSettings: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("vernier.motion") private var motion = true
+    @AppStorage("vernier.ambientMotion") private var ambientMotion = true
+    @AppStorage("vernier.matrixType") private var matrixType = true
     @AppStorage("vernier.feedback") private var feedback = true
     @AppStorage("vernier.glass") private var glass = true
+    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
     @AppStorage("vernier.sky") private var sky = true
     @AppStorage("vernier.theme") private var theme = "system"
     @AppStorage("vernier.units") private var units = "c"
@@ -261,8 +330,20 @@ struct VernierSettings: View {
                         Text("浅色").tag("light")
                         Text("深色").tag("dark")
                     }.disabled(sky)
-                    Toggle("导航玻璃材质", isOn: $glass)
+                    Picker("玻璃材质", selection: Binding(
+                        get: { glass ? glassLevel : "solid" },
+                        set: { level in
+                            glass = level != "solid"
+                            if glass { glassLevel = level }
+                        }
+                    )) {
+                        Text("实色").tag("solid")
+                        Text("柔和").tag("soft")
+                        Text("通透").tag("clear")
+                    }
                     Toggle("过渡动画", isOn: $motion)
+                    Toggle("全屏天气动效", isOn: $ambientMotion).disabled(!motion || !sky)
+                    Toggle("点阵温度字体", isOn: $matrixType)
                 }
                 Section("交互和单位") {
                     Toggle("触觉反馈", isOn: $feedback)
