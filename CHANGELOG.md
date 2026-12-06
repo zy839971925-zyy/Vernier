@@ -1,13 +1,13 @@
 # 更新记录
 
-## 6.1.4（Android 6.1.4 + iOS 1.3.1）— 待发布
+## 6.1.4（Android 6.1.4 + iOS 1.3.1）— 2026-12-06
 
-> v6.1.3 已究 Release 与 tag 撤回（用户反馈顶栏三段式导航难看、定位偶发错区、空气质量读不出；Latest 回 v6.1.0）。本节内容 CI 通过后发版。
+> 已发布：v6.1.3 的 Release 与 tag 已撤回（用户反馈顶栏三段式导航难看、定位偶发错区、空气质量读不出；Latest 曾回 v6.1.0）。本节 CI 双绿（Android run 47650174839 / iOS run 47650174811），签名 APK 已 apksigner 核验（v2/v3 通过，证书 `215bcb41…3E:83`，包 `com.vernierweather.app` / versionCode 24 / 6.1.4-Vernier，hash `0bb87f05…` 与 CI SHA256SUMS 一致），远端资产 digest 已复核一致，Release 见 v6.1.4。
 
 - **导航回退到液态玻璃胶囊（双端）**：撤销图 2 整行三段选择器，恢复 v6.1.3 之前版本——iOS 顶部居中液态玻璃胶囊（`TopSegmentedGlassNav`，可点击切换、选中态滑动指示）+ 紧凑可展开胶囊（`FloatingNavigation`）；Android 恢复可展开的浮动玻璃胶囊 `MinimalBottomBar`（含刻度外环、磨砂与 BackHandler 收起）。v6.1.3 其余设计语言不变。
 - **定位精度门（双端）**：只在定位 fix 新鲜（≤60s iOS / ≤90s Android）且精度 ≤200m 时显示区/路；旧缓存 fix（iOS 之前无新鲜度门、Android 24h fallback）不再产生区名，精度不足只显示经纬度。修复「人在静安区却标杨浦区」的 stale-fix 误标；天气仍按经纬度查，不受影响。
 - **空气质量读不出修复（双端）**：Open-Meteo 空气质量 API 不支持 `current=co,no2,so2,o3`（实测返回参数错误导致整单请求失败，AQI 为空），删除这四非法参数，只请求 `us_aqi,european_aqi,pm2_5,pm10`；CO/NO₂/SO₂/O₃ 字段保留可空、后续可经 hourly 补。AQI 恢复可读。
-- **发版口径**：仅推一个正式签名 release APK（新证书 `21:5B:CB:41…:3E:83`，需先卸载旧版；仅用新证书签名，能直接装）；iOS 仍 unsigned IPA，需 Apple secrets 自签。
+- **发版口径（已发布）**：仅推一个正式签名 release APK（新证书 `21:5B:CB:41…:3E:83`，需先卸载旧版；资产 `vernier-6.1.4-release.apk` / `Vernier-6.1.4-unsigned.ipa` / `SHA256SUMS`；IPA SHA-256 `c67c8dc9…`，unsigned，需 Apple secrets 自签）。
 
 ---
 
