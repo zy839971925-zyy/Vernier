@@ -14,11 +14,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -60,8 +59,10 @@ import com.vernierweather.app.domain.model.TempUnit
 import com.vernierweather.app.domain.model.WmoWeatherMapper
 import com.vernierweather.app.ui.theme.KonghouTheme
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 private enum class AdviceIconType { DRESS, UMBRELLA, UV, AIR }
 
@@ -108,17 +109,25 @@ fun DailyAdviceStrip(
     val aqiAlert = (aqiVal ?: 0) > 100
     val aqiText = if (aqiVal != null) "${WmoWeatherMapper.aqiLabelZh(aqiVal)} $aqiVal" else "待同步"
 
-    Column(
-        modifier = modifier.fillMaxWidth().padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AdviceChip(AdviceIconType.DRESS, "穿衣", dressText, false, accentColor, Modifier.weight(1f))
-            AdviceChip(AdviceIconType.UMBRELLA, "带伞", umbrellaText, needUmbrella, accentColor, Modifier.weight(1f))
+    // 展示层：数值/刻度/注记均由上方同一阈值输入派生，不新增判定（图2 仪器格：无填充/无投影/0 圆角）
+    val dressFraction = ((feelC + 10.0) / 45.0).toFloat().coerceIn(0f, 1f)
+    val dressNote = "体感 ${feelC.roundToInt()}°"
+    val umbrellaFraction = (maxProb12 / 100f).coerceIn(0f, 1f)
+    val umbrellaNote = "${maxProb12}% · ${"%.1f".format(Locale.US, maxMm12)} mm"
+    val uvFraction = (maxUv / 11.0).toFloat().coerceIn(0f, 1f)
+    val uvNote = "6h最高 UV ${"%.1f".format(Locale.US, maxUv)}"
+    val airFraction = aqiVal?.let { (it / 300f).coerceIn(0f, 1f) }
+    val airNote = "空气质量"
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            GlanceInstrumentCell(AdviceIconType.DRESS, "穿衣", dressText, dressNote, dressFraction, false, accentColor, false, Modifier.weight(1f))
+            GlanceInstrumentCell(AdviceIconType.UMBRELLA, "带伞", umbrellaText, umbrellaNote, umbrellaFraction, needUmbrella, accentColor, true, Modifier.weight(1f))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AdviceChip(AdviceIconType.UV, "防晒", uvText, uvAlert, accentColor, Modifier.weight(1f))
-            AdviceChip(AdviceIconType.AIR, "空气", aqiText, aqiAlert, colors.signalAccent, Modifier.weight(1f))
+        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            GlanceInstrumentCell(AdviceIconType.UV, "防晒", uvText, uvNote, uvFraction, uvAlert, accentColor, false, Modifier.weight(1f))
+            GlanceInstrumentCell(AdviceIconType.AIR, "空气", aqiText, airNote, airFraction, aqiAlert, colors.signalAccent, true, Modifier.weight(1f))
         }
     }
 }
@@ -223,35 +232,86 @@ private fun AdviceMicroIcon(
 }
 
 @Composable
-private fun AdviceChip(
+private fun GlanceInstrumentCell(
     iconType: AdviceIconType,
     label: String,
     value: String,
+    note: String,
+    gaugeFraction: Float?,
     highlight: Boolean,
     highlightColor: Color,
+    isRightCol: Boolean,
     modifier: Modifier = Modifier
 ) {
     val colors = KonghouTheme.colors
     Column(
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(colors.stripWell).border(0.5.dp, if (highlight) highlightColor.copy(alpha = 0.35f) else colors.hairline, RoundedCornerShape(12.dp)).padding(horizontal = 3.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = modifier.padding(
+            start = if (isRightCol) 14.dp else 0.dp,
+            end = if (isRightCol) 0.dp else 14.dp,
+            top = 16.dp,
+            bottom = 16.dp
+        )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             AdviceMicroIcon(type = iconType, tint = if (highlight) highlightColor else colors.sub)
-            Text(text = label, fontSize = 10.sp, color = colors.sub)
+            Text(text = label, fontSize = 11.sp, color = colors.sub, maxLines = 1)
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = value,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium,
             color = colors.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        Spacer(modifier = Modifier.height(11.dp))
+        MicroGaugeStrip(gaugeFraction = gaugeFraction, highlight = highlight, highlightColor = highlightColor)
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = note,
+            fontSize = 11.sp,
+            color = colors.sub.copy(alpha = 0.88f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MicroGaugeStrip(
+    gaugeFraction: Float?,
+    highlight: Boolean,
+    highlightColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = KonghouTheme.colors
+    Canvas(modifier = modifier.fillMaxWidth().height(12.dp)) {
+        val pitch = 4.dp.toPx()
+        val actW = 1.5.dp.toPx()
+        val baseW = 1.dp.toPx()
+        val count = floor((size.width - actW) / pitch).toInt() + 1
+        if (count < 2) return@Canvas
+        val usedW = (count - 1).toFloat() * pitch + actW
+        val offX = (size.width - usedW) * 0.5f
+        val cy = size.height * 0.5f
+        val activeCount = if (gaugeFraction == null) 0 else (gaugeFraction * (count - 1)).roundToInt()
+        val activeTint = if (highlight) highlightColor else colors.ink
+        for (i in 0 until count) {
+            val x = offX + actW * 0.5f + i.toFloat() * pitch
+            val isAct = i < activeCount
+            val halfH = if (isAct) 6.dp.toPx() else 3.dp.toPx()
+            drawLine(
+                color = if (isAct) activeTint.copy(alpha = 0.90f) else colors.ink.copy(alpha = 0.16f),
+                start = Offset(x, cy - halfH),
+                end = Offset(x, cy + halfH),
+                strokeWidth = if (isAct) actW else baseW,
+                cap = StrokeCap.Butt
+            )
+        }
     }
 }
 
@@ -441,9 +501,7 @@ fun PrecipRhythmCard(
             }
         }
 
-        WeatherSectionCard {
-            val colors = KonghouTheme.colors
-            Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -451,18 +509,25 @@ fun PrecipRhythmCard(
                 ) {
                     Text(
                         text = headline,
-                        style = KonghouTheme.tabularNumberStyle.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.ink
-                        ),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = colors.ink.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Text(
+                        text = "12h",
+                        style = KonghouTheme.tabularNumberStyle.copy(
+                            fontSize = 11.sp,
+                            color = colors.sub.copy(alpha = 0.85f)
+                        ),
+                        maxLines = 1
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Canvas(
                     modifier = Modifier
@@ -480,15 +545,15 @@ fun PrecipRhythmCard(
                 ) {
                     val n = next12.size.coerceAtLeast(1)
                     val step = size.width / n
-                    val barW = 5.dp.toPx()
                     val baseY = size.height - 2.dp.toPx()
-                    val maxH = size.height - 6.dp.toPx()
+                    val maxH = size.height - 12.dp.toPx()
 
                     drawLine(
                         color = colors.hairline,
                         start = Offset(0f, baseY),
                         end = Offset(size.width, baseY),
-                        strokeWidth = 0.75.dp.toPx()
+                        strokeWidth = 0.5.dp.toPx(),
+                        cap = StrokeCap.Butt
                     )
 
                     next12.forEachIndexed { i, slot ->
@@ -499,7 +564,10 @@ fun PrecipRhythmCard(
                         } else {
                             ((slot.precipProbPercent / 100f) * 0.45f).coerceIn(0.05f, 0.45f)
                         }
-                        val bh = maxH * norm
+                        var bh = maxH * norm
+                        if (isSel) {
+                            bh = (bh + 6.dp.toPx()).coerceAtMost(size.height - 6.dp.toPx())
+                        }
                         val barAlpha = when {
                             isSel -> 1f
                             slot.precipMm >= 8.0 -> 0.95f
@@ -508,12 +576,22 @@ fun PrecipRhythmCard(
                             else -> 0.25f
                         }
                         val col = if (isSel) colors.signalAccent else accentColor.copy(alpha = barAlpha)
-                        drawRoundRect(
+                        val isWet = slot.precipMm >= 0.1 || slot.precipProbPercent >= 30
+                        val tickW = if (isWet) 1.5.dp.toPx() else 1.dp.toPx()
+                        drawLine(
                             color = col,
-                            topLeft = Offset(cx - barW * 0.5f, baseY - bh),
-                            size = Size(barW, bh),
-                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                            start = Offset(cx, baseY - bh),
+                            end = Offset(cx, baseY),
+                            strokeWidth = tickW,
+                            cap = StrokeCap.Butt
                         )
+                        if (isSel) {
+                            drawCircle(
+                                color = col,
+                                radius = 2.2.dp.toPx(),
+                                center = Offset(cx, baseY - bh - 4.dp.toPx())
+                            )
+                        }
                     }
                 }
 
@@ -531,7 +609,6 @@ fun PrecipRhythmCard(
                         )
                     }
                 }
-            }
         }
     }
 }
