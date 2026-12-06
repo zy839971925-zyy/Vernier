@@ -26,15 +26,29 @@
 
 <table>
 <tr>
-<td align="center" width="50%">
-  <img src="docs/images/vernier-home.jpg" width="300" alt="Vernier 主界面 — 上海静安区，此刻晴，点阵太阳拨盘" />
+<td align="center" width="100%">
+  <img src="docs/images/vernier-ipad-weather.jpg" width="1000" alt="Vernier iPad 横屏天气页 — 上海 21°，空气质量 167 AQI" />
   <br />
-  <sub><b>主界面</b>：上海静安区 · 此刻晴 · 机械拨盘 + 点阵天气图案 + 时间轴</sub>
+  <sub><b>iPad 横屏天气</b>：上海 · 21° · 空气质量 167 AQI · 顶部液态玻璃导航</sub>
+</td>
+</tr>
+<tr>
+<td align="center" width="100%">
+  <img src="docs/images/vernier-ipad-radar.jpg" width="1000" alt="Vernier iPad 横屏雷达页 — 西北方向约 65km 处小雨回波，22:00 推演" />
+  <br />
+  <sub><b>iPad 横屏雷达</b>：西北方向约 65km 处小雨回波 · 22:00 推演</sub>
+</td>
+</tr>
+<tr>
+<td align="center" width="50%">
+  <img src="docs/images/vernier-phone-weather.jpg" width="300" alt="Vernier 手机天气页 — 杭州 21°，此刻毛毛雨" />
+  <br />
+  <sub><b>Android 手机天气</b>：杭州 · 21° · 此刻毛毛雨</sub>
 </td>
 <td align="center" width="50%">
-  <img src="docs/images/vernier-radar.jpg" width="300" alt="Vernier 雷达页 — 降水回波与未来推演" />
+  <img src="docs/images/vernier-phone-radar.jpg" width="300" alt="Vernier 手机雷达页 — 杭州城区大雨，22:00 推演" />
   <br />
-  <sub><b>雷达</b>：降水回波 + 未来 6 小时推演 · 滑动波形或旋转拨盘</sub>
+  <sub><b>Android 手机雷达</b>：杭州城区大雨 · 22:00 推演</sub>
 </td>
 </tr>
 </table>
