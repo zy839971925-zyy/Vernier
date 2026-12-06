@@ -20,29 +20,29 @@
 
 ## 预览
 
-<table>
+<table width="100%">
 <tr>
 <td align="center" width="100%">
-  <img src="docs/images/vernier-ipad-weather.jpg" width="1000" alt="Vernier iPad 横屏天气页 — 上海 21°，空气质量 167 AQI" />
+  <img src="docs/images/vernier-ipad-weather.jpg" width="100%" alt="Vernier iPad 横屏天气页 — 上海 21°，空气质量 167 AQI" />
   <br />
   <sub><b>iPad 横屏天气</b>：上海 · 21° · 空气质量 167 AQI · 顶部液态玻璃导航</sub>
 </td>
 </tr>
 <tr>
 <td align="center" width="100%">
-  <img src="docs/images/vernier-ipad-radar.jpg" width="1000" alt="Vernier iPad 横屏雷达页 — 西北方向约 65km 处小雨回波，22:00 推演" />
+  <img src="docs/images/vernier-ipad-radar.jpg" width="100%" alt="Vernier iPad 横屏雷达页 — 西北方向约 65km 处小雨回波，22:00 推演" />
   <br />
   <sub><b>iPad 横屏雷达</b>：西北方向约 65km 处小雨回波 · 22:00 推演</sub>
 </td>
 </tr>
 <tr>
-<td align="center" width="50%">
-  <img src="docs/images/vernier-phone-weather.jpg" width="300" alt="Vernier 手机天气页 — 杭州 21°，此刻毛毛雨" />
+<td align="center" valign="top" width="50%">
+  <img src="docs/images/vernier-phone-weather.jpg" width="100%" alt="Vernier 手机天气页 — 杭州 21°，此刻毛毛雨" />
   <br />
   <sub><b>Android 手机天气</b>：杭州 · 21° · 此刻毛毛雨</sub>
 </td>
-<td align="center" width="50%">
-  <img src="docs/images/vernier-phone-radar.jpg" width="300" alt="Vernier 手机雷达页 — 杭州城区大雨，22:00 推演" />
+<td align="center" valign="top" width="50%">
+  <img src="docs/images/vernier-phone-radar.jpg" width="100%" alt="Vernier 手机雷达页 — 杭州城区大雨，22:00 推演" />
   <br />
   <sub><b>Android 手机雷达</b>：杭州城区大雨 · 22:00 推演</sub>
 </td>
