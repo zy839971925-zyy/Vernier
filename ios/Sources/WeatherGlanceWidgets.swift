@@ -1,6 +1,61 @@
 import SwiftUI
 
-// MARK: - 2x2 Daily Advice Strip (1:1 Android WeatherGlanceWidgets Parity)
+// MARK: - Instrument Language Tokens (Figure 2 parity)
+//
+// Figure 1's split design (nested rounded cards) is retired in this file:
+// neither card below uses .weatherPanel() / rounded fills / shadow. Both
+// render flat on the page surface with hairline separators — the same
+// language as AtmosphericSensorsCard's sensorCell (label row → value row).
+// Advice thresholds, precipitation normalization and tap-to-scrub behavior
+// are byte-identical to baseline f3014f7.
+
+private let glanceHairlineWeak: Double = 0.16 // Figure 2 weak-line role (#1D2537)
+private let glanceHairlineStrong: Double = 0.28 // Figure 2 strong-line role (#3F4654)
+
+private struct InstrumentHairlineH: View {
+    var strong: Bool = false
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(strong ? glanceHairlineStrong : glanceHairlineWeak))
+            .frame(height: 0.5)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct InstrumentHairlineV: View {
+    var strong: Bool = false
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(strong ? glanceHairlineStrong : glanceHairlineWeak))
+            .frame(width: 0.5)
+    }
+}
+
+/// 2x2 hairline instrument grid: four cells in row-major order separated by
+/// 0.5pt hairlines only — no fills, no rounded corners, no shadow.
+private struct InstrumentGridRow<Cell: View>: View {
+    @ViewBuilder let build: (Int) -> Cell
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                build(0)
+                InstrumentHairlineV()
+                build(1)
+            }
+            InstrumentHairlineH()
+            HStack(spacing: 0) {
+                build(2)
+                InstrumentHairlineV()
+                build(3)
+            }
+        }
+    }
+}
+
+// MARK: - 2x2 Daily Advice Instrument Grid (1:1 Android WeatherGlanceWidgets Parity)
 
 struct DailyAdviceCard: View {
     let forecast: Forecast
@@ -8,6 +63,7 @@ struct DailyAdviceCard: View {
     let upcoming12: [Reading]
 
     @Environment(\.colorScheme) private var scheme
+    @AppStorage("vernier.matrixType") private var matrixType = true
 
     var body: some View {
         let orange = VernierPalette.signalOrange(for: scheme)
@@ -31,29 +87,42 @@ struct DailyAdviceCard: View {
 
         let aqiVal = forecast.aqi
         let aqiAlert = (aqiVal ?? 0) > 100
-        let aqiText = aqiVal.map { "\(forecast.aqiLevelLabel() ?? "") \($0)" } ?? "待同步"
+        let aqiLevel = forecast.aqiLevelLabel() ?? ""
+        let aqiNumber = aqiVal.map(String.init) ?? ""
+        let aqiShowNumber = matrixType && !aqiNumber.isEmpty
+        let aqiValue = aqiShowNumber ? aqiLevel : (aqiVal.map { "\(aqiLevel) \($0)" } ?? "待同步")
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
+            InstrumentHairlineH()
+
             Text("出行建议")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary.opacity(0.80))
 
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow {
-                    adviceChip(icon: .dress, label: "穿衣", value: dressText, highlight: false, accent: orange)
-                    adviceChip(icon: .umbrella, label: "带伞", value: umbrellaText, highlight: needUmbrella, accent: orange)
-                }
-                GridRow {
-                    adviceChip(icon: .uv, label: "防晒", value: uvText, highlight: uvAlert, accent: orange)
-                    adviceChip(icon: .aqi, label: "空气", value: aqiText, highlight: aqiAlert, accent: orange)
+            InstrumentGridRow { idx in
+                switch idx {
+                case 0:
+                    adviceCell(icon: .dress, label: "穿衣", value: dressText, highlight: false, accent: orange)
+                case 1:
+                    adviceCell(icon: .umbrella, label: "带伞", value: umbrellaText, highlight: needUmbrella, accent: orange)
+                case 2:
+                    adviceCell(icon: .uv, label: "防晒", value: uvText, highlight: uvAlert, accent: orange)
+                default:
+                    adviceCell(
+                        icon: .aqi,
+                        label: "空气",
+                        value: aqiValue,
+                        number: aqiShowNumber ? aqiNumber : nil,
+                        highlight: aqiAlert,
+                        accent: orange
+                    )
                 }
             }
         }
-        .weatherPanel()
     }
 
-    private func adviceChip(icon: VernierIconKind, label: String, value: String, highlight: Bool, accent: Color) -> some View {
-        VStack(spacing: 4) {
+    private func adviceCell(icon: VernierIconKind, label: String, value: String, number: String? = nil, highlight: Bool, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 VernierIcon(icon, size: 12, lineWidth: 1.5)
                     .foregroundStyle(highlight ? accent : .primary.opacity(0.68))
@@ -61,24 +130,39 @@ struct DailyAdviceCard: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.primary.opacity(0.68))
             }
-            Text(value)
-                .font(.caption.weight(highlight ? .semibold : .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
+
+            if let number {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(number)
+                        .font(.custom("KonghouMatrix-Bold", fixedSize: 22))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Text(value)
+                        .font(.caption.weight(highlight ? .semibold : .medium))
+                        .foregroundStyle(.primary.opacity(0.80))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+            } else {
+                Text(value)
+                    .font(.caption.weight(highlight ? .semibold : .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 9)
-        .padding(.horizontal, 6)
-        .background(Color.primary.opacity(highlight ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(highlight ? accent.opacity(0.32) : Color.primary.opacity(0.08), lineWidth: 0.6)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
     }
 }
 
-// MARK: - 12-Hour Precipitation Rhythm Card (Interactive Tap-Any-Bar)
+// MARK: - 12-Hour Precipitation Rhythm Instrument Strip (Interactive Tap-Any-Tick)
+//
+// The 12-hour bars are now bare micro ticks (Figure 2 tick-strip language)
+// on the page surface — no .weatherPanel, no fills, no shadow. Tap-to-scrub
+// sync with the dial and haptic feedback are unchanged.
 
 struct PrecipRhythmCard: View {
     let forecast: Forecast
@@ -119,7 +203,9 @@ struct PrecipRhythmCard: View {
                 return "\(forecast.clock(firstWet.time)) 前后起雨\(sumTag)"
             }()
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 14) {
+                InstrumentHairlineH()
+
                 Text(headline)
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.primary)
@@ -130,14 +216,13 @@ struct PrecipRhythmCard: View {
                     Canvas { context, size in
                         let n = max(1, next12.count)
                         let step = size.width / CGFloat(n)
-                        let barW: CGFloat = 5.5
-                        let baseY = size.height - 2.0
-                        let maxH = size.height - 6.0
+                        let baseY = size.height - 3.0
+                        let maxH = max(8.0, size.height - 8.0)
 
                         var base = Path()
                         base.move(to: CGPoint(x: 0, y: baseY))
                         base.addLine(to: CGPoint(x: size.width, y: baseY))
-                        context.stroke(base, with: .color(.primary.opacity(0.16)), style: StrokeStyle(lineWidth: 0.75))
+                        context.stroke(base, with: .color(.primary.opacity(glanceHairlineStrong)), style: StrokeStyle(lineWidth: 0.75))
 
                         for (i, slot) in next12.enumerated() {
                             let cx = step * (CGFloat(i) + 0.5)
@@ -147,11 +232,13 @@ struct PrecipRhythmCard: View {
                             let norm: Double = mm >= 0.1
                                 ? min(1.0, max(0.22, 0.22 + (log(1.0 + mm) / log(16.0)) * 0.78))
                                 : min(0.45, max(0.06, (prob / 100.0) * 0.45))
-                            let bh = maxH * CGFloat(norm)
+                            let tickH = max(3.0, maxH * CGFloat(norm))
                             let alpha: Double = isSel ? 1.0 : (mm >= 8 ? 0.92 : mm >= 2.5 ? 0.72 : mm >= 0.1 ? 0.50 : 0.28)
                             let color: Color = isSel ? orange : .primary.opacity(alpha)
-                            let rect = CGRect(x: cx - barW * 0.5, y: baseY - bh, width: barW, height: bh)
-                            context.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(color))
+                            var tick = Path()
+                            tick.move(to: CGPoint(x: cx, y: baseY))
+                            tick.addLine(to: CGPoint(x: cx, y: baseY - tickH))
+                            context.stroke(tick, with: .color(color), style: StrokeStyle(lineWidth: isSel ? 2.0 : 1.25, lineCap: .round))
                         }
                     }
                     .contentShape(Rectangle())
@@ -186,7 +273,6 @@ struct PrecipRhythmCard: View {
                     }
                 }
             }
-            .weatherPanel()
         }
     }
 }
