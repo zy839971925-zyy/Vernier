@@ -382,7 +382,7 @@ struct WeatherAPI: Sendable {
         async let air: AirReply? = try? request(
             "air-quality-api.open-meteo.com",
             "/v1/air-quality",
-            coordinates(city) + [.init(name: "current", value: "us_aqi,european_aqi,pm2_5,pm10,co,no2,so2,o3")]
+            coordinates(city) + [.init(name: "current", value: "us_aqi,european_aqi,pm2_5,pm10")]
         )
         let raw: ForecastReply = try await request(forecastHost, "/v1/forecast", coordinates(city) + [
             .init(name: "timezone", value: "auto"),

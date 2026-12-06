@@ -381,7 +381,12 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard busy, let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        guard busy, let fix = locations.last else { return }
+        // 新鲜度门：丢弃过期 / 无效定位（CLLocationManager 可能返回旧缓存坐标，
+        // 如在杨浦区时生成的 fix 用来标静安区的用户）。只接受 60 秒内生成、
+        // 精度有效的 fix；过期继续等待，15 秒超时在 handle 侧触发。
+        let fixAge = abs(fix.timestamp.timeIntervalSinceNow)
+        guard fix.horizontalAccuracy >= 0, fixAge <= 60 else { return }
         let lat = (fix.coordinate.latitude * 10000).rounded() / 10000
         let lon = (fix.coordinate.longitude * 10000).rounded() / 10000
         let acc = fix.horizontalAccuracy
@@ -397,7 +402,8 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
             } else if acc <= 200 {
                 detail = parts.joined(separator: " · ") + "附近"
             } else {
-                detail = parts.joined(separator: " · ")
+                // 精度不足时不展示可能错误的区/路，只给经纬度，天气数值不受影响。
+                detail = String(format: "%.2f°, %.2f°", lat, lon)
             }
             let place = City(id: "location", name: cityName, detail: detail, latitude: lat, longitude: lon)
             action?(place)

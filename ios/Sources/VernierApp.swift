@@ -196,17 +196,23 @@ struct VernierRoot: View {
             }
             .padding(.top, layoutMetrics.usesTopNavigation ? 58 : 0)
 
-            // Layer 5: 图2仪器语言整行三段选择器（顶部/底部发丝线，无胶囊浮层）
+            // Layer 5: Adaptive Liquid Glass Navigation Chrome
             if layoutMetrics.usesTopNavigation {
-                VStack(spacing: 0) {
-                    TopSegmentedInstrumentNav(selection: router.selectedTab, animate: animate, feedback: feedback, onSelect: select)
+                VStack {
+                    TopSegmentedGlassNav(selection: router.selectedTab, animate: animate, feedback: feedback, onSelect: select)
+                        .padding(.top, 8)
                     Spacer()
                 }
             } else {
-                VStack(spacing: 0) {
+                VStack {
                     Spacer()
-                    CompactSegmentedNav(selection: router.selectedTab, animate: animate, glass: glass,
-                                       clear: glassLevel == "clear", feedback: feedback, onSelect: select)
+                    HStack {
+                        FloatingNavigation(selection: router.selectedTab, animate: animate, glass: glass,
+                                           clear: glassLevel == "clear", feedback: feedback, onSelect: select)
+                        Spacer()
+                    }
+                    .padding(.leading, 16)
+                    .padding(.bottom, 8)
                 }
             }
 
@@ -328,68 +334,58 @@ struct VernierRoot: View {
     }
 }
 
-// MARK: - Top-Centered Persistent Instrument Segment Bar for iPadOS & iPhone Duo
+// MARK: - Top-Centered Persistent Liquid Glass Pill for iPadOS & iPhone Duo
 
-struct TopSegmentedInstrumentNav: View {
+struct TopSegmentedGlassNav: View {
     let selection: VernierTab
     let animate: Bool
     let feedback: Bool
     let onSelect: (VernierTab) -> Void
 
-    @Environment(\.layoutMetrics) private var metrics
+    @Namespace private var navSpace
 
     var body: some View {
-        let barHeight: CGFloat = metrics.isShortHeight ? 48 : 56
-        HStack(spacing: 0) {
+        let pills = HStack(spacing: 4) {
             ForEach(VernierTab.allCases) { tab in
                 let active = tab == selection
-                if tab != VernierTab.allCases.first {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.15))
-                        .frame(width: 0.5)
-                }
                 Button {
                     if active && feedback { VernierHaptics.shared.confirm() }
                     onSelect(tab)
                 } label: {
-                    VStack(spacing: 3) {
-                        VernierIcon(tab.iconKind, size: 20)
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: active ? .bold : .regular))
-                            .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.7))
-                        Rectangle()
-                            .fill(active ? Color.primary : Color.clear)
-                            .frame(width: 24, height: 2)
+                    HStack(spacing: 6) {
+                        VernierIcon(tab.iconKind, size: 16)
+                        Text(tab.title).font(.subheadline.weight(active ? .semibold : .medium))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background {
+                        if active {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .matchedGeometryEffect(id: "topNavPill", in: navSpace)
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(PressScale(animate: animate))
-                .accessibilityLabel(tab.title)
+                .hoverEffect(.lift)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: barHeight)
-        .background(Color(uiColor: .systemBackground))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.15))
-                .frame(height: 0.5)
+        .padding(4)
+        .vernierGlassChrome(in: Capsule(), interactive: true)
+
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { pills }
+        } else {
+            pills
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("页面导航")
     }
 }
 
-/// Back-compat alias: the bar was renamed from Glass to Instrument once its
-/// flat (non-glass) Fig. 2 treatment became canonical.
-typealias TopSegmentedGlassNav = TopSegmentedInstrumentNav
+// MARK: - Compact Bottom-Left Expandable Liquid Glass Capsule
 
-// MARK: - Compact Full-Width Instrument Segment Bar (图2发丝线三段)
-
-struct CompactSegmentedNav: View {
+struct FloatingNavigation: View {
     let selection: VernierTab
     let animate: Bool
     let glass: Bool
@@ -397,50 +393,79 @@ struct CompactSegmentedNav: View {
     let feedback: Bool
     let onSelect: (VernierTab) -> Void
 
-    @Environment(\.layoutMetrics) private var metrics
+    @State private var expanded = false
+    @State private var collapseTask: Task<Void, Never>?
+    @Namespace private var selectionSpace
 
     var body: some View {
-        let barHeight: CGFloat = metrics.isShortHeight ? 48 : 56
-        HStack(spacing: 0) {
-            ForEach(VernierTab.allCases) { tab in
-                let active = tab == selection
-                if tab != VernierTab.allCases.first {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.15))
-                        .frame(width: 0.5)
+        Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) {
+                    controls.vernierGlassChrome(in: Capsule(), interactive: true)
                 }
-                Button {
-                    if active && feedback { VernierHaptics.shared.confirm() }
-                    onSelect(tab)
-                } label: {
-                    VStack(spacing: 3) {
-                        VernierIcon(tab.iconKind, size: 20)
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: active ? .bold : .regular))
-                            .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.7))
-                        Rectangle()
-                            .fill(active ? Color.primary : Color.clear)
-                            .frame(width: 24, height: 2)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressScale(animate: animate))
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(active ? .isSelected : [])
+            } else {
+                controls.vernierGlassChrome(in: Capsule(), interactive: true)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: barHeight)
-        .background(Color(uiColor: .systemBackground))
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.15))
-                .frame(height: 0.5)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("页面导航")
+        .onDisappear { collapseTask?.cancel() }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 6) {
+            if expanded {
+                ForEach(VernierTab.allCases) { tab in
+                    Button {
+                        if tab == selection, feedback { VernierHaptics.shared.confirm() }
+                        onSelect(tab)
+                        scheduleCollapse()
+                    } label: {
+                        VernierIcon(tab.iconKind, size: 20)
+                            .frame(width: 46, height: 46)
+                            .background {
+                                if tab == selection {
+                                    Circle().fill(Color.primary.opacity(0.15))
+                                        .matchedGeometryEffect(id: "selected", in: selectionSpace)
+                                }
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressScale(animate: animate))
+                    .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                }
+            } else {
+                Button {
+                    if feedback { VernierHaptics.shared.confirm() }
+                    setExpanded(true)
+                } label: {
+                    VernierIcon(selection.iconKind, size: 20)
+                        .frame(width: 46, height: 46)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressScale(animate: animate))
+                .accessibilityLabel("展开导航，当前\(selection.title)")
+            }
+        }
+        .padding(4)
+        .foregroundStyle(.primary)
+    }
+
+    private func scheduleCollapse() {
+        collapseTask?.cancel()
+        guard animate else { setExpanded(false); return }
+        collapseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            setExpanded(false)
+        }
+    }
+
+    private func setExpanded(_ value: Bool) {
+        collapseTask?.cancel()
+        collapseTask = nil
+        withAnimation(animate ? .spring(response: 0.30, dampingFraction: 0.88) : nil) { expanded = value }
     }
 }
 

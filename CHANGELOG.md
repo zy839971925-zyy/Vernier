@@ -1,8 +1,19 @@
 # 更新记录
 
+## 6.1.4（Android 6.1.4 + iOS 1.3.1）— 待发布
+
+> v6.1.3 已究 Release 与 tag 撤回（用户反馈顶栏三段式导航难看、定位偶发错区、空气质量读不出；Latest 回 v6.1.0）。本节内容 CI 通过后发版。
+
+- **导航回退到液态玻璃胶囊（双端）**：撤销图 2 整行三段选择器，恢复 v6.1.3 之前版本——iOS 顶部居中液态玻璃胶囊（`TopSegmentedGlassNav`，可点击切换、选中态滑动指示）+ 紧凑可展开胶囊（`FloatingNavigation`）；Android 恢复可展开的浮动玻璃胶囊 `MinimalBottomBar`（含刻度外环、磨砂与 BackHandler 收起）。v6.1.3 其余设计语言不变。
+- **定位精度门（双端）**：只在定位 fix 新鲜（≤60s iOS / ≤90s Android）且精度 ≤200m 时显示区/路；旧缓存 fix（iOS 之前无新鲜度门、Android 24h fallback）不再产生区名，精度不足只显示经纬度。修复「人在静安区却标杨浦区」的 stale-fix 误标；天气仍按经纬度查，不受影响。
+- **空气质量读不出修复（双端）**：Open-Meteo 空气质量 API 不支持 `current=co,no2,so2,o3`（实测返回参数错误导致整单请求失败，AQI 为空），删除这四非法参数，只请求 `us_aqi,european_aqi,pm2_5,pm10`；CO/NO₂/SO₂/O₃ 字段保留可空、后续可经 hourly 补。AQI 恢复可读。
+- **发版口径**：仅推一个正式签名 release APK（新证书 `21:5B:CB:41…:3E:83`，需先卸载旧版；仅用新证书签名，能直接装）；iOS 仍 unsigned IPA，需 Apple secrets 自签。
+
+---
+
 ## 6.1.3（Android 6.1.3 + iOS 1.3.0）— 2026-12-06
 
-> 本节为已发布的 v6.1.3 正式版（双端设计统一轮）：Android versionCode 23 / versionName 6.1.3-Vernier，iOS 1.3.0 build 6。v6.1.1 / v6.1.2 的 Release 已撤回，不再提供下载。
+> 【已撤回】本节为已发布的 v6.1.3 正式版（双端设计统一轮），Release 与 tag 均已删除（用户要求先撤下修复导航与定位问题），请勿下载：Android versionCode 23 / versionName 6.1.3-Vernier，iOS 1.3.0 build 6。v6.1.1 / v6.1.2 的 Release 已撤回，不再提供下载。
 
 - **设计语言统一（对标图 2 扁平仪表语言）**：天气页上半区（图 1 的圆角卡片群）与下半区「环境传感」面板割裂，统一为图 2 的平面仪表语言——去掉大圆角嵌套卡与投影，改为无填充、发丝分隔、点阵数字与刻度尺；分区命名沿用图 2 词汇（`环境传感 · 实时传感`、`体感温度`、`紫外线`、`空气质量`、`海平面气压`、`能见度`、`露点温度`、`7 日预报`）。`天气详情`、`出行建议`、`24 小时逐时` 等模块只改容器与字号层级，业务顺序与阈值不变。
 - **拨盘触觉与声音**：拨盘转动跨刻度时给分档触觉与短音反馈（press/边界/此刻锚点/午夜/普通刻度分级），尊重系统触觉与静音开关；双端对齐触发阈值。
@@ -12,7 +23,7 @@
 - **Android 拨盘顶部修复**：顶部罩与安全余白加大（罩高 180→220dp、alpha 提升、顶内边距 18→24dp），拨盘不再贴状态栏边缘被矩形视口平切，滚动时不被弱罩透出平切。
 - **iPad 台前调度修复（必修）**：窗口尺寸变化加 150ms 去抖 + 8pt 抖动忽略，四档布局滞回（compact 进 <540/出 >600 等），天幕 shader 固定 30Hz 上限并防竖纹（`proxy.size max(1,)`），天气页动画加 `isActive` 门控非当前页停跑，雷达点阵 30Hz，小窗宽 <360 时天幕静态帧；压缩到小窗后翻转、展开回全屏均应恢复可用，不再卡死。
 - **路级精度说明（诚实口径）**：位置地名可精确到附近路段——Android 沿用系统 Geocoder + Nominatim + BigDataCloud 链路显示「区 · 路」，iOS 用 `CLGeocoder` 反查 `subLocality + thoroughfare` 并精定位（10m 级）；但天气数值本身仍来自 Open-Meteo 网格插值（约 9–11 km），App 不提供路级气象，界面只做地名级精确。
-- **发版口径（本轮目标）**：仅推一个可安装的**正式签名** release APK（新证书 `21:5B:CB:41…:3E:83`，与 v6.0.7 老证书不同，**必须先卸载旧版**，不发送 debug/unsigned 包）；iOS 仍构建 **unsigned IPA**（无 `_CodeSignature`），需用 Apple secrets 自签后真机安装；本版已完成 CI（Android 47647446364 / iOS 47647446370 均 success）、新证书签名（apksigner 核验 215bcb…3E:83）、`SHA256SUMS` 与远端 digests 复核，并已发布 v6.1.3 Release（tag 指向 main `e897f86`）。
+- **发版口径（本轮目标）**：仅推一个可安装的**正式签名** release APK（新证书 `21:5B:CB:41…:3E:83`，与 v6.0.7 老证书不同，**必须先卸载旧版**，不发送 debug/unsigned 包）；iOS 仍构建 **unsigned IPA**（无 `_CodeSignature`），需用 Apple secrets 自签后真机安装；本版已完成 CI（Android 47647446364 / iOS 47647446370 均 success）、新证书签名（apksigner 核验 215bcb…3E:83）、`SHA256SUMS` 与远端 digests 复核，Release 已撤回，仅保留代码与 CI 证据。
 
 ---
 

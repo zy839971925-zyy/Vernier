@@ -1,48 +1,67 @@
 package com.vernierweather.app.ui.components
 
-import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.vernierweather.app.core.motion.instrumentPressScale
 import com.vernierweather.app.domain.model.AppTab
 import com.vernierweather.app.ui.theme.KonghouTheme
+import com.vernierweather.app.ui.theme.LocalContentHazeState
+import com.vernierweather.app.ui.theme.LocalVernierEffects
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.delay
 
 internal val VernierNavigationHeight = 64.dp
 
@@ -56,13 +75,6 @@ private fun AppTab.title(): String = when (this) {
     AppTab.CITIES -> "城市"
 }
 
-/**
- * 图2仪器语言的整行三段选择器：紧贴内容的全宽三段，无胶囊外壳、无投影、无磨砂；
- * 段间 0.5dp 发丝分隔，顶部 0.5dp 发丝顶线，选中仅靠文字加粗 + 底部 2dp 下划线指示。
- * 签名保持与旧 MinimalBottomBar 一致，调用点（MainActivity）无需改动；
- * 状态由外部 activeTab 驱动，切换即时生效且不重建页面（MainActivity 侧仍复用既有
- * SaveableStateProvider / AnimatedContent 常驻页）。
- */
 @Composable
 fun MinimalBottomBar(
     activeTab: AppTab,
@@ -72,96 +84,214 @@ fun MinimalBottomBar(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val configuration = LocalConfiguration.current
-    val isCompact = configuration.screenWidthDp < 360 ||
-        configuration.screenHeightDp <= 420 ||
-        (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenHeightDp < 500)
-    val barHeight = if (isCompact) 52.dp else VernierNavigationHeight
-    val iconSize = if (isCompact) 18.dp else 20.dp
-    val labelSize = if (isCompact) 10.sp else 11.sp
+    var expanded by remember { mutableStateOf(false) }
+    var previousTab by remember { mutableStateOf(activeTab) }
+    var closingTab by remember { mutableStateOf<AppTab?>(null) }
+    LaunchedEffect(activeTab, closingTab, motionEnabled) {
+        val tabChanged = previousTab != activeTab
+        previousTab = activeTab
+        if (closingTab == activeTab) {
+            if (motionEnabled) delay(160)
+            expanded = false
+            closingTab = null
+        } else if (tabChanged) {
+            expanded = false
+            closingTab = null
+        }
+    }
+    BackHandler(enabled = expanded) {
+        expanded = false
+        closingTab = null
+    }
 
-    val palette = KonghouTheme.colors
-    val ink = palette.ink
-    val sub = palette.sub
-    val hairline = palette.hairline
-    // 平面底色：用主题 surface（图2式扁平），不做玻璃/磨砂/投影。
-    val surface = palette.surface
+    val effects = LocalVernierEffects.current
+    val contentHaze = LocalContentHazeState.current
+    val isPhysicalSky = KonghouTheme.colors.isPhysicalSky
+    val spec = effects.resolveNavSpec(isDark = darkBackdrop, isPhysicalSky = isPhysicalSky)
+    val useBackdropBlur = spec.enableBackdropBlur && contentHaze != null
+    val glass = effects.glassLevel.amount
 
-    Box(
-        modifier = modifier
-            .navigationBarsPadding()
-            .fillMaxWidth()
-            .height(barHeight)
-            .background(surface)
-    ) {
-        // 顶部 0.5dp 发丝线（整行）
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(hairline)
-                .align(Alignment.TopCenter)
+    val ink = if (darkBackdrop) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+    val transition = animateFloatAsState(
+        if (expanded) 1f else 0f,
+        if (motionEnabled) spring(dampingRatio = 0.95f, stiffness = 565f) else snap(),
+        label = "NavigationMorph"
+    )
+    val selection = animateFloatAsState(
+        activeTab.ordinal.toFloat(),
+        if (motionEnabled) spring(dampingRatio = 0.94f, stiffness = 690f) else snap(),
+        label = "NavigationGlassSelection"
+    )
+    val handleInteraction = remember { MutableInteractionSource() }
+    val ready by remember { derivedStateOf { expanded && transition.value >= 0.86f } }
+    val showOptions by remember { derivedStateOf { transition.value > 0.53f } }
+
+    val blurModifier = if (useBackdropBlur && contentHaze != null) {
+        Modifier.hazeEffect(
+            state = contentHaze,
+            style = HazeStyle(
+                backgroundColor = spec.backgroundColor,
+                tint = HazeTint(spec.tintColor.copy(alpha = spec.tintAlpha)),
+                blurRadius = spec.blurRadius,
+                noiseFactor = spec.noiseFactor
+            )
         )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppTab.entries.forEachIndexed { index, tab ->
-                if (index > 0) {
-                    // 段间 0.5dp 发丝分隔线
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .width(0.5.dp)
-                            .background(hairline)
+    } else {
+        Modifier
+    }
+
+    val shadowColor = if (darkBackdrop) Color.Black.copy(alpha = 0.36f) else Color(0xFF0F172A).copy(alpha = 0.14f)
+
+    BoxWithConstraints(
+        modifier.navigationBarsPadding().fillMaxWidth().height(VernierNavigationHeight)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val openWidth = minOf(207.dp, maxWidth)
+        val ballDiameter = minOf(54.dp, openWidth)
+        val buttonDiameter = minOf(48.dp, (openWidth / 3f - 4.dp).coerceAtLeast(0.dp))
+        val margin = (ballDiameter - buttonDiameter) / 2f
+
+        Box(
+            Modifier.layout { measurable, constraints ->
+                val width = (ballDiameter + (openWidth - ballDiameter) * transition.value.coerceIn(0f, 1f))
+                    .roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
+                .height(ballDiameter)
+                .shadow(
+                    elevation = spec.shadowElevation,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = shadowColor,
+                    spotColor = shadowColor
+                )
+                .clip(CircleShape)
+                .then(blurModifier)
+                .drawWithCache {
+                    val diameter = size.height.coerceAtLeast(1f)
+                    val inset = 0.5.dp.toPx()
+                    val strokeW = 1f.coerceAtLeast(0.8.dp.toPx())
+                    val light = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = glass * if (darkBackdrop) 0.24f else 0.62f), Color.Transparent),
+                        center = Offset(diameter * 0.29f, diameter * 0.13f),
+                        radius = diameter * 0.94f
                     )
-                }
-                val selected = tab == activeTab
-                val interaction = remember(tab) { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .instrumentPressScale(interaction, pressedScale = 0.96f, enabled = motionEnabled)
-                        .selectable(
-                            selected = selected,
-                            enabled = true,
-                            role = Role.Tab,
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = {
-                                if (tab == activeTab) onToggleFeedback() else onSelect(tab)
-                            }
+                    val rim = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = spec.topHighlightAlpha),
+                            ink.copy(alpha = spec.bottomBorderAlpha)
                         )
-                        .semantics { contentDescription = tab.title() }
-                        .padding(vertical = if (isCompact) 6.dp else 8.dp),
+                    )
+                    val corner = CornerRadius((diameter / 2f - inset).coerceAtLeast(0f))
+                    val rectSize = Size(
+                        (size.width - inset * 2f).coerceAtLeast(0f),
+                        (size.height - inset * 2f).coerceAtLeast(0f)
+                    )
+                    onDrawWithContent {
+                        if (!useBackdropBlur) {
+                            drawRect(spec.tintColor.copy(alpha = spec.tintAlpha))
+                        }
+                        if (glass > 0f) drawRect(light)
+                        drawContent()
+                        drawRoundRect(
+                            brush = rim,
+                            topLeft = Offset(inset, inset),
+                            size = rectSize,
+                            cornerRadius = corner,
+                            style = Stroke(strokeW)
+                        )
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (!ready) {
+                Box(
+                    Modifier.size(ballDiameter).graphicsLayer {
+                        alpha = 1f - ((transition.value - 0.51f) / 0.35f).coerceIn(0f, 1f)
+                    }
+                        .clickable(
+                            interactionSource = handleInteraction,
+                            indication = null,
+                            role = Role.Button
+                        ) {
+                            closingTab = null
+                            expanded = !expanded
+                            onToggleFeedback()
+                        }
+                        .semantics {
+                            contentDescription = if (expanded) "收起导航" else "展开导航，当前${activeTab.title()}"
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        TabGlyph(
-                            tab,
-                            if (selected) ink else sub,
-                            Modifier.size(iconSize)
+                    TabGlyph(
+                        activeTab, ink,
+                        Modifier.instrumentPressScale(handleInteraction, enabled = motionEnabled)
+                    )
+                }
+            }
+            if (showOptions) {
+                Box(Modifier.matchParentSize().selectableGroup().drawBehind {
+                    val progress = transition.value.coerceIn(0f, 1f)
+                    val alpha = navigationOptionAlpha(progress)
+                    if (alpha > 0f) {
+                        val anchor = ballDiameter.toPx() / 2f
+                        val step = (openWidth - ballDiameter).toPx() * progress / 2f
+                        val fromStart = anchor + step * selection.value.coerceIn(0f, AppTab.entries.lastIndex.toFloat())
+                        val center = Offset(if (layoutDirection == LayoutDirection.Ltr) fromStart else size.width - fromStart, size.height / 2f)
+                        val radius = buttonDiameter.toPx() / 2f
+                        val fill = if (darkBackdrop) Color.White else ink
+                        drawCircle(fill.copy(alpha = (0.13f + 0.08f * glass) * alpha), radius, center)
+                        if (glass > 0f) {
+                            drawCircle(
+                                Color.White.copy(alpha = (if (darkBackdrop) 0.30f else 0.76f) * glass * alpha),
+                                radius = (radius - 0.5.dp.toPx()).coerceAtLeast(0f),
+                                center = center,
+                                style = Stroke(0.8.dp.toPx())
+                            )
+                        }
+                    }
+                }) {
+                    AppTab.entries.forEach { tab ->
+                        val selected = tab == activeTab
+                        val interaction = remember(tab) { MutableInteractionSource() }
+                        val emphasis = animateFloatAsState(
+                            if (selected) 1f else 0f,
+                            if (motionEnabled) spring(dampingRatio = 0.94f, stiffness = 450f) else snap(),
+                            label = "NavigationSelection"
                         )
-                        Spacer(Modifier.height(if (isCompact) 2.dp else 3.dp))
-                        Text(
-                            text = tab.title(),
-                            fontSize = labelSize,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) ink else sub,
-                            maxLines = 1
-                        )
-                        // 选中指示：仅底部 2dp 下划线（宽度 24dp），未选中保留占位避免跳动
                         Box(
-                            Modifier
-                                .padding(top = if (isCompact) 2.dp else 3.dp)
-                                .height(2.dp)
-                                .width(if (isCompact) 20.dp else 24.dp)
-                                .background(if (selected) ink else androidx.compose.ui.graphics.Color.Transparent)
-                        )
+                            Modifier.align(Alignment.CenterStart)
+                                .offset {
+                                    val step = (openWidth - ballDiameter) * transition.value.coerceIn(0f, 1f) / 2f
+                                    IntOffset((margin + step * tab.ordinal.toFloat()).roundToPx(), 0)
+                                }
+                                .size(buttonDiameter).graphicsLayer {
+                                    alpha = navigationOptionAlpha(transition.value) * (0.74f + 0.26f * emphasis.value)
+                                }
+                                .instrumentPressScale(interaction, pressedScale = 0.94f, enabled = motionEnabled)
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = selected,
+                                    enabled = ready,
+                                    role = Role.Tab,
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClick = {
+                                        closingTab = tab
+                                        if (tab == activeTab) onToggleFeedback() else onSelect(tab)
+                                    }
+                                )
+                                .semantics { contentDescription = tab.title() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TabGlyph(tab, ink, Modifier.graphicsLayer {
+                                val scale = 0.94f + 0.06f * emphasis.value
+                                scaleX = scale
+                                scaleY = scale
+                            })
+                        }
                     }
                 }
             }
@@ -169,9 +299,12 @@ fun MinimalBottomBar(
     }
 }
 
+private fun navigationOptionAlpha(progress: Float): Float =
+    ((progress - 0.53f) / 0.33f).coerceIn(0f, 1f)
+
 @Composable
-private fun TabGlyph(tab: AppTab, iconColor: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
+private fun TabGlyph(tab: AppTab, iconColor: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(23.dp)) {
         val u = size.minDimension / 24f
         val stroke = Stroke(width = 1.65f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (tab) {

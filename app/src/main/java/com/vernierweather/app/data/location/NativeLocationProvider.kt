@@ -103,7 +103,7 @@ class NativeLocationProvider(
         private const val GEOCODER_TIMEOUT_MS = 3_500L
         private const val REMOTE_GEOCODE_TIMEOUT_MS = 4_000L
         private const val FRESH_CACHE_MAX_AGE_MS = 90_000L
-        private const val FALLBACK_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1_000L
+        private const val FALLBACK_CACHE_MAX_AGE_MS = 10 * 60 * 1_000L
         private const val FRESH_CACHE_MAX_ACCURACY_M = 120f
         private const val STREET_TRUST_MAX_ACCURACY_M = 200f
 
@@ -154,8 +154,15 @@ class NativeLocationProvider(
                 ?: cachedBest?.takeIf { (now - it.time) in 0..FALLBACK_CACHE_MAX_AGE_MS }
         } ?: return NativeLocationResult.Unavailable
 
-        val allowStreet = !location.hasAccuracy() || location.accuracy <= STREET_TRUST_MAX_ACCURACY_M
-        val city = resolveCityFromCoordinates(location.latitude, location.longitude, allowStreet)
+        // Only a fresh fix (<= FRESH_CACHE_MAX_AGE_MS old) with known, tight
+        // accuracy may contribute district/street labels; a stale or coarse
+        // fallback must not produce a wrong district (e.g. last-known Yangpu
+        // while the user is now in Jing'an). Weather still resolves from the
+        // coordinates either way.
+        val trustGeo = location.hasAccuracy() &&
+            location.accuracy <= STREET_TRUST_MAX_ACCURACY_M &&
+            kotlin.math.abs(now - location.time) <= FRESH_CACHE_MAX_AGE_MS
+        val city = resolveCityFromCoordinates(location.latitude, location.longitude, trustGeo)
         return NativeLocationResult.Success(
             city = city,
             provider = location.provider ?: "native"
@@ -276,14 +283,14 @@ class NativeLocationProvider(
     private suspend fun resolveCityFromCoordinates(
         lat: Double,
         lon: Double,
-        allowStreet: Boolean
+        trustGeo: Boolean
     ): CityRecord = withContext(Dispatchers.IO) {
         val systemTz = runCatching { ZoneId.systemDefault().id }.getOrDefault("Asia/Shanghai")
 
         // 1. Android 原生 Geocoder（提取市 + 区 + 街道/路名）
         val androidGeo = reverseGeocodeWithAndroid(lat, lon)
-        if (androidGeo != null && androidGeo.district.isNotBlank() && (!allowStreet || androidGeo.street.isNotBlank())) {
-            return@withContext buildCityRecord(androidGeo, lat, lon, systemTz, allowStreet)
+        if (androidGeo != null && androidGeo.district.isNotBlank() && (!trustGeo || androidGeo.street.isNotBlank())) {
+            return@withContext buildCityRecord(androidGeo, lat, lon, systemTz, trustGeo)
         }
 
         // 2. OSM Nominatim zoom=18（精准补全区县 + 道路名，直辖市精确分离市/区）
@@ -296,17 +303,17 @@ class NativeLocationProvider(
                 admin1 = nominatimGeo.admin1.ifBlank { androidGeo?.admin1.orEmpty() },
                 country = nominatimGeo.country.ifBlank { androidGeo?.country ?: "中国" }
             )
-            return@withContext buildCityRecord(merged, lat, lon, systemTz, allowStreet)
+            return@withContext buildCityRecord(merged, lat, lon, systemTz, trustGeo)
         }
 
         if (androidGeo != null) {
-            return@withContext buildCityRecord(androidGeo, lat, lon, systemTz, allowStreet)
+            return@withContext buildCityRecord(androidGeo, lat, lon, systemTz, trustGeo)
         }
 
         // 3. BigDataCloud 免 Key 备源（市 + 区）
         val remoteGeo = reverseGeocodeWithBigDataCloud(lat, lon)
         if (remoteGeo != null) {
-            return@withContext buildCityRecord(remoteGeo, lat, lon, systemTz, allowStreet)
+            return@withContext buildCityRecord(remoteGeo, lat, lon, systemTz, trustGeo)
         }
 
         // 4. CityCatalog / 经纬度兜底
@@ -314,7 +321,7 @@ class NativeLocationProvider(
         if (nearest != null) {
             return@withContext buildCityRecord(
                 ResolvedGeoPlace(nearest.name, "", "", nearest.admin1, nearest.country),
-                lat, lon, nearest.timezone, allowStreet = false
+                lat, lon, nearest.timezone, trustGeo = false
             )
         }
 
@@ -322,7 +329,7 @@ class NativeLocationProvider(
         val lonLabel = if (lon >= 0) "%.2f°E".format(Locale.US, lon) else "%.2f°W".format(Locale.US, -lon)
         buildCityRecord(
             ResolvedGeoPlace("当前位置", "", "", "$latLabel, $lonLabel", ""),
-            lat, lon, systemTz, allowStreet = false
+            lat, lon, systemTz, trustGeo = false
         )
     }
 
@@ -476,7 +483,7 @@ class NativeLocationProvider(
         lat: Double,
         lon: Double,
         timezone: String,
-        allowStreet: Boolean
+        trustGeo: Boolean
     ): CityRecord = CityRecord(
         id = "current_loc",
         name = place.city,
@@ -486,7 +493,7 @@ class NativeLocationProvider(
         longitude = lon,
         timezone = timezone,
         isCurrentLocation = true,
-        district = place.district,
-        street = if (allowStreet) place.street else ""
+        district = if (trustGeo) place.district else "",
+        street = if (trustGeo) place.street else ""
     )
 }

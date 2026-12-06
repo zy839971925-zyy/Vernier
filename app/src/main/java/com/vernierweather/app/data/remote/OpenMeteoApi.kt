@@ -290,7 +290,7 @@ class OpenMeteoApi(private val client: OkHttpClient) {
             val url = "https://air-quality-api.open-meteo.com/v1/air-quality" +
                 "?latitude=${"%.4f".format(Locale.US, lat)}" +
                 "&longitude=${"%.4f".format(Locale.US, lon)}" +
-                "&current=us_aqi,european_aqi,pm2_5,pm10,co,no2,so2,o3&timezone=auto&timeformat=unixtime"
+                "&current=us_aqi,european_aqi,pm2_5,pm10&timezone=auto&timeformat=unixtime"
             val body = executeGet(url)
             val dto = json.decodeFromString<AirQualityResponseDto>(body).current ?: return@withContext null
             AirQualitySnapshot(
