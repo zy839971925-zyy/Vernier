@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.RectangleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -487,7 +488,7 @@ fun NowScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RectangleShape)
                                 .clickable { viewModel.selectTab(AppTab.CITIES, view) }
                                 .padding(end = 4.dp)
                         ) {
@@ -530,7 +531,7 @@ fun NowScreen(
                             Box(
                                 modifier = Modifier
                                     .size(5.dp)
-                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .clip(RectangleShape)
                                     .background(ledColor)
                             )
                             Text(
@@ -560,7 +561,7 @@ fun NowScreen(
                             modifier = Modifier
                                 .graphicsLayer { alpha = if (isNow) 0f else 1f }
                                 .padding(top = 6.dp)
-                                .clip(RoundedCornerShape(99.dp))
+                                .clip(RectangleShape)
                                 .background(
                                     if (colors.isPhysicalSky) Color.White.copy(alpha = if (colors.isDark) 0.05f else 0.14f)
                                     else colors.stripWell.copy(alpha = 0.65f)
@@ -569,7 +570,7 @@ fun NowScreen(
                                     0.5.dp,
                                     if (colors.isPhysicalSky) Color.White.copy(alpha = 0.14f)
                                     else colors.hairline,
-                                    RoundedCornerShape(99.dp)
+                                    RectangleShape
                                 )
                                 .then(if (isNow) Modifier.clearAndSetSemantics { }
                                     else Modifier.clickable(onClick = returnNowAction))
@@ -618,7 +619,7 @@ fun NowScreen(
                             text = statusTimeText,
                             style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = headerSub),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RectangleShape)
                                 .clickable {
                                     viewModel.dispatchFeedback(DialFeedbackEvent.TICK_NORMAL, view)
                                     viewModel.refreshActiveCity()
@@ -812,6 +813,7 @@ fun NowScreen(
                     }
                 }
                 if (hasWeatherData) item("precipitation") {
+                    WeatherInstrumentSection {
                     PrecipRhythmCard(
                         slots = slots,
                         nowSlotIndex = bundle.nowSlotIndex,
@@ -822,6 +824,7 @@ fun NowScreen(
                             scope.launch { dialController.animateToTarget(idx, state.preferences.motionEnabled) }
                         }
                     )
+                    }
                 }
                 item("hourly") {
                     WeatherInstrumentSection {

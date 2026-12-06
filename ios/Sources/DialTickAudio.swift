@@ -29,6 +29,10 @@ enum DialTickAudio {
     private static var nowID: SystemSoundID = 0
     private static var midnightID: SystemSoundID = 0
 
+    /// Register all three sounds now (launch) so the first dial tick never
+    /// synthesizes + writes a WAV file on the caller's thread.
+    static func prewarm() { ensureRegistered() }
+
     static func playTick() { play(.tick) }
     static func playNowAnchor() { play(.now) }
     static func playMidnight() { play(.midnight) }

@@ -220,6 +220,14 @@ jobs:
           ls -lh "$RUNNER_TEMP/Vernier.ipa"
           shasum -a 256 "$RUNNER_TEMP/Vernier.ipa"
           unzip -l "$RUNNER_TEMP/Vernier.ipa" | head -40
+          # M4: a signed IPA must carry _CodeSignature; fail loudly if it is missing.
+          if [ "$EXPORT_MODE" = "signed" ]; then
+            if ! unzip -l "$RUNNER_TEMP/Vernier.ipa" | grep -q '_CodeSignature/CodeResources'; then
+              echo '::error::Signed IPA is missing _CodeSignature/CodeResources. Refusing to distribute as a signed build.'
+              exit 1
+            fi
+            echo 'Signed IPA _CodeSignature verified.'
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

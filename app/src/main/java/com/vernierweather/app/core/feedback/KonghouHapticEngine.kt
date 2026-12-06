@@ -1,7 +1,10 @@
 package com.vernierweather.app.core.feedback
 
 import android.content.Context
+import android.database.ContentObserver
 import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationAttributes
@@ -73,6 +76,31 @@ class KonghouHapticEngine(private val context: Context) {
 
     private var lastNormalTickMs = -25L
     private var anchorProtectedUntilMs = 0L
+    private var cachedSysEnabled = true
+    private var cachedIntensity = 100
+    @Volatile private var settingsCacheAtMs = 0L
+    private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { settingsCacheAtMs = 0L }
+    }
+    init {
+        runCatching {
+            context.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.HAPTIC_FEEDBACK_ENABLED), false, settingsObserver)
+            context.contentResolver.registerContentObserver(Settings.System.getUriFor("haptic_feedback_intensity"), false, settingsObserver)
+            refreshSettingsCache(force = true)
+        }
+        settingsCacheAtMs = 0L
+    }
+    private fun refreshSettingsCache(force: Boolean = false) {
+        val nowMs = SystemClock.uptimeMillis()
+        if (!force && nowMs - settingsCacheAtMs < 1000L) return
+        cachedSysEnabled = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 1
+        }.getOrDefault(true)
+        cachedIntensity = runCatching {
+            Settings.System.getInt(context.contentResolver, "haptic_feedback_intensity", 100)
+        }.getOrDefault(100).coerceIn(0, 100)
+        settingsCacheAtMs = nowMs
+    }
 
     fun trigger(
         event: DialFeedbackEvent,
@@ -92,15 +120,13 @@ class KonghouHapticEngine(private val context: Context) {
             event == DialFeedbackEvent.WEATHER_STORM ||
             event == DialFeedbackEvent.PULL_REFRESH_DONE
 
-        if (now < anchorProtectedUntilMs) return
+        if (now < anchorProtectedUntilMs && event != DialFeedbackEvent.BOUNDARY_STOP) return
         val minTickGap = 33L
         if (event == DialFeedbackEvent.TICK_NORMAL && now - lastNormalTickMs < minTickGap) return
 
-        // 系统触觉总开关：全 API 级别统一读取，API33+ 不再旁路。
-        val sysEnabled = runCatching {
-            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 1
-        }.getOrDefault(true)
-        if (!sysEnabled) return
+        // 系统触觉总开关：缓存读取（ContentObserver 失效 + 1s 上限），避免每次触发 2× Binder。
+        refreshSettingsCache()
+        if (!cachedSysEnabled) return
         val ampScale = systemIntensityScale()
         if (ampScale <= 0f) return
 
@@ -144,10 +170,8 @@ class KonghouHapticEngine(private val context: Context) {
 
     private fun systemIntensityScale(): Float {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return 1f
-        val intensity = runCatching {
-            Settings.System.getInt(context.contentResolver, "haptic_feedback_intensity", 100)
-        }.getOrDefault(100).coerceIn(0, 100)
-        return intensity / 100f
+        refreshSettingsCache()
+        return cachedIntensity / 100f
     }
 
     private fun buildEffect(event: DialFeedbackEvent, speed: Float, ampScale: Float = 1f): VibrationEffect? {

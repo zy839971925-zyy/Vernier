@@ -248,7 +248,7 @@ struct PrecipRhythmCard: View {
                                 let idx = min(next12.count - 1, max(0, Int(floor(val.location.x / (w / CGFloat(next12.count))))))
                                 let target = next12[idx]
                                 selectedTime = (idx == 0) ? nil : target.time
-                                if feedback { VernierHaptics.shared.tick() }
+                                if feedback { VernierHaptics.shared.selection() }
                             }
                     )
                 }
@@ -261,7 +261,7 @@ struct PrecipRhythmCard: View {
                         if let slot = next12.value(at: idx) {
                             Button {
                                 selectedTime = (idx == 0) ? nil : slot.time
-                                if feedback { VernierHaptics.shared.tick() }
+                                if feedback { VernierHaptics.shared.selection() }
                             } label: {
                                 Text(idx == 0 ? "此刻" : forecast.clock(slot.time))
                                     .font(.caption2.monospacedDigit())

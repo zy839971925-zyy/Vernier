@@ -33,6 +33,10 @@ final class VernierHaptics {
     private var lastTick = TimeInterval.zero
     /// Sentinel protection window (95 ms) after anchor/midnight double beats.
     private var quietUntil = TimeInterval.zero
+    /// Generation counter: bumped by `resetThrottle()` so a sentinel's
+    /// delayed second beat (asyncAfter) can never fire after a new grab.
+    private var generation = 0
+    private var pendingSecond: DispatchWorkItem?
 
     func prepare() { selection.prepare() }
 
@@ -40,8 +44,27 @@ final class VernierHaptics {
     /// gusts; none is ever scheduled by this class beyond the sentinel
     /// double-beat tail, which is bounded (≤34 ms).
     func resetThrottle() {
+        generation += 1
+        pendingSecond?.cancel()
+        pendingSecond = nil
         lastTick = .zero
         quietUntil = .zero
+    }
+
+    /// Haptic-only selection for ordinary buttons/taps: same selection
+    /// generator as `tick()` but no synthesized click, so buttons do not
+    /// inherit the dial's 16 ms mechanical sound.
+    func selection() {
+        selection.selectionChanged()
+        selection.prepare()
+    }
+
+    /// Unified hour-crossing classification shared by dial, time tape and
+    /// radar: now-anchor beats midnight-cross beats plain tick.
+    func hour(isNow: Bool, crossedMidnight: Bool) {
+        if isNow { anchor() }
+        else if crossedMidnight { midnight() }
+        else { tick() }
     }
 
     /// Ordinary detent tick (5° dial steps and all existing call sites):
@@ -80,10 +103,15 @@ final class VernierHaptics {
         impact.impactOccurred(intensity: first)
         impact.prepare()
         let generator = impact
-        DispatchQueue.main.asyncAfter(deadline: .now() + gap) {
+        let gen = generation
+        let work = DispatchWorkItem {
+            guard gen == generation else { return }
             generator.impactOccurred(intensity: second)
             generator.prepare()
         }
+        pendingSecond?.cancel()
+        pendingSecond = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap, execute: work)
         play()
     }
 }

@@ -98,8 +98,7 @@ struct RadarWaveformScrubber: View {
                         let rounded = Int(nextPos.rounded())
                         if feedback && rounded != lastHapticFrame {
                             lastHapticFrame = rounded
-                            if rounded == nowIndex { VernierHaptics.shared.confirm() }
-                            else { VernierHaptics.shared.tick() }
+                            VernierHaptics.shared.hour(isNow: rounded == nowIndex, crossedMidnight: false)
                         }
                         onScrub(nextPos)
                     }

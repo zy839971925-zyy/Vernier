@@ -132,6 +132,8 @@ class DialPhysicsController(
         if (lastStrokeNanos != 0L && abs(bounded - visualVal) > 1e-4f) {
             val instV = ((bounded - visualVal) * 1000f / dtMs).coerceIn(-28f, 28f)
             velocity = 0.42f * velocity + 0.58f * instV
+        } else if (lastStrokeNanos != 0L) {
+            velocity *= 0.42f
         }
         lastStrokeNanos = nowNanos
         visualVal = bounded
@@ -214,6 +216,7 @@ class DialPhysicsController(
         val dist = abs(to - from)
         if (!motionEnabled || dist <= 0.002f) {
             visualVal = to
+            lastMicroIndex = microIndexOf(visualVal)
             if (carryReleaseVelocity) onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             return
         }
@@ -240,6 +243,7 @@ class DialPhysicsController(
                 visualVal = if (t >= 1f) to else from + delta * u.coerceIn(0f, 1f)
                 if (t >= 1f) break
             }
+            lastMicroIndex = microIndexOf(visualVal)
             if (carryReleaseVelocity) {
                 onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             }

@@ -187,7 +187,7 @@ class WeatherRepository(
                 tempC = t,
                 apparentTempC = t - 1.0,
                 dewPointC = t - 6.5,
-                humidityPercent = if (wmo == 61) 76 else null,
+                humidityPercent = null, // 离线不伪造：无实测显待同步
                 precipProbPercent = if (wmo == 61) 68 else 12,
                 precipMm = if (wmo == 61) 1.4 else 0.0,
                 weatherCode = wmo,
@@ -196,7 +196,7 @@ class WeatherRepository(
                 windDirDeg = 135,
                 uvIndex = if (isDay) 4.0 else 0.0,
                 visibilityMeters = if (wmo == 61) 8000.0 else 16000.0,
-                surfacePressureHpa = 1016.0
+                surfacePressureHpa = null
             )
         }
         val nowSlot = slots[6]
@@ -213,7 +213,7 @@ class WeatherRepository(
             currentIsDay = nowSlot.isDay,
             currentWindKmh = nowSlot.windSpeedKmh,
             currentWindDirDeg = nowSlot.windDirDeg,
-            currentPressureHpa = 1016.0,
+            currentPressureHpa = null,
             todayHighC = high,
             todayLowC = low,
             nowSlotIndex = 6,

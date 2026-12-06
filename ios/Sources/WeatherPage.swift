@@ -268,7 +268,7 @@ struct WeatherPage: View {
             .accessibilityLabel("定位当前城市")
 
             Button {
-                if feedback { VernierHaptics.shared.tick() }
+                if feedback { VernierHaptics.shared.selection() }
                 Task { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
             } label: {
                 VernierIcon(.refresh, size: 18)
@@ -561,7 +561,7 @@ private struct HourlyStrip: View {
                         Button {
                             if selected != hour.time {
                                 selected = isAnchor ? nil : hour.time
-                                if feedback { VernierHaptics.shared.tick() }
+                                if feedback { VernierHaptics.shared.selection() }
                             }
                         } label: {
                             VStack(spacing: 6) {

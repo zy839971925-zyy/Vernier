@@ -67,11 +67,12 @@ struct RadarPage: View {
     private func expandedInstrumentLayout(pos: Double) -> some View {
         // Short windows (landscape phone / short iPad split): shrink the dial
         // and let content scroll instead of clipping.
-        let shortWindow = metrics.size.height < 550
-        // 横屏仪表占横向主宽（iPad 横屏雷达显著放大）：宽度预算取窗口宽 0.52、上限 620；
-        // 短高窗仍受高度预算与 260 上限约束。宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
-        let dialSize = min(metrics.size.height - (shortWindow ? 150 : 190), metrics.size.width * 0.52, 620)
-        let fittedDialSize = shortWindow ? min(dialSize, 260) : dialSize
+        // 横屏仪表占横向主宽（iPad 横屏雷达显著放大）：宽度预算取窗口宽 0.52、上限 620。
+        // 高度预算连续线性（max(220, h − 190)），550pt 处无 260 上限的跳变；
+        // 宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
+        let heightBudget = max(220, metrics.size.height - 190)
+        let dialSize = min(metrics.size.width * 0.52, 620, heightBudget)
+        let fittedDialSize = dialSize
         let rightDeckTarget = min(metrics.rightDeckWidth, 520,
                                   max(320, metrics.size.width - fittedDialSize - metrics.horizontalPadding * 2 - 34))
         let content = VStack(alignment: .leading, spacing: 18) {
@@ -147,7 +148,7 @@ struct RadarPage: View {
             VStack(alignment: .trailing, spacing: 5) {
                 Button {
                     playing = false
-                    if feedback { VernierHaptics.shared.tick() }
+                    if feedback { VernierHaptics.shared.selection() }
                     Task {
                         await store.reloadRadar(force: true, isDark: scheme == .dark)
                         syncVisualPosToNow()
@@ -183,6 +184,8 @@ struct RadarPage: View {
             onBeginDrag: {
                 playing = false
                 dragging = true
+                VernierHaptics.shared.resetThrottle()
+                if feedback { VernierHaptics.shared.prepare() }
             },
             onAngleDelta: { delta in
                 guard frames.count > 1 else { return }
@@ -191,8 +194,7 @@ struct RadarPage: View {
                 visualPos = min(Double(frames.count - 1), max(0.0, visualPos + stepDelta))
                 let nextInt = Int(visualPos.rounded())
                 if feedback && nextInt != prevInt {
-                    if nextInt == nowIndex { VernierHaptics.shared.confirm() }
-                    else { VernierHaptics.shared.tick() }
+                    VernierHaptics.shared.hour(isNow: nextInt == nowIndex, crossedMidnight: false)
                 }
             },
             onEndDrag: {

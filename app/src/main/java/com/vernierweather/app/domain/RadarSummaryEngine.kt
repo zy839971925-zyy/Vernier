@@ -26,7 +26,7 @@ object RadarSummaryEngine {
         val cur = frames[idx]
         val hot = analyzeFrame(cur)
 
-        if (hot.peakVal < 0.14f) {
+        if (hot.peakVal < 0.11f) {
             return if (cur.isForecast) {
                 "周边 ${cur.maxRadiusKm.roundToInt()}km 预计无明显降水"
             } else {
@@ -35,10 +35,10 @@ object RadarSummaryEngine {
         }
 
         val intensityLabel = when {
-            hot.peakVal >= 0.72f -> "强降水带"
-            hot.peakVal >= 0.45f -> "中雨回波"
-            hot.peakVal >= 0.26f -> "小雨回波"
-            else -> "零星弱回波"
+            hot.peakVal >= 0.72f -> "暴雨"
+            hot.peakVal >= 0.52f -> "大雨"
+            hot.peakVal >= 0.30f -> "中雨"
+            else -> "小雨"
         }
 
         val trendText = if (idx > 0) {
@@ -46,23 +46,23 @@ object RadarSummaryEngine {
             val distDelta = hot.distKm - prevHot.distKm
             val peakDelta = hot.peakVal - prevHot.peakVal
             when {
-                hot.centerVal >= 0.18f && prevHot.centerVal < 0.14f -> "正移入城区"
-                hot.centerVal >= 0.18f && peakDelta > 0.12f -> "正在增强"
-                hot.centerVal >= 0.18f && peakDelta < -0.12f -> "逐渐减弱"
-                distDelta <= -6f && prevHot.peakVal >= 0.14f -> "正靠近市区"
-                distDelta >= 6f && prevHot.peakVal >= 0.14f -> "正逐渐移出"
+                hot.centerVal >= 0.18f && prevHot.centerVal < 0.11f -> "正移入城区"
+                hot.centerVal >= 0.18f && peakDelta > 0.08f -> "正在增强"
+                hot.centerVal >= 0.18f && peakDelta < -0.08f -> "逐渐减弱"
+                distDelta <= -4f && prevHot.peakVal >= 0.11f -> "正靠近市区"
+                distDelta >= 4f && prevHot.peakVal >= 0.11f -> "正逐渐移出"
                 else -> "移动缓慢"
             }
         } else {
             if (cur.isForecast) "预报推演" else "实况观测"
         }
 
-        if (hot.centerVal >= 0.18f || hot.distKm < 12f) {
+        if (hot.centerVal >= 0.18f || hot.distKm <= 14f) {
             return "城区上空有${intensityLabel} · $trendText"
         }
 
         val dir = compassZh(hot.bearingDeg)
-        val distRounded = ((hot.distKm / 5f).roundToInt() * 5).coerceIn(10, cur.maxRadiusKm.roundToInt())
+        val distRounded = ((hot.distKm / 5f).roundToInt() * 5).coerceIn(5, cur.maxRadiusKm.roundToInt())
         return "${dir}方向约 ${distRounded}km 处有${intensityLabel} · $trendText"
     }
 
@@ -87,10 +87,10 @@ object RadarSummaryEngine {
                 val valI = grid[gy * 30 + gx]
                 val dKm = rNorm * rMax
                 if (dKm <= 14f && valI > centerMax) centerMax = valI
-                if (valI >= 0.14f) {
+                if (valI >= 0.11f) {
                     activeCount++
                     if (valI > peakVal) peakVal = valI
-                    val w = valI * valI * (1.35f - rNorm * 0.55f).coerceAtLeast(0.2f)
+                    val w = valI * valI
                     weightedDist += dKm * w
                     weightedU += u * w
                     weightedV += v * w

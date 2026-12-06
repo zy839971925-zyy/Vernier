@@ -126,7 +126,10 @@ struct TimeTape: View {
                         if start == nil {
                             guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
                             start = Double(selectedIndex)
-                            if feedback { VernierHaptics.shared.prepare() }
+                            if feedback {
+                                VernierHaptics.shared.resetThrottle()
+                                VernierHaptics.shared.prepare()
+                            }
                         }
                         guard let start else { return }
                         let continuous = min(Double(forecast.hours.count - 1),
@@ -167,10 +170,20 @@ struct TimeTape: View {
         .onDisappear { finish() }
     }
 
+    private func dayOffset(of hourIndex: Int) -> Int {
+        guard let hour = forecast.hours.value(at: hourIndex) else { return 0 }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = forecast.zone
+        return cal.dateComponents([.day],
+            from: cal.startOfDay(for: forecast.current.time),
+            to: cal.startOfDay(for: hour.time)).day ?? 0
+    }
+
     private func commit(_ index: Int) {
         guard index != selectedIndex, let hour = forecast.hours.value(at: index) else { return }
+        let crossedMidnight = dayOffset(of: index) != dayOffset(of: selectedIndex)
         selected = index == nowIndex ? nil : hour.time
-        if feedback { VernierHaptics.shared.tick() }
+        if feedback { VernierHaptics.shared.hour(isNow: index == nowIndex, crossedMidnight: crossedMidnight) }
     }
 
     private func finish() {

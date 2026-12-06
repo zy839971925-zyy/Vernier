@@ -1,10 +1,6 @@
 package com.vernierweather.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.drawBehind
 import com.vernierweather.app.ui.theme.LocalVernierEffects
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -32,7 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.RectangleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -349,12 +345,6 @@ fun HourlyGlanceStrip(
         }
     }
 
-    val selectedWash = if (colors.isDark) {
-        Color.White.copy(alpha = 0.12f)
-    } else {
-        Color(0xFF141B26).copy(alpha = 0.07f)
-    }
-
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -390,18 +380,10 @@ fun HourlyGlanceStrip(
                 val glyph = WmoWeatherMapper.toGlyphType(
                     slot.weatherCode, slot.isDay, slot.windSpeedKmh, slot.precipMm
                 )
-                val motion = LocalVernierEffects.current.motionEnabled
-                val bgColor = animateColorAsState(
-                    targetValue = if (isSel) selectedWash else Color.Transparent,
-                    animationSpec = if (motion) tween(175) else snap(),
-                    label = "HourlyBg"
-                )
-
                 Column(
                     modifier = Modifier
                         .width(50.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .drawBehind { drawRect(bgColor.value) }
+                        .clip(RectangleShape)
                         .clickable(enabled = !isScrubbing) { onSelectSlot(absIdx) }
                         .padding(top = 8.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -447,7 +429,7 @@ fun HourlyGlanceStrip(
                         modifier = Modifier
                             .width(14.dp)
                             .height(2.dp)
-                            .clip(RoundedCornerShape(1.dp))
+                            .clip(RectangleShape)
                             .background(if (isSel) colors.signalAccent else Color.Transparent)
                     )
                 }

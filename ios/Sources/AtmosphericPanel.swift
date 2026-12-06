@@ -48,39 +48,33 @@ struct SolarHorizonCard: View {
                 ? .spring(response: isScrubbing ? 0.16 : 0.42, dampingFraction: 0.88)
                 : nil
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary.opacity(0.80))
-                    Spacer()
-                    Text("白昼 \(state.daylightMins / 60)h \(state.daylightMins % 60)m")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.primary.opacity(0.68))
-                }
+            WeatherInstrumentSection(
+                title,
+                trailing: "白昼 \(state.daylightMins / 60)h \(state.daylightMins % 60)m"
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SolarHorizonCanvasView(
+                        progress: state.progress,
+                        isDaylight: state.phase == .daylight,
+                        isPredawn: state.phase == .predawn,
+                        accent: orange
+                    )
+                    .frame(height: 112)
+                    .animation(animSpec, value: state.progress)
 
-                SolarHorizonCanvasView(
-                    progress: state.progress,
-                    isDaylight: state.phase == .daylight,
-                    isPredawn: state.phase == .predawn,
-                    accent: orange
-                )
-                .frame(height: 112)
-                .animation(animSpec, value: state.progress)
-
-                HStack {
-                    Text("日出 \(state.rise)")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                    Spacer()
-                    Text("正午 \(state.noon)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.primary.opacity(0.68))
-                    Spacer()
-                    Text("日落 \(state.set)")
-                        .font(.caption.monospacedDigit().weight(.medium))
+                    HStack {
+                        Text("日出 \(state.rise)")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                        Spacer()
+                        Text("正午 \(state.noon)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.primary.opacity(0.68))
+                        Spacer()
+                        Text("日落 \(state.set)")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                    }
                 }
             }
-            .weatherPanel()
         }
     }
 }
@@ -250,9 +244,13 @@ struct AtmosphericSensorsCard: View {
         let aqi = forecast.aqi
         let pmTag = forecast.pm25.map { "PM2.5 \(Int($0.rounded()))" } ?? "PM2.5 --"
 
-        let pressure = reading.pressure ?? 1013.0
-        let pInt = Int(pressure.rounded())
-        let pNote = pInt < 1005 ? "偏低 · 气旋趋近" : (pInt > 1020 ? "偏高 · 大气稳定" : "正常 · 气压平稳")
+        let pressure = reading.pressure
+        let pText = pressure.map { "\(Int($0.rounded()))" } ?? "--"
+        let pNote: String = {
+            guard let p = pressure else { return "待同步" }
+            let pInt = Int(p.rounded())
+            return pInt < 1005 ? "偏低 · 气旋趋近" : (pInt > 1020 ? "偏高 · 大气稳定" : "正常 · 气压平稳")
+        }()
 
         let visKm = (reading.visibility ?? 16_000) / 1000.0
         let visText = visKm >= 10 ? "\(Int(visKm.rounded()))" : String(format: "%.1f", visKm)
@@ -261,17 +259,10 @@ struct AtmosphericSensorsCard: View {
         let dewC = reading.dewPoint ?? max(-10, (reading.temperature ?? 15) - 5)
         let dewNote = dewC < 10 ? "干爽舒适" : (dewC < 16 ? "湿度适宜" : (dewC < 21 ? "微有潮感" : "闷热潮湿"))
 
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("环境传感")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.80))
-                Spacer()
-                Text(isNow ? "实时传感" : "\(forecast.clock(reading.time)) · 预报")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.primary.opacity(0.68))
-            }
-
+        WeatherInstrumentSection(
+            "环境传感",
+            trailing: isNow ? "实时传感" : "\(forecast.clock(reading.time)) · 预报"
+        ) {
             LazyVGrid(columns: gridCols, alignment: .leading, spacing: 18) {
                 sensorCell(title: "体感温度", subTag: feelsTag, value: temperature(reading.feelsLike, unit: unit), unitText: "", note: feelsNote) {
                     FeelsLikeVernierGauge(deltaC: feelsDelta)
@@ -288,9 +279,9 @@ struct AtmosphericSensorsCard: View {
                         .animation(animSpec, value: aqi ?? 0)
                 }
 
-                sensorCell(title: "海平面气压", subTag: "", value: "\(pInt)", unitText: "hPa", note: pNote) {
-                    BarometerScaleGauge(hpa: pressure)
-                        .animation(animSpec, value: pressure)
+                sensorCell(title: "海平面气压", subTag: "", value: pText, unitText: "hPa", note: pNote) {
+                    BarometerScaleGauge(hpa: pressure ?? 0, hasValue: pressure != nil)
+                        .animation(animSpec, value: pressure ?? 0)
                 }
 
                 sensorCell(title: "能见度", subTag: "", value: visText, unitText: "km", note: visNote) {
@@ -304,7 +295,6 @@ struct AtmosphericSensorsCard: View {
                 }
             }
         }
-        .weatherPanel()
     }
 
     private func sensorCell<Gauge: View>(
@@ -486,6 +476,7 @@ private struct AqiStepGauge: View, Animatable {
 
 private struct BarometerScaleGauge: View, Animatable {
     var hpa: Double
+    let hasValue: Bool
     var animatableData: Double { get { hpa } set { hpa = newValue } }
 
     var body: some View {
@@ -505,7 +496,7 @@ private struct BarometerScaleGauge: View, Animatable {
             let minS = min(xc, xp), maxS = max(xc, xp)
             for i in -12...12 {
                 let x = padX + CGFloat(Double(i + 12) / 24.0) * len
-                let inDelta = x >= minS && x <= maxS
+                let inDelta = hasValue && x >= minS && x <= maxS
                 let th: CGFloat = i == 0 ? 11.5 : (abs(i) % 4 == 0 ? 8.2 : 5.0)
                 let tw: CGFloat = i == 0 ? 1.4 : (abs(i) % 4 == 0 ? 1.1 : 0.9)
                 let al: Double = i == 0 ? 0.58 : (abs(i) % 4 == 0 ? (inDelta ? 0.52 : 0.30) : (inDelta ? 0.44 : 0.22))
@@ -515,15 +506,17 @@ private struct BarometerScaleGauge: View, Animatable {
                 context.stroke(p, with: .color(.primary.opacity(al)), style: StrokeStyle(lineWidth: tw))
             }
 
-            let hw: CGFloat = 0.9
-            var needle = Path()
-            needle.move(to: CGPoint(x: xp, y: 2.5))
-            needle.addLine(to: CGPoint(x: xp + hw, y: 5.2))
-            needle.addLine(to: CGPoint(x: xp + hw, y: yBase + 2.0))
-            needle.addLine(to: CGPoint(x: xp - hw, y: yBase + 2.0))
-            needle.addLine(to: CGPoint(x: xp - hw, y: 5.2))
-            needle.closeSubpath()
-            context.fill(needle, with: .color(.primary.opacity(0.96)))
+            if hasValue {
+                let hw: CGFloat = 0.9
+                var needle = Path()
+                needle.move(to: CGPoint(x: xp, y: 2.5))
+                needle.addLine(to: CGPoint(x: xp + hw, y: 5.2))
+                needle.addLine(to: CGPoint(x: xp + hw, y: yBase + 2.0))
+                needle.addLine(to: CGPoint(x: xp - hw, y: yBase + 2.0))
+                needle.addLine(to: CGPoint(x: xp - hw, y: 5.2))
+                needle.closeSubpath()
+                context.fill(needle, with: .color(.primary.opacity(0.96)))
+            }
         }
     }
 }
@@ -642,18 +635,10 @@ struct SevenDayForecastCard: View {
         let globalHigh = upcomingDays.compactMap(\.high).max() ?? 30
         let orange = VernierPalette.signalOrange(for: scheme)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("7 日预报")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.80))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("\(temperature(globalLow, unit: unit)) — \(temperature(globalHigh, unit: unit))")
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.68))
-            }
-
+        WeatherInstrumentSection(
+            "7 日预报",
+            trailing: "\(temperature(globalLow, unit: unit)) — \(temperature(globalHigh, unit: unit))"
+        ) {
             ForEach(upcomingDays) { day in
                 let isExpanded = expandedDayID == day.id
                 let isActiveDay = cal.isDate(day.sunrise ?? day.time, inSameDayAs: reading.time)
@@ -664,7 +649,7 @@ struct SevenDayForecastCard: View {
                         withAnimation(animate ? .spring(response: 0.28, dampingFraction: 0.84) : nil) {
                             expandedDayID = isExpanded ? nil : day.id
                         }
-                        if feedback { VernierHaptics.shared.tick() }
+                        if feedback { VernierHaptics.shared.selection() }
                     } label: {
                         HStack(spacing: 8) {
                             Text(forecast.relativeDayLabel(for: day.sunrise ?? day.time))
@@ -749,7 +734,7 @@ struct SevenDayForecastCard: View {
                     }
                 }
                 .background(isExpanded ? Color.primary.opacity(0.06) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 12))
+                            in: Rectangle())
             }
 
             HStack {
@@ -765,7 +750,6 @@ struct SevenDayForecastCard: View {
             }
             .padding(.top, 8)
         }
-        .weatherPanel()
     }
 }
 

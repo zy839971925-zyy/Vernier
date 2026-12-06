@@ -40,7 +40,7 @@ private data class CurrentDto(
     @SerialName("weather_code") val weatherCode: Int = 2,
     @SerialName("wind_speed_10m") val windSpeed10m: Double = 9.0,
     @SerialName("wind_direction_10m") val windDirection10m: Int = 135,
-    @SerialName("surface_pressure") val surfacePressure: Double = 1015.0,
+    @SerialName("surface_pressure") val surfacePressure: Double? = null,
     @SerialName("is_day") val isDay: Int = 1
 )
 
@@ -180,7 +180,7 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                     windDirDeg = hourlyDto.windDirection10m.getOrElse(i) { 135 },
                     uvIndex = hourlyDto.uvIndex.getOrNull(i) ?: 0.0,
                     visibilityMeters = hourlyDto.visibility.getOrNull(i) ?: 15000.0,
-                    surfacePressureHpa = hourlyDto.surfacePressure.getOrNull(i) ?: 1015.0
+                    surfacePressureHpa = hourlyDto.surfacePressure.getOrNull(i)
                 )
             )
         }

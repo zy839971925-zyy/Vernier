@@ -9,6 +9,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 : "${VERNIER_STORE_PASS:?Set the keystore password}"
 export VERNIER_STORE_PASS
 export VERNIER_KEY_PASS="${VERNIER_KEY_PASS:-$VERNIER_STORE_PASS}"
+# Expected signing-certificate fingerprint (colon form). Defaults to the
+# current formal keystore; override via VERNIER_EXPECTED_CERT_SHA256 after rotation.
+EXPECTED_CERT="${VERNIER_EXPECTED_CERT_SHA256:-21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83}"
 
 tools="$ANDROID_HOME/build-tools/35.0.0"
 out=app/build/outputs/apk/release
@@ -23,6 +26,11 @@ trap 'rm -rf -- "$tmp"' EXIT
   --v2-signing-enabled true --v3-signing-enabled true \
   --out "$tmp/app-release-signed.apk" "$tmp/aligned.apk"
 "$tools/zipalign" -c -P 16 4 "$tmp/app-release-signed.apk"
-"$tools/apksigner" verify -v --print-certs "$tmp/app-release-signed.apk"
+CERTS="$("$tools/apksigner" verify -v --print-certs "$tmp/app-release-signed.apk")"
+echo "$CERTS"
+if ! echo "$CERTS" | grep -qi "$EXPECTED_CERT"; then
+  echo "Signed APK certificate does not match the expected formal fingerprint." >&2
+  exit 1
+fi
 cp "$tmp/app-release-signed.apk" "$out/"
 (cd "$out" && sha256sum app-release-signed.apk > app-release-signed.apk.sha256)

@@ -185,11 +185,7 @@ fun WeatherInstrumentCell(
         ) {
             Text(
                 text = value,
-                style = KonghouTheme.typography.sensorValueStyle.copy(
-                    fontSize = 26.sp,
-                    lineHeight = 30.sp,
-                    color = colors.ink
-                ),
+                style = KonghouTheme.typography.sensorValueStyle.copy(color = colors.ink),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

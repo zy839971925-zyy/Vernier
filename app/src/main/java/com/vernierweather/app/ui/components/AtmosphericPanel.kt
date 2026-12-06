@@ -253,9 +253,10 @@ fun AtmosphericInstrumentSection(
             dewC < 21f -> "潮湿"
             else -> "闷热"
         }
-        val pressureHpa = activeSlot.surfacePressureHpa.toFloat()
+        val pressureHpa = activeSlot.surfacePressureHpa?.toFloat() ?: 1013f
+        val hasPressure = activeSlot.surfacePressureHpa != null
         val pressureInt = pressureHpa.roundToInt()
-        val pressureNote = when {
+        val pressureNote = if (!hasPressure) "待同步" else when {
             pressureInt < 1005 -> "偏低 · 气旋趋近"
             pressureInt > 1020 -> "偏高 · 大气稳定"
             else -> "正常 · 气压平稳"
@@ -332,12 +333,12 @@ fun AtmosphericInstrumentSection(
             SensorCell(
                 title = "海平面气压",
                 subTag = "",
-                value = "$pressureInt",
+                value = if (hasPressure) "$pressureInt" else "--",
                 unit = "hPa",
                 note = pressureNote,
                 isRightCol = true,
                 modifier = Modifier.weight(1f)
-            ) { BarometerScaleCanvas(hpa = animPres) }
+            ) { BarometerScaleCanvas(hpa = if (hasPressure) animPres else null) }
         }
 
         // Row 3: 能见度 | 露点温度
@@ -988,14 +989,13 @@ private fun AqiStepGaugeCanvas(aqiVal: Float?) {
 
 /** 02d · 海平面气压：1013 hPa 居中线性游标气压尺 + rotorCut 清槽锐针 */
 @Composable
-private fun BarometerScaleCanvas(hpa: Float) {
+private fun BarometerScaleCanvas(hpa: Float?) {
     val colors = KonghouTheme.colors
     Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
         val padX = 3.dp.toPx()
         val len = size.width - padX * 2f
         val yBase = size.height - 4.5.dp.toPx()
-        val u = if (hpa < 1013f) -((1013f - hpa) / 28f).coerceIn(0f, 1f)
-        else ((hpa - 1013f) / 27f).coerceIn(0f, 1f)
+        val u = if (hpa == null) 0f else if (hpa < 1013f) -((1013f - hpa) / 28f).coerceIn(0f, 1f) else ((hpa - 1013f) / 27f).coerceIn(0f, 1f)
         val xp = padX + ((u + 1f) * 0.5f) * len
         val xc = padX + len * 0.5f
 
@@ -1030,6 +1030,7 @@ private fun BarometerScaleCanvas(hpa: Float) {
             )
         }
 
+        if (hpa == null) { /* 无数据不画指针 */ } else {
         // rotorCut 同底色清槽
         val cutW = 4.6.dp.toPx()
         if (!colors.isPhysicalSky) drawRect(
@@ -1049,6 +1050,7 @@ private fun BarometerScaleCanvas(hpa: Float) {
             close()
         }
         drawPath(path = needle, color = colors.ink.copy(alpha = 0.96f))
+        }
     }
 }
 

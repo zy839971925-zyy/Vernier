@@ -297,11 +297,9 @@ fun RadarScreen(
             ) {
                 // 雷达仪表放大：竖屏全宽（上限 420dp）、宽屏/平板全宽（上限 560dp）、横屏占横向 0.46（上限 560dp）。
                 // 尺寸仅随窗口宽连续变化，不另设断点，避免台前调度/分屏 resize 时跳变。
-                val safeDialSize = when {
-                    radarIsLandscape -> min(maxWidth * 0.46f, 560.dp)
-                    maxWidth > 600.dp -> min(maxWidth - 16.dp, 560.dp)
-                    else -> min(maxWidth - 16.dp, 420.dp)
-                }
+                val ramp = ((maxWidth.value - 480f) / 240f).coerceIn(0f, 1f)
+                val baseCap = 420.dp + (140.dp * ramp)
+                val safeDialSize = if (radarIsLandscape) min(maxWidth * 0.46f, 560.dp) else min(maxWidth - 16.dp, baseCap)
                 KonghouDial(
                     controller = dialController,
                     periodSteps = 12f,

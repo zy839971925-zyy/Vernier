@@ -243,7 +243,7 @@ struct Forecast: Codable, Equatable, Sendable {
             }
             return ("未来数小时持续降水，外出请带伞", (reading.rain ?? 0) >= 5.0)
         }
-        if let nextRain = horizon12.first(where: { ($0.rain ?? 0) >= 0.1 || ($0.rainChance ?? 0) >= 50 }) {
+        if let nextRain = horizon12.first(where: { ($0.rain ?? 0) >= 0.2 || ($0.rainChance ?? 0) >= 45 }) {
             return ("\(clock(nextRain.time)) 前后可能转\(nextRain.weather.label)，建议带伞", false)
         }
         if isNow, let aqi, aqi > 100, let level = aqiLevelLabel() {

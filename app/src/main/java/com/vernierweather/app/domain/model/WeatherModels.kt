@@ -121,7 +121,7 @@ data class HourlyWeatherSlot(
     val windDirDeg: Int,
     val uvIndex: Double,
     val visibilityMeters: Double = 15000.0,
-    val surfacePressureHpa: Double = 1015.0
+    val surfacePressureHpa: Double? = null
 )
 
 @Immutable
@@ -166,7 +166,7 @@ data class WeatherBundle(
     val currentIsDay: Boolean,
     val currentWindKmh: Double,
     val currentWindDirDeg: Int,
-    val currentPressureHpa: Double = 1015.0,
+    val currentPressureHpa: Double? = null,
     val todayHighC: Double,
     val todayLowC: Double,
     val nowSlotIndex: Int,

@@ -153,7 +153,7 @@ struct VernierRoot: View {
             // Layer 2: Live weather particles (weather page only)
             if physicalSky, router.selectedTab == .weather, let reading = ambientReading, let frame = ambientSky {
                 WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
-                                  paused: store.previewIndex != nil || isResizingGeometry)
+                                  paused: store.previewIndex != nil || viewportSize.width < 360 || isResizingGeometry)
             }
 
             // Layer 3: Mid-luminance sky top scrim for high-contrast header & status bar
@@ -199,7 +199,7 @@ struct VernierRoot: View {
             // Layer 5: 图2仪器语言整行三段选择器（顶部/底部发丝线，无胶囊浮层）
             if layoutMetrics.usesTopNavigation {
                 VStack(spacing: 0) {
-                    TopSegmentedGlassNav(selection: router.selectedTab, animate: animate, feedback: feedback, onSelect: select)
+                    TopSegmentedInstrumentNav(selection: router.selectedTab, animate: animate, feedback: feedback, onSelect: select)
                     Spacer()
                 }
             } else {
@@ -255,6 +255,7 @@ struct VernierRoot: View {
         }
         .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
         .task(id: store.city) {
+            DialTickAudio.prewarm()
             await store.reload()
             updateSkyAppearance()
             scheduleRadarWarmup()
@@ -327,9 +328,9 @@ struct VernierRoot: View {
     }
 }
 
-// MARK: - Top-Centered Persistent Liquid Glass Pill for iPadOS & iPhone Duo
+// MARK: - Top-Centered Persistent Instrument Segment Bar for iPadOS & iPhone Duo
 
-struct TopSegmentedGlassNav: View {
+struct TopSegmentedInstrumentNav: View {
     let selection: VernierTab
     let animate: Bool
     let feedback: Bool
@@ -381,6 +382,10 @@ struct TopSegmentedGlassNav: View {
         .accessibilityLabel("页面导航")
     }
 }
+
+/// Back-compat alias: the bar was renamed from Glass to Instrument once its
+/// flat (non-glass) Fig. 2 treatment became canonical.
+typealias TopSegmentedGlassNav = TopSegmentedInstrumentNav
 
 // MARK: - Compact Full-Width Instrument Segment Bar (图2发丝线三段)
 

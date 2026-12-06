@@ -107,7 +107,8 @@ object WmoWeatherMapper {
         usAqi <= 100 -> "良"
         usAqi <= 150 -> "轻度污染"
         usAqi <= 200 -> "中度污染"
-        else -> "重度污染"
+        usAqi <= 300 -> "重度污染"
+        else -> "严重污染"
     }
 
     fun uvLabelZh(uv: Double): String = when {
@@ -126,9 +127,9 @@ object WmoWeatherMapper {
     }
 
     fun visibilityLabelZh(visKm: Double): String = when {
-        visKm >= 10.0 -> "通透极佳"
-        visKm >= 4.0 -> "视野良好"
-        visKm >= 1.0 -> "轻雾一般"
+        visKm >= 15.0 -> "通透极佳"
+        visKm >= 8.0 -> "清晰良好"
+        visKm >= 3.0 -> "轻度朦胧"
         else -> "浓雾受限"
     }
 

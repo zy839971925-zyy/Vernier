@@ -26,6 +26,9 @@ env:
   VERNIER_KEY_ALIAS: ${{ secrets.VERNIER_KEY_ALIAS }}
   VERNIER_STORE_PASS: ${{ secrets.VERNIER_STORE_PASS }}
   VERNIER_KEY_PASS: ${{ secrets.VERNIER_KEY_PASS }}
+  # Expected signing-certificate fingerprint. Default is the current formal
+  # keystore's certificate (public constant); override via secret after rotation.
+  VERNIER_EXPECTED_CERT_SHA256: ${{ secrets.VERNIER_EXPECTED_CERT_SHA256 }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -66,7 +69,8 @@ jobs:
           fi
           # Decode keystore to a temp file that lives only on this runner; never commit it.
           KS_PATH="$RUNNER_TEMP/vernier-release.jks"
-          echo "$KS_B64" | base64 -d > "$KS_PATH"
+          trap 'rm -f "$KS_PATH"' EXIT
+          printf '%s' "$KS_B64" | tr -d ' \t\r\n' | base64 -d > "$KS_PATH"
           if [ ! -s "$KS_PATH" ]; then
             echo "::error::Decoded keystore is empty. Check the base64 secret encoding."
             rm -f "$KS_PATH"
@@ -80,9 +84,17 @@ jobs:
           bash scripts/sign-release.sh
           # Verify immediately: fail loudly if the signature is invalid.
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release-signed.apk || exit 1
+          CERTS="$("$SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release-signed.apk)" || exit 1
+          echo "$CERTS"
+          # B4: enforce the expected certificate (default = current formal keystore).
+          EXPECTED_CERT="${VERNIER_EXPECTED_CERT_SHA256:-21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83}"
+          if ! echo "$CERTS" | grep -qi "$EXPECTED_CERT"; then
+            echo "::error::Signed APK certificate does not match the expected formal fingerprint. Refusing unsigned/mismatched distribution."
+            exit 1
+          fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
           # Clean up the decoded keystore as soon as signing is done.
+          trap - EXIT
           rm -f "$KS_PATH"
       - uses: actions/upload-artifact@v4
         with:
@@ -92,11 +104,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vernier-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          # M2: unsigned APK only; the signed APK is its own artifact below.
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: steps.sign.outputs.signed == 'true'
         with:
           name: vernier-signed-release-apk
           path: app/build/outputs/apk/release/app-release-signed.apk
+          if-no-files-found: error
+      # M3: publish checksums for every APK in the run.
+      - name: Record APK checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-checksums
+          cd app/build/outputs/apk
+          sha256sum debug/*.apk release/app-release-unsigned.apk release/app-release-signed.apk 2>/dev/null > "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS" || true
+          cat "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vernier-checksums
+          path: release-checksums/SHA256SUMS
           if-no-files-found: error
