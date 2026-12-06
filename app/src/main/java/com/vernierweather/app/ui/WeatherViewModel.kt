@@ -526,6 +526,11 @@ class WeatherViewModel(
         viewModelScope.launch { prefsStore.updateAmbientMotion(enabled) }
     }
 
+    fun updateThunderFlash(enabled: Boolean, hostView: View? = null) {
+        dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
+        viewModelScope.launch { prefsStore.updateThunderFlash(enabled) }
+    }
+
     fun updateMotion(enabled: Boolean, hostView: View? = null) {
         dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
         viewModelScope.launch { prefsStore.updateMotion(enabled) }
@@ -548,7 +553,7 @@ class WeatherViewModel(
                 repository.loadCachedOnly(city)
             }
             val instant = cachedOnly ?: withContext(Dispatchers.IO) {
-                repository.loadCachedOrFallback(city)
+                repository.loadCachedOrNull(city)
             }
             val needNetwork = forceNetwork || cachedOnly == null || !repository.isCacheFresh(cachedOnly)
             _uiState.update { state ->

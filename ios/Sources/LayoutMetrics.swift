@@ -1,37 +1,28 @@
 import SwiftUI
 
-// MARK: - Motion guards (Stage Manager) — DO NOT REMOVE
-// This file is the hysteresis core of the Stage Manager fix (A1245891).
-// The home-sheet/cover stripe tearing was caused by tier flapping while the
-// window animates between sizes: every crossing re-laid out split columns,
-// nav chrome and the Metal sky in the same frame.
+// MARK: - Adaptive Layout & Stage Manager Architecture
 //
-// Guards owned here (coordinated with VernierApp.onGeometryChange):
-// 1. Size changes arrive debounced (>8pt, 150ms) from VernierRoot; resolve()
-//    must stay pure and cheap so a burst still costs O(1) per settled size.
-// 2. Hysteresis pairs are asymmetric on purpose:
+// Design contract (supersedes legacy full-layout debounce):
+// 1. REAL-TIME LAYOUT vs DEBOUNCED RENDER SURFACE:
+//    - Lightweight SwiftUI layout (`VernierLayoutMetrics`) is driven immediately by
+//      `liveViewportSize` in `VernierRoot.onGeometryChange` so iPadOS Stage Manager,
+//      Split View, Free Window, and iPhone Duo fold/unfold drags reflow smoothly in
+//      real time with ZERO clipping.
+//    - Expensive GPU render surfaces (`VernierSkyBackdrop` Metal shader and
+//      `WeatherAtmosphere` particle Canvas) are independently paused during active
+//      resize via `isResizingRenderSurface` (150ms trailing debounce on >8pt delta),
+//      preventing Stage Manager vertical stripe tearing without freezing layout.
+// 2. ASYMMETRIC TIER HYSTERESIS — DO NOT REMOVE:
 //      compact/medium      enter compact <540, exit when width >= 600
-//      medium/standard     enter medium .<=860, stay while <= 900
+//      medium/standard     enter medium <=860, stay while <= 900
 //      standard/ultra      enter standard <=1100, stay while <= 1140
-//    Cold start (previousTier == nil) uses 560/880/1120 with no hysteresis.
-//    Do NOT collapse these to single thresholds or the flap returns.
-// 3. Dial/radar rotation MUST never call resolve(). Rotation changes only the
-//    dial angle (see WeatherDial/Radar consumers); it is not a size change.
-//    The haptics/sound engine thresholds are consistent with the >8pt jitter
-//    band, but the engine itself lives elsewhere and is untouched here.
-// 4. Flattening migration (Fig. 2 instrument language) MUST NOT reintroduce
-//    full-screen backdrop blur, heavy shadows, or large sky repaints here.
-//    Tier may move sections, but it must not trigger a new glass/sky pass.
-//    See WeatherAtmosphere for the matching blur/shadow ban.
-// 5. dynamicType is accepted for API stability but intentionally does NOT
-//    alter tier. Dynamic-type layout is owned by the navigation optimization;
-//    changing tier from font size here would flap tier on every AX change and
-//    regress the same Stage Manager class of bug.
-// 6. isShortHeight (<700pt) has no hysteresis by design of the baseline; it
-//    only switches dialMaxDiameter. During animated height drags it may
-//    briefly jump; the >8pt/<360pt guards in VernierRoot keep the sky frozen
-//    while that settles. Do not add height hysteresis that changes dial size
-//    in steady state without a separate review.
+//    Cold start (`previousTier == nil`) uses 560/880/1120 with no hysteresis.
+//    Prevents column flapping when dragging across breakpoints.
+// 3. ZERO DEVICE/IDIOM/SCREEN ASSUMPTIONS (iPhone Duo HIG compliant):
+//    Never read `UIScreen.main`, `UIDevice.current.orientation`, or
+//    `userInterfaceIdiom`. All decisions derive strictly from container geometry,
+//    safe area insets, and size classes.
+// 4. Dial/radar rotation MUST never call resolve().
 
 enum VernierLayoutTier: String, Equatable, Hashable, Sendable {
     case compact          // < 560pt (iPhone, iPhone Duo outer, iPad Slide Over)
@@ -44,10 +35,17 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     let size: CGSize
     let tier: VernierLayoutTier
     let isShortHeight: Bool
+    let isLandscapeContainer: Bool
+    let isVerticalBarPose: Bool
+
+    var aspectRatio: CGFloat {
+        guard size.height > 1 else { return 1 }
+        return size.width / size.height
+    }
 
     var horizontalPadding: CGFloat {
         switch tier {
-        case .compact: return 18
+        case .compact: return size.width < 340 ? 12 : 18
         case .medium: return 24
         case .expandedStandard: return 26
         case .expandedUltra: return 32
@@ -55,28 +53,37 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     }
 
     var usesSplitColumns: Bool {
-        tier == .expandedStandard || tier == .expandedUltra
+        // Allow split cockpit on expanded tiers, or on medium landscape containers
+        // with comfortable width (e.g. iPhone Duo unfolded landscape / compact iPad split).
+        if tier == .expandedStandard || tier == .expandedUltra { return true }
+        return tier == .medium && isLandscapeContainer && size.width >= 720
     }
 
     var usesTopNavigation: Bool {
-        tier != .compact
+        tier != .compact && !isVerticalBarPose
     }
 
-    /// Clamped left cockpit width so large iPads don't stretch the dial column into dead space.
+    /// Clamped left cockpit width so large iPads don't stretch the dial column into dead space
+    /// and narrower splits never clip the right deck.
     var leftCockpitWidth: CGFloat {
         switch tier {
-        case .compact, .medium:
+        case .compact:
+            return size.width
+        case .medium:
+            if usesSplitColumns {
+                return min(max(size.width * 0.42, 290), 350)
+            }
             return size.width
         case .expandedStandard:
-            return min(max(size.width * 0.37, 344), 384)
+            return min(max(size.width * 0.37, 332), 384)
         case .expandedUltra:
-            return min(max(size.width * 0.31, 388), 420)
+            return min(max(size.width * 0.31, 384), 420)
         }
     }
 
     var rightDeckWidth: CGFloat {
-        guard usesSplitColumns else { return size.width }
-        return max(320, size.width - leftCockpitWidth - horizontalPadding * 2 - 24)
+        guard usesSplitColumns else { return max(0, size.width - horizontalPadding * 2) }
+        return max(300, size.width - leftCockpitWidth - horizontalPadding * 2 - 24)
     }
 
     var topBandSideBySide: Bool {
@@ -104,26 +111,37 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     }
 
     var dialMaxDiameter: CGFloat {
-        switch (tier, isShortHeight) {
-        case (.expandedUltra, false): return 296
-        case (.expandedUltra, true): return 238
-        case (.expandedStandard, false): return 260
-        case (.expandedStandard, true): return 212
-        case (.medium, false): return 288
-        case (.medium, true): return 216
-        case (.compact, false): return 276
-        case (.compact, true): return 208
-        }
+        // Keep the circular vernier dial as the unmistakable primary instrument across all sizes,
+        // dynamically scaling to container bounds so narrow or short windows never clip it.
+        let widthCap = usesSplitColumns
+            ? max(172, leftCockpitWidth - 36)
+            : max(172, size.width - horizontalPadding * 2 - 24)
+        let heightCap: CGFloat = size.height > 0 ? max(168, size.height * (isShortHeight ? 0.42 : 0.36)) : 296
+        let tierTarget: CGFloat = {
+            switch (tier, isShortHeight) {
+            case (.expandedUltra, false): return 296
+            case (.expandedUltra, true): return 238
+            case (.expandedStandard, false): return 264
+            case (.expandedStandard, true): return 212
+            case (.medium, false): return usesSplitColumns ? 248 : 288
+            case (.medium, true): return 212
+            case (.compact, false): return 276
+            case (.compact, true): return 208
+            }
+        }()
+        return min(tierTarget, widthCap, heightCap)
     }
 
     static let defaultCompact = VernierLayoutMetrics(
         size: CGSize(width: 393, height: 852),
         tier: .compact,
-        isShortHeight: false
+        isShortHeight: false,
+        isLandscapeContainer: false,
+        isVerticalBarPose: false
     )
 
-    /// Pure tier resolution. Call ONLY with settled (debounced) viewport sizes
-    /// from VernierRoot. Never call per-dial-frame or per-radar-frame.
+    /// Pure, O(1) tier resolution safe to call on every live geometry change.
+    /// Asymmetric hysteresis prevents tier flapping across breakpoints.
     static func resolve(
         size: CGSize,
         hSizeClass: UserInterfaceSizeClass?,
@@ -133,11 +151,12 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         let width = max(0, size.width)
         let height = max(0, size.height)
         let isShortHeight = height > 0 && height < 700
+        let isLandscapeContainer = width > height && height > 0
+        // iPhone Duo outer display or compact landscape: wider than tall but short vertical height
+        // where system toolbars/tab bars sit vertically on the side to maximize vertical content space.
+        let isVerticalBarPose = isLandscapeContainer && height < 460 && width < 920
 
         let tier: VernierLayoutTier
-        // P1 hysteresis: enter compact <540 / exit >600; medium/standard <860/>900; standard/ultra <1100/>1140.
-        // Prevents tier flapping during Stage Manager animated resize.
-        // GUARD: do not "simplify" the three pairs below to cold-start values.
         if let prev = previousTier {
             switch prev {
             case .compact:
@@ -169,7 +188,13 @@ struct VernierLayoutMetrics: Equatable, Sendable {
             }
         }
 
-        return VernierLayoutMetrics(size: size, tier: tier, isShortHeight: isShortHeight)
+        return VernierLayoutMetrics(
+            size: size,
+            tier: tier,
+            isShortHeight: isShortHeight,
+            isLandscapeContainer: isLandscapeContainer,
+            isVerticalBarPose: isVerticalBarPose
+        )
     }
 }
 

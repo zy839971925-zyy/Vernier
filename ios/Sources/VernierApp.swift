@@ -69,15 +69,18 @@ struct VernierRoot: View {
     @State private var hasResolvedSkyDark = false
     @State private var ambientReading: Reading?
     @State private var ambientSky: OpticalSky?
-    @State private var viewportSize: CGSize = CGSize(width: 393, height: 852)  // safe first-frame size; onGeometryChange updates it
+
+    // Real-time container size driving SwiftUI layout immediately during Stage Manager /
+    // Split View / iPhone Duo resize (no trailing-debounce freeze or clipping).
+    @State private var liveViewportSize: CGSize = CGSize(width: 393, height: 852)
+    @State private var hasMeasuredViewport = false
     @State private var lastTier: VernierLayoutTier = .compact
-    @State private var geometryTask: Task<Void, Never>? = nil
-    // GUARD (motion): true while a debounced geometry change is pending.
-    // VernierRoot feeds it into the sky/particle `paused` props so the sky
-    // freezes during Stage Manager animated resize instead of smearing.
-    // Managed ONLY by onGeometryChange + scenePhase below; never set from
-    // dial/radar state (rotation must not freeze the sky).
-    @State private var isResizingGeometry = false
+
+    // Independent 150ms trailing debounce ONLY for heavy GPU render surfaces
+    // (Metal sky shader + particle Canvas) so Stage Manager drags never stripe or thrash GPU.
+    @State private var renderSettleTask: Task<Void, Never>? = nil
+    @State private var lastSettledRenderSize: CGSize = CGSize(width: 393, height: 852)
+    @State private var isResizingRenderSurface = false
     @State private var radarWarmupTask: Task<Void, Never>?
 
     @AppStorage("vernier.motion") private var motion = true
@@ -85,6 +88,7 @@ struct VernierRoot: View {
     @AppStorage("vernier.glass") private var glass = true
     @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
     @AppStorage("vernier.ambientMotion") private var ambientMotion = true
+    @AppStorage("vernier.thunderFlash") private var thunderFlash = true
     @AppStorage("vernier.sky") private var physicalSky = true
     @AppStorage("vernier.theme") private var theme = "system"
 
@@ -99,10 +103,10 @@ struct VernierRoot: View {
 
     private var layoutMetrics: VernierLayoutMetrics {
         VernierLayoutMetrics.resolve(
-            size: viewportSize,
+            size: liveViewportSize,
             hSizeClass: horizontalSizeClass,
             dynamicType: dynamicTypeSize,
-            previousTier: lastTier
+            previousTier: hasMeasuredViewport ? lastTier : nil
         )
     }
 
@@ -125,6 +129,16 @@ struct VernierRoot: View {
         return store.currentSky
     }
 
+    private var activeRenderState: WeatherRenderState? {
+        guard let reading = ambientReading ?? currentReading, let sky = activeSky else { return nil }
+        return WeatherRenderState.resolve(
+            city: store.city,
+            reading: reading,
+            sky: sky,
+            allowThunderFlash: thunderFlash && !reduceMotion
+        )
+    }
+
     private var effectiveDark: Bool {
         if physicalSky, activeSky != nil { return skyDark }
         return (chosenScheme ?? systemScheme) == .dark
@@ -139,8 +153,12 @@ struct VernierRoot: View {
         ZStack {
             // Layer 1: Full-screen Metal physical sky backdrop
             if physicalSky, let sky = activeSky {
-                // GUARD: static frame while narrow (<360pt) OR resizing; see onGeometryChange.
-                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil || viewportSize.width < 360 || isResizingGeometry)
+                VernierSkyBackdrop(
+                    sky: sky,
+                    renderState: activeRenderState,
+                    animate: animate && ambientMotion,
+                    paused: store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface
+                )
             } else {
                 LinearGradient(
                     colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
@@ -151,18 +169,22 @@ struct VernierRoot: View {
             }
 
             // Layer 2: Live weather particles (weather page only)
-            if physicalSky, router.selectedTab == .weather, let reading = ambientReading, let frame = ambientSky {
-                WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
-                                  paused: store.previewIndex != nil || viewportSize.width < 360 || isResizingGeometry)
+            if physicalSky, router.selectedTab == .weather,
+               let reading = ambientReading, let frame = ambientSky,
+               let state = activeRenderState {
+                WeatherAtmosphere(
+                    reading: reading,
+                    frame: frame,
+                    renderState: state,
+                    animate: animate && ambientMotion,
+                    paused: store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface
+                )
             }
 
             // Layer 3: Mid-luminance sky top scrim for high-contrast header & status bar
             TopSkyScrim(active: topScrimActive)
 
-            // Layer 4: Persistent pages (no destructive .id(tab) recreation!)
-            // GUARD (motion): keep persistent + opacity/accessibilityHidden.
-            // Adding .id(tab) here would reset scroll, sky snapshot and haptics
-            // on every tab change; flattening must reuse this stack as-is.
+            // Layer 4: Persistent pages (preserves scroll, dial, radar playback across resize & tab switch)
             ZStack {
                 WeatherPage(
                     store: store,
@@ -195,6 +217,7 @@ struct VernierRoot: View {
                 .accessibilityHidden(router.selectedTab != .cities)
             }
             .padding(.top, layoutMetrics.usesTopNavigation ? 58 : 0)
+            .vernierReservedRegionSafe()
 
             // Layer 5: Adaptive Liquid Glass Navigation Chrome
             if layoutMetrics.usesTopNavigation {
@@ -216,47 +239,69 @@ struct VernierRoot: View {
                 }
             }
 
-            // Layer 6: Non-blocking toast banner
+            // Layer 6: Non-blocking toast banner (with optional undo action)
             if let message = store.toastMessage {
                 VStack {
                     Spacer()
-                    Text(message)
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .vernierGlassChrome(in: Capsule(), interactive: false)
-                        .padding(.bottom, layoutMetrics.usesTopNavigation ? 24 : 76)
+                    HStack(spacing: 12) {
+                        Text(message)
+                            .font(.footnote.weight(.medium))
+                        if let actionTitle = store.toastActionTitle {
+                            Button(actionTitle) {
+                                store.performToastAction()
+                            }
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(VernierPalette.signalOrange(for: effectiveDark ? .dark : .light))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .vernierGlassChrome(in: Capsule(), interactive: store.toastActionTitle != nil)
+                    .padding(.bottom, layoutMetrics.usesTopNavigation ? 24 : 76)
                 }
-                .allowsHitTesting(false)
+                .allowsHitTesting(store.toastActionTitle != nil)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .environment(\.layoutMetrics, layoutMetrics)
         .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-            // P0 Stage Manager fix: debounce geometry storm, ignore jitter.
-            // GUARD (motion, Stage Manager): full contract — do not weaken:
-            //  - ignore sizes differing by <=8pt on BOTH axes (haptics/dial
-            //    jitter band; rotation-only changes never reach here anyway
-            //    because the observed size does not change when a dial turns).
-            //  - 150ms trailing debounce: a burst of animated sizes collapses
-            //    to the last settled size. Cancelling the previous task is
-            //    part of the guard.
-            //  - isResizingGeometry is true during the wait so the sky stays
-            //    frozen; viewportSize commits before lastTier is derived, and
-            //    layoutMetrics is evaluated AFTER the commit (order matters:
-            //    layoutMetrics reads viewportSize + previous lastTier).
-            //  - dial/radar playback must not call this path nor set the flag.
-            guard newSize.width > 0, newSize.height > 0,
-                  abs(newSize.width - viewportSize.width) > 8 || abs(newSize.height - viewportSize.height) > 8 else { return }
-            geometryTask?.cancel()
-            isResizingGeometry = true
-            geometryTask = Task { @MainActor in
+            guard newSize.width > 0, newSize.height > 0 else { return }
+
+            // 1. Live layout commits IMMEDIATELY (eliminating Stage Manager / free-window drag clipping).
+            //    Asymmetric tier hysteresis inside VernierLayoutMetrics.resolve prevents column flapping.
+            let firstMeasurement = !hasMeasuredViewport
+            let significantLayoutDelta = firstMeasurement
+                || abs(newSize.width - liveViewportSize.width) >= 1.0
+                || abs(newSize.height - liveViewportSize.height) >= 1.0
+            if significantLayoutDelta {
+                let resolved = VernierLayoutMetrics.resolve(
+                    size: newSize,
+                    hSizeClass: horizontalSizeClass,
+                    dynamicType: dynamicTypeSize,
+                    previousTier: firstMeasurement ? nil : lastTier
+                )
+                liveViewportSize = newSize
+                lastTier = resolved.tier
+                hasMeasuredViewport = true
+            }
+
+            // 2. Heavy GPU render surfaces (Metal sky + particle Canvas) keep independent
+            //    >8pt / 150ms trailing debounce to freeze GPU ticks during animated drags.
+            if firstMeasurement {
+                lastSettledRenderSize = newSize
+                return
+            }
+            guard abs(newSize.width - lastSettledRenderSize.width) > 8
+                    || abs(newSize.height - lastSettledRenderSize.height) > 8 else { return }
+            renderSettleTask?.cancel()
+            isResizingRenderSurface = true
+            renderSettleTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                viewportSize = newSize
-                lastTier = layoutMetrics.tier
-                isResizingGeometry = false
+                lastSettledRenderSize = newSize
+                isResizingRenderSurface = false
             }
         }
         .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
@@ -269,11 +314,9 @@ struct VernierRoot: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
-                // GUARD (snapshot lifecycle): a pending geometry commit must
-                // not land while backgrounded and re-layout the sky offscreen.
-                geometryTask?.cancel()
-                geometryTask = nil
-                isResizingGeometry = false
+                renderSettleTask?.cancel()
+                renderSettleTask = nil
+                isResizingRenderSurface = false
                 radarWarmupTask?.cancel()
                 store.handleSceneDidEnterBackground()
             case .active:
@@ -303,7 +346,6 @@ struct VernierRoot: View {
         ambientReading = currentReading
         ambientSky = activeSky
         guard let sky = activeSky else { return }
-        // Dual-luminance dead-zone guard around topLuminance == 0.48 with +/-0.03 hysteresis
         let nextDark: Bool
         if sky.topLuminance < 0.45 { nextDark = true }
         else if sky.topLuminance > 0.51 { nextDark = false }
@@ -508,6 +550,7 @@ struct VernierSettings: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("vernier.motion") private var motion = true
     @AppStorage("vernier.ambientMotion") private var ambientMotion = true
+    @AppStorage("vernier.thunderFlash") private var thunderFlash = true
     @AppStorage("vernier.matrixType") private var matrixType = true
     @AppStorage("vernier.feedback") private var feedback = true
     @AppStorage("vernier.glass") private var glass = true
@@ -539,6 +582,7 @@ struct VernierSettings: View {
                     }
                     Toggle("过渡动画", isOn: $motion)
                     Toggle("全屏天气动效", isOn: $ambientMotion).disabled(!motion || !sky)
+                    Toggle("雷暴云内闪光", isOn: $thunderFlash).disabled(!motion || !sky || !ambientMotion)
                     Toggle("点阵温度字体", isOn: $matrixType)
                 }
                 Section("交互和单位") {

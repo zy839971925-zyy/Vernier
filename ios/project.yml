@@ -49,11 +49,27 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         SUPPORTS_MACCATALYST: NO
+  VernierTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Vernier
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vernierweather.app.tests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Vernier:
     build:
       targets:
         Vernier: all
+    test:
+      config: Debug
+      targets:
+        - VernierTests
     run:
       config: Debug
     archive:

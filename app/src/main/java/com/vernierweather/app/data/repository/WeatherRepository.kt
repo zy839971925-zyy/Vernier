@@ -8,6 +8,9 @@ import android.location.LocationManager
 import android.os.Build
 import com.vernierweather.app.data.local.CityCatalog
 import com.vernierweather.app.data.local.WeatherCacheStore
+import com.vernierweather.app.data.provider.OpenMeteoWeatherProvider
+import com.vernierweather.app.data.provider.WeatherDataProvenance
+import com.vernierweather.app.data.provider.WeatherProvider
 import com.vernierweather.app.data.remote.OpenMeteoApi
 import com.vernierweather.app.data.remote.RadarBasemapRepository
 import com.vernierweather.app.data.remote.RainViewerApi
@@ -35,20 +38,23 @@ class WeatherRepository(
     private val openMeteoApi: OpenMeteoApi,
     private val rainViewerApi: RainViewerApi,
     private val radarBasemapRepository: RadarBasemapRepository,
-    private val cacheStore: WeatherCacheStore
+    private val cacheStore: WeatherCacheStore,
+    private val weatherProvider: WeatherProvider = OpenMeteoWeatherProvider(openMeteoApi)
 ) {
+    @Volatile
+    var lastProvenance: WeatherDataProvenance? = null
+        private set
+
+    val activeProviderId get() = weatherProvider.id
 
     fun loadCachedOnly(city: CityRecord): WeatherBundle? {
-        val cached = cacheStore.loadBundle(city.id) ?: return null
+        val cached = cacheStore.loadBundle(city.id, weatherProvider.id) ?: return null
         if (cached.fetchedAtEpochSeconds <= 0L) return null
         return cached.copy(isCachedOffline = !isCacheFresh(cached))
     }
 
-    fun loadCachedOrFallback(city: CityRecord): WeatherBundle {
-        val cached = cacheStore.loadBundle(city.id)
-        if (cached != null) return cached.copy(isCachedOffline = !isCacheFresh(cached))
-        return buildOfflineInitialSnapshot(city)
-    }
+    /** Returns cached bundle if available; never fabricates fake weather readings. */
+    fun loadCachedOrNull(city: CityRecord): WeatherBundle? = loadCachedOnly(city)
 
     fun isCacheFresh(bundle: WeatherBundle): Boolean {
         val ageSeconds = Instant.now().epochSecond - bundle.fetchedAtEpochSeconds
@@ -59,14 +65,12 @@ class WeatherRepository(
         radarBasemapRepository.getBasemap(lat, lon, isDark)
 
     suspend fun refreshWeather(city: CityRecord): Result<WeatherBundle> = try {
-        val bundle = coroutineScope {
-            val forecastDeferred = async { openMeteoApi.fetchWeather(city) }
-            val aqiDeferred = async { openMeteoApi.fetchAirQuality(city.latitude, city.longitude) }
-            val freshAqi = aqiDeferred.await() ?: cacheStore.loadBundle(city.id)?.airQuality
-            forecastDeferred.await().copy(airQuality = freshAqi)
-        }
+        val previousAqi = cacheStore.loadBundle(city.id, weatherProvider.id)?.airQuality
+        val providerResult = weatherProvider.fetchWeather(city, previousAqiFallback = previousAqi)
+        val bundle = providerResult.bundle
+        lastProvenance = providerResult.provenance
         withContext(Dispatchers.IO) {
-            cacheStore.saveBundle(bundle)
+            cacheStore.saveBundle(bundle, weatherProvider.id)
         }
         Result.success(bundle)
     } catch (e: CancellationException) {
@@ -158,70 +162,6 @@ class WeatherRepository(
                 isFallback = true
             )
         }
-    }
-
-    private fun buildOfflineInitialSnapshot(city: CityRecord): WeatherBundle {
-        val zone = runCatching { ZoneId.of(city.timezone) }.getOrDefault(ZoneId.of("Asia/Shanghai"))
-        val nowZdt = Instant.now().atZone(zone)
-        val today = nowZdt.toLocalDate()
-        val nowHour = nowZdt.truncatedTo(ChronoUnit.HOURS)
-        val high = 19.0
-        val low = 10.0
-
-        val slots = (-6..42).map { offset ->
-            val zdt = nowHour.plusHours(offset.toLong())
-            val h = zdt.hour
-            val isDay = h in 6..18
-            val wmo = when {
-                h in 17..20 -> 61
-                h in 11..16 -> 2
-                else -> 0
-            }
-            val factor = (1.0 - abs(h - 14) / 14.0).coerceIn(0.0, 1.0).pow(0.65)
-            val t = low + (high - low) * factor
-            HourlyWeatherSlot(
-                epochSeconds = zdt.toEpochSecond(),
-                localHour = h,
-                dayOffset = ChronoUnit.DAYS.between(today, zdt.toLocalDate()).toInt(),
-                displayTime = "%02d:00".format(Locale.US, h),
-                tempC = t,
-                apparentTempC = t - 1.0,
-                dewPointC = t - 6.5,
-                humidityPercent = null, // 离线不伪造：无实测显待同步
-                precipProbPercent = if (wmo == 61) 68 else 12,
-                precipMm = if (wmo == 61) 1.4 else 0.0,
-                weatherCode = wmo,
-                isDay = isDay,
-                windSpeedKmh = if (wmo == 61) 15.0 else 9.0,
-                windDirDeg = 135,
-                uvIndex = if (isDay) 4.0 else 0.0,
-                visibilityMeters = if (wmo == 61) 8000.0 else 16000.0,
-                surfacePressureHpa = null
-            )
-        }
-        val nowSlot = slots[6]
-        return WeatherBundle(
-            city = city,
-            timezoneId = zone.id,
-            fetchedAtEpochSeconds = 0L,
-            currentEpochSeconds = nowZdt.toEpochSecond(),
-            currentTempC = nowSlot.tempC,
-            currentApparentC = nowSlot.apparentTempC,
-            currentHumidity = nowSlot.humidityPercent,
-            currentPrecipMm = nowSlot.precipMm,
-            currentWeatherCode = nowSlot.weatherCode,
-            currentIsDay = nowSlot.isDay,
-            currentWindKmh = nowSlot.windSpeedKmh,
-            currentWindDirDeg = nowSlot.windDirDeg,
-            currentPressureHpa = null,
-            todayHighC = high,
-            todayLowC = low,
-            nowSlotIndex = 6,
-            hourlySlots = slots,
-            dailySummaries = emptyList(),
-            airQuality = null,
-            isCachedOffline = true
-        )
     }
 
     private fun buildOfflineRadarFallback(zone: ZoneId, maxRadiusKm: Float): List<RadarFrameSample> {

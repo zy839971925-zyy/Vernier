@@ -14,6 +14,9 @@ final class WeatherStore {
     private(set) var issue: String?
     private(set) var lastUpdatedAt: Date?
     private(set) var toastMessage: String?
+    private(set) var toastActionTitle: String?
+    private(set) var provenance: WeatherDataProvenance?
+    private(set) var activeAlerts: [WeatherAlertItem] = []
 
     var selectedTime: Date?
     var previewIndex: Double?
@@ -33,8 +36,10 @@ final class WeatherStore {
 
     let api = WeatherAPI()
     let location = LocationLookup()
+    private(set) var activeProvider: any WeatherProvider
 
     @ObservationIgnored private let radarPipeline = RadarPipeline()
+    @ObservationIgnored private var pendingToastAction: (() -> Void)?
     @ObservationIgnored private var loadID = UUID()
     @ObservationIgnored private var radarEpoch = 0
     @ObservationIgnored private var radarCache: [String: (fetchedAt: Date, timeline: RadarTimeline)] = [:]
@@ -43,7 +48,8 @@ final class WeatherStore {
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let cache = ForecastCache()
 
-    init() {
+    init(provider: any WeatherProvider = OpenMeteoWeatherProvider()) {
+        self.activeProvider = provider
         let stored = UserDefaults.standard
         let decoded = stored.data(forKey: "vernier.cities").flatMap { try? JSONDecoder().decode([City].self, from: $0) }
         let cities = decoded.flatMap { $0.isEmpty ? nil : $0 } ?? [.shanghai]
@@ -98,9 +104,28 @@ final class WeatherStore {
     }
 
     func remove(_ place: City) {
-        guard saved.count > 1 else { return }
-        saved.removeAll { $0.id == place.id }
-        if city.id == place.id, let next = saved.first { choose(next) } else { persist() }
+        guard saved.count > 1, let removedIdx = saved.firstIndex(where: { $0.id == place.id }) else { return }
+        let wasActive = city.id == place.id
+        saved.remove(at: removedIdx)
+        if wasActive, let next = saved.first { choose(next) } else { persist() }
+        showToast("已移除 \(place.name)", actionTitle: "撤销") { [weak self] in
+            guard let self else { return }
+            if !self.saved.contains(where: { $0.id == place.id }) {
+                let insertIdx = min(removedIdx, self.saved.count)
+                self.saved.insert(place, at: insertIdx)
+                self.persist()
+                if wasActive { self.choose(place) }
+            }
+        }
+    }
+
+    func performToastAction() {
+        let action = pendingToastAction
+        toastTask?.cancel()
+        toastMessage = nil
+        toastActionTitle = nil
+        pendingToastAction = nil
+        action?()
     }
 
     // MARK: - ScenePhase Lifecycle Auto-Refresh
@@ -185,8 +210,11 @@ final class WeatherStore {
         guard !Task.isCancelled, loadID == token, city == place else { return }
 
         do {
-            let fresh = try await api.forecast(place)
+            let bundle = try await activeProvider.fetchForecast(for: place)
+            let fresh = bundle.forecast
             guard !Task.isCancelled, loadID == token, city == place else { return }
+            provenance = bundle.provenance
+            activeAlerts = bundle.alerts
             apply(fresh, for: place)
             lastUpdatedAt = fresh.fetched
             await cache.save(fresh, for: cacheKey(place))
@@ -258,7 +286,7 @@ final class WeatherStore {
         await withTaskGroup(of: (String, CityWeatherSummary?).self) { group in
             for place in targets {
                 group.addTask {
-                    let summary = try? await self.api.quickSummary(place)
+                    let summary = try? await self.activeProvider.fetchQuickSummary(for: place)
                     return (place.id, summary)
                 }
             }
@@ -294,19 +322,27 @@ final class WeatherStore {
         if lastUpdatedAt == nil { lastUpdatedAt = forecast.fetched }
     }
 
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         toastTask?.cancel()
         toastMessage = text
+        toastActionTitle = actionTitle
+        pendingToastAction = action
+        let durationMs = actionTitle == nil ? 2500 : 4200
         toastTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(2500))
+            try? await Task.sleep(for: .milliseconds(durationMs))
             guard !Task.isCancelled else { return }
             toastMessage = nil
+            toastActionTitle = nil
+            pendingToastAction = nil
         }
     }
 
+    /// Provider-isolated cache key so Open-Meteo and QWeather entries can never collide.
     private func cacheKey(_ place: City) -> String {
-        guard place.id == "location" else { return place.id }
-        return "location-\(Int(place.latitude * 100))-\(Int(place.longitude * 100))"
+        let base = place.id == "location"
+            ? "location-\(Int(place.latitude * 100))-\(Int(place.longitude * 100))"
+            : place.id
+        return "\(activeProvider.id.rawValue)-\(base)"
     }
 
     private func persist() {

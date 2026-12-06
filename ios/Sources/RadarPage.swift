@@ -158,7 +158,7 @@ struct RadarPage: View {
                     VernierIcon(.refresh, size: 18)
                         .rotationEffect(.degrees(store.isRadarLoading ? 360 : 0))
                         .animation(store.isRadarLoading && animate ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: store.isRadarLoading)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .vernierGlassChrome(in: Circle(), interactive: true)

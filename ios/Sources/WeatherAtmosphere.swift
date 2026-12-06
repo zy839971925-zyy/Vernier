@@ -1,70 +1,52 @@
 import SwiftUI
 
 // MARK: - Motion guards (Stage Manager + power) — DO NOT REMOVE
-// This file owns the full-screen sky/particle motion budget. The A1245891
-// stripe tearing came from the Metal physical-sky shader running at device
-// refresh (P0 comment below) while Stage Manager animated the window size:
-// proxy.size changed every frame and the FBM gradient smeared into vertical
-// stripes that persisted after expanding back to fullscreen.
-//
+// This file owns the full-screen sky/particle motion budget.
 // Guards owned here (coordinated with VernierRoot):
 // 1. Hard cap: every TimelineView here stays at minimumInterval 1/30 (30Hz).
-//    Never "restore" 120Hz for smoothness. The particle clock and the shader
-//    clock share this cap so the two layers cannot beat against each other.
 // 2. Frozen when not animating: user motion toggle, Reduce Motion, scene
 //    background, low power, preview/scrub (external `paused` prop), narrow
-//    static-frame width (<360pt, supplied by the prop), and geometry resize
-//    (isResizingGeometry, also via the prop). All of these flow through
-//    `isPaused`; new pause reasons must be added THERE, not as extra
-//    Tasks/animations elsewhere.
-// 3. Snapshot lifecycle: while paused, time is FROZEN at pauseDate, not
-//    reset to 0 and not advanced by wall clock. On resume, time continues
-//    from the frozen instant (no jump). The legacy `isPaused ? 0.0` reset
-//    for the sky is intentionally superseded by pauseDate; do not re-add it.
-// 4. Low power freezes non-critical motion entirely (no TimelineView ticks,
-//    no particle budget loop), it does not merely halve the particle count.
-//    The count reduction (26 vs 52) is kept only as a second-order budget
-//    for the non-low-power path; the freeze is the real guard.
-// 5. Flattening migration (Fig. 2): do NOT add full-screen backdrop blur,
-//    heavy shadows, or a second large sky repaint (e.g. a blurred duplicate
-//    of the physical sky) behind the flat instrument panels. The flat language
-//    is hairline separators + dot-matrix digits on the existing single sky.
-//    Any new "glass" must reuse the existing chrome, never sample the sky again.
-// 6. Dial/radar rotation must not drive this file. These views read only
-//    sky/reading/animate-paused; they never observe dial angle or radar
-//    playback position, so turning the dial cannot restart the sky clock.
+//    static-frame width (<360pt, supplied by the prop), and render-surface resize
+//    (`isResizingRenderSurface`, also via the prop). All flow through `isPaused`.
+// 3. Phase-continuous clock (`AtmosphereClockState`): elapsed time accumulates
+//    strictly while unpaused so resume never jumps in phase.
+// 4. Low power freezes non-critical motion entirely (no TimelineView ticks).
+// 5. No full-screen backdrop blur or duplicate sky repaint.
+// 6. Dial/radar rotation must not drive this file.
 
 struct VernierSkyBackdrop: View {
     let sky: OpticalSky
+    let renderState: WeatherRenderState?
     let animate: Bool
     let paused: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @State private var startDate = Date.now
-    // GUARD (snapshot lifecycle): freeze elapsed at the moment ANY pause
-    // reason becomes true; nil means running. Mirrors WeatherAtmosphere.
-    @State private var pauseDate: Date? = nil
+    @State private var clock = AtmosphereClockState.running()
 
     private var isPaused: Bool {
-        // GUARD: isLowPower is part of the freeze, not just a budget knob.
-        // Adding a pause source here freezes BOTH the TimelineView ticks and
-        // the shader elapsed time below.
         !animate || paused || reduceMotion || isLowPower || scenePhase != .active
     }
 
     private var interval: Double? {
-        1.0 / 30.0  // P0: cap at 30Hz always; 120Hz FBM stripes on Stage Manager resize
+        1.0 / 30.0  // Hard 30Hz cap: prevents Stage Manager GPU stripe tearing
     }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: interval, paused: isPaused)) { timeline in
-            // GUARD: frozen snapshot while paused. Do NOT use `isPaused ? 0.0`.
-            let elapsed: Float = Float((pauseDate ?? timeline.date).timeIntervalSince(startDate))
-            let dayWeight: Float = Float(max(0.0, min(1.0, (sky.sunElevation + 8.0) / 18.0)))
-            let thunder: Float = sky.isThunderstorm
-                ? Float(max(0.0, pow(max(0.0, sin(Double(elapsed) * 0.85) * sin(Double(elapsed) * 2.3)), 14.0)))
+            let elapsed = Float(clock.elapsed(at: timeline.date))
+            let dayWeight = Float(renderState?.dayWeight ?? max(0.0, min(1.0, (sky.sunElevation + 8.0) / 18.0)))
+            let nightWeight = Float(renderState?.nightWeight ?? max(0.0, min(1.0, (-2.0 - sky.sunElevation) / 8.0)))
+            let cloudCover = Float(renderState?.cloudCover ?? sky.cloudCover)
+            let stratusRatio = Float(renderState?.stratusRatio ?? 0.5)
+            let windVectorX = Float(renderState?.windVectorX ?? 0.25)
+            let hazeIntensity = Float(renderState?.hazeExtinction ?? sky.hazeIntensity)
+            let lunarPhase = Float(renderState?.lunarPhase ?? 0.35)
+            let moonVisibility = Float(renderState?.moonVisibility ?? 0.0)
+            let thunderAllowed = (renderState?.thunderstormIntensity ?? (sky.isThunderstorm ? 1.0 : 0.0)) > 0.01 && !reduceMotion
+            let thunder: Float = thunderAllowed
+                ? Float(restrainedThunderPulse(elapsed: Double(elapsed)))
                 : 0.0
 
             Rectangle()
@@ -79,10 +61,15 @@ struct VernierSkyBackdrop: View {
                             .float3(Float(sky.midRGB.r), Float(sky.midRGB.g), Float(sky.midRGB.b)),
                             .float3(Float(sky.horizonRGB.r), Float(sky.horizonRGB.g), Float(sky.horizonRGB.b)),
                             .float3(Float(sky.sunGlowRGB.r), Float(sky.sunGlowRGB.g), Float(sky.sunGlowRGB.b)),
-                            .float(Float(sky.cloudCover)),
-                            .float(Float(sky.hazeIntensity)),
+                            .float(cloudCover),
+                            .float(stratusRatio),
+                            .float(windVectorX),
+                            .float(hazeIntensity),
                             .float(thunder),
-                            .float(dayWeight)
+                            .float(dayWeight),
+                            .float(nightWeight),
+                            .float(lunarPhase),
+                            .float(moonVisibility)
                         )
                     )
                 }
@@ -90,115 +77,178 @@ struct VernierSkyBackdrop: View {
         .ignoresSafeArea(.all)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        // GUARD: observe ALL pause reasons (prop + system), not just `paused`.
-        .onChange(of: isPaused, initial: true) { _, nowPaused in pauseDate = nowPaused ? Date() : nil }
+        .onChange(of: isPaused, initial: true) { _, nowPaused in
+            clock.setPaused(nowPaused, at: .now)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
+    }
+
+    /// Low-frequency, non-strobing cloud-internal illumination pulse (~7.8s cycle).
+    private func restrainedThunderPulse(elapsed: Double) -> Double {
+        let cycle = elapsed.truncatingRemainder(dividingBy: 7.8)
+        guard cycle >= 0.0 && cycle <= 0.42 else { return 0.0 }
+        let primary = exp(-pow((cycle - 0.11) / 0.06, 2.0))
+        let echo = 0.48 * exp(-pow((cycle - 0.28) / 0.07, 2.0))
+        return min(0.85, primary + echo)
     }
 }
 
 struct WeatherAtmosphere: View {
     let reading: Reading
     let frame: OpticalSky
+    let renderState: WeatherRenderState
     let animate: Bool
     let paused: Bool
 
-    @State private var pauseDate: Date? = nil
+    @State private var clock = AtmosphereClockState.running()
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPaused: Bool {
-        // GUARD: keep in lockstep with VernierSkyBackdrop.isPaused above.
-        // Low power freezes the particle TimelineView; the 26-particle budget
-        // below is only a secondary reduction when NOT frozen.
         !animate || paused || reduceMotion || isLowPower || phase != .active
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { clock in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { timeline in
             Canvas { context, size in
-                let kind = AtmosphericKind(reading)
-                // GUARD: keep the canonical static pose when motion is OFF
-                // (animate/reduceMotion); otherwise frozen-then-live clock.
-                // pauseDate is now set for every pause reason, so background/
-                // low-power/resize no longer advance particles by wall clock.
-                let elapsed = animate && !reduceMotion ? (pauseDate ?? clock.date).timeIntervalSinceReferenceDate : 2.4
+                let kind = renderState.kind
+                let elapsed = (animate && !reduceMotion) ? clock.elapsed(at: timeline.date) : 2.4
                 let width = size.width, height = size.height
                 guard width > 1, height > 1 else { return }
 
                 let dark = scheme == .dark
                 let ink = dark ? Color.white : Color(red: 0.12, green: 0.17, blue: 0.23)
-                let wind = min(0.65, max(0.08, (reading.wind ?? 8) / 40))
-                let particleBudget = isLowPower ? 26 : 52
+                let windMag = min(0.68, max(0.08, renderState.windSpeedKmh / 40.0))
+                let windDir = renderState.windVectorX >= 0 ? 1.0 : -1.0
+                let particleBudget = isLowPower ? 26 : 56
+
+                // Restrained distant procedural lightning branch for thunderstorms
+                if renderState.thunderstormIntensity > 0.01 && animate && !reduceMotion {
+                    let cycle = elapsed.truncatingRemainder(dividingBy: 7.8)
+                    if cycle > 0.06 && cycle < 0.24 {
+                        let alpha = exp(-pow((cycle - 0.12) / 0.045, 2.0)) * 0.42
+                        drawDistantLightningFork(context, size: size, seed: floor(elapsed / 7.8), alpha: alpha)
+                    }
+                }
 
                 for i in 0..<particleBudget {
-                    let sx = Double((i * 37 + 13) % 97) / 97
-                    let sy = Double((i * 53 + 29) % 89) / 89
-                    let z = 0.35 + Double((i * 19 + 7) % 17) / 17 * 0.65
-                    let angle = Double((i * 23) % 628) / 100
+                    let sx = Double((i * 37 + 13) % 97) / 97.0
+                    let sy = Double((i * 53 + 29) % 89) / 89.0
+                    let z = 0.35 + Double((i * 19 + 7) % 17) / 17.0 * 0.65
+                    let angle = Double((i * 23) % 628) / 100.0
 
                     switch kind {
                     case .clearNight, .cloudyNight:
-                        guard i < (kind == .clearNight ? 38 : 18) else { continue }
-                        let star = CGPoint(x: sx * width, y: sy * height * 0.60)
-                        let intensity = (0.18 + 0.27 * (0.5 + sin(elapsed * (0.6 + z) + angle) * 0.5)) * z
-                        dot(context, center: star, radius: 0.65 + z * 0.60, color: .white.opacity(intensity))
+                        // Subtle foreground shimmer stars (primary starfield & moon live in Metal sky shader)
+                        guard i < (kind == .clearNight ? 20 : 10) else { continue }
+                        let star = CGPoint(x: sx * width, y: sy * height * 0.54)
+                        let intensity = (0.14 + 0.24 * (0.5 + sin(elapsed * (0.7 + z) + angle) * 0.5)) * z
+                        dot(context, center: star, radius: 0.55 + z * 0.55, color: .white.opacity(intensity))
 
-                    case .lightRain, .heavyRain, .thunderstorm, .sleet:
-                        let speed = kind == .lightRain ? 0.56 : 0.95
+                    case .lightRain, .heavyRain, .thunderstorm:
+                        let isDrizzle = renderState.precipitationKind == .drizzle
+                        let speed = isDrizzle ? 0.38 : (kind == .lightRain ? 0.58 : 1.02)
                         let y = fract(sy + elapsed * speed * z) * height
-                        let x = fract(sx + elapsed * wind * 0.16 * z) * width
-                        let length = 10 + 24 * z
+                        let x = fract(sx + elapsed * windMag * windDir * 0.18 * z) * width
+                        let length = isDrizzle ? (6 + 10 * z) : (12 + 26 * z)
                         var line = Path()
                         line.move(to: CGPoint(x: x, y: y))
-                        line.addLine(to: CGPoint(x: x - length * wind * 0.36, y: y - length))
-                        context.stroke(line, with: .color(ink.opacity(0.11 + z * 0.18)),
-                                       style: StrokeStyle(lineWidth: 0.65 + z * 0.6, lineCap: .round))
+                        line.addLine(to: CGPoint(x: x - length * windMag * windDir * 0.38, y: y - length))
+                        let opacity = isDrizzle ? (0.08 + z * 0.13) : (0.12 + z * 0.20)
+                        context.stroke(line, with: .color(ink.opacity(opacity)),
+                                       style: StrokeStyle(lineWidth: (isDrizzle ? 0.55 : 0.72) + z * 0.58, lineCap: .round))
 
-                    case .snow, .windyDust:
-                        let snow = kind == .snow
-                        let y = fract(sy + elapsed * (snow ? 0.08 : 0.022) * z) * height
-                        let x = fract(sx + elapsed * wind * (snow ? 0.05 : 0.32) + sin(elapsed + angle) * 0.016) * width
-                        dot(context, center: CGPoint(x: x, y: y), radius: 0.9 + z * 1.5,
-                            color: (snow ? Color.white : Color.brown).opacity(0.16 + z * 0.28))
+                    case .sleet:
+                        // Mixed rain streaks + ice pellets
+                        let isPellet = i.isMultiple(of: 3)
+                        let y = fract(sy + elapsed * (isPellet ? 0.42 : 0.78) * z) * height
+                        let x = fract(sx + elapsed * windMag * windDir * 0.15 * z + (isPellet ? sin(elapsed * 2.1 + angle) * 0.008 : 0)) * width
+                        if isPellet {
+                            dot(context, center: CGPoint(x: x, y: y), radius: 1.0 + z * 1.1,
+                                color: Color.white.opacity(0.22 + z * 0.28))
+                        } else {
+                            let length = 10 + 18 * z
+                            var line = Path()
+                            line.move(to: CGPoint(x: x, y: y))
+                            line.addLine(to: CGPoint(x: x - length * windMag * windDir * 0.32, y: y - length))
+                            context.stroke(line, with: .color(ink.opacity(0.11 + z * 0.16)),
+                                           style: StrokeStyle(lineWidth: 0.65 + z * 0.5, lineCap: .round))
+                        }
+
+                    case .snow:
+                        // Gravity + aerodynamic drag + sinusoidal turbulence flutter
+                        let fallSpeed = 0.055 + 0.045 * z
+                        let y = fract(sy + elapsed * fallSpeed) * height
+                        let sway = sin(elapsed * (1.1 + z * 0.7) + angle) * (0.014 + 0.012 * (1.0 - z))
+                        let x = fract(sx + elapsed * windMag * windDir * 0.05 + sway) * width
+                        let r = 0.85 + z * 1.75
+                        dot(context, center: CGPoint(x: x, y: y), radius: r,
+                            color: Color.white.opacity(0.18 + z * 0.34))
+
+                    case .windyDust:
+                        // Directional aerosol streaks driven by wind field
+                        let y = fract(sy + elapsed * 0.018 * z + sin(elapsed * 0.8 + angle) * 0.006) * height
+                        let x = fract(sx + elapsed * windMag * windDir * 0.42 * z) * width
+                        let streakLen = 14 + 26 * z * windMag
+                        var line = Path()
+                        line.move(to: CGPoint(x: x, y: y))
+                        line.addLine(to: CGPoint(x: x - streakLen * windDir, y: y - 1.5))
+                        context.stroke(line, with: .color(Color(red: 0.82, green: 0.67, blue: 0.48).opacity(0.14 + z * 0.20)),
+                                       style: StrokeStyle(lineWidth: 0.8 + z * 0.8, lineCap: .round))
 
                     case .clearDay, .partlyCloudyDay:
-                        // Subtle solar bokeh orbs matching Android atmospheric optics
                         guard i < 6 else { continue }
-                        let x = fract(sx + elapsed * 0.008) * width
+                        let x = fract(sx + elapsed * 0.007 * windDir) * width
                         let y = (0.10 + sy * 0.55) * height
                         let radius = 14 + z * 28
                         let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
                         context.fill(Path(ellipseIn: rect), with: .radialGradient(
-                            Gradient(colors: [Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.10), .clear]),
+                            Gradient(colors: [Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.09), .clear]),
                             center: CGPoint(x: x, y: y), startRadius: 0, endRadius: radius
                         ))
 
                     case .fogHaze, .overcast:
-                        guard i < 4 else { continue }
-                        let center = CGPoint(x: width * fract(sx + elapsed * 0.012 * z), y: height * sy)
+                        guard i < 5 else { continue }
+                        let center = CGPoint(x: width * fract(sx + elapsed * 0.011 * windDir * z), y: height * sy)
                         let radius = max(width, height) * 0.30
                         let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
                         context.fill(Path(ellipseIn: rect), with: .radialGradient(
-                            Gradient(colors: [Color.white.opacity(kind == .fogHaze ? 0.14 : 0.08), .clear]),
+                            Gradient(colors: [Color.white.opacity(kind == .fogHaze ? 0.13 : 0.07), .clear]),
                             center: center, startRadius: 0, endRadius: radius
                         ))
                     }
                 }
             }
         }
-        // GUARD: freeze on ANY pause reason. Was `of: paused` only, which let
-        // background/low-power/resize slip through as wall-clock advances.
-        .onChange(of: isPaused, initial: true) { _, nowPaused in pauseDate = nowPaused ? Date() : nil }
+        .onChange(of: isPaused, initial: true) { _, nowPaused in
+            clock.setPaused(nowPaused, at: .now)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         .ignoresSafeArea(.all)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func drawDistantLightningFork(_ context: GraphicsContext, size: CGSize, seed: Double, alpha: Double) {
+        let baseX = size.width * (0.24 + fract(sin(seed * 91.7) * 43758.5) * 0.52)
+        var x = baseX
+        var y = size.height * 0.04
+        var path = Path()
+        path.move(to: CGPoint(x: x, y: y))
+        for seg in 1...6 {
+            let jitter = (fract(sin((seed + Double(seg)) * 78.233) * 19341.3) - 0.5) * 28.0
+            x += jitter
+            y += size.height * 0.048
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        context.stroke(path, with: .color(Color(red: 0.84, green: 0.90, blue: 1.0).opacity(alpha)),
+                       style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
     }
 
     private func fract(_ value: Double) -> Double { value - floor(value) }

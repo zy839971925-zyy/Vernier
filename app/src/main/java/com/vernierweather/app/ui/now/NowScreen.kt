@@ -94,6 +94,9 @@ import com.vernierweather.app.core.matrix.WeatherVisualParams
 import com.vernierweather.app.core.motion.KonghouMotionTokens
 import com.vernierweather.app.core.motion.instrumentPressScale
 import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
+import com.vernierweather.app.core.optics.WeatherRenderState
+import com.vernierweather.app.ui.theme.VernierAndroidLayoutTier
+import com.vernierweather.app.ui.theme.VernierWindowLayout
 import com.vernierweather.app.domain.model.AppTab
 import com.vernierweather.app.domain.model.WeatherGlyphType
 import com.vernierweather.app.domain.model.WindUnit
@@ -141,7 +144,43 @@ fun NowScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberLazyListState()
-    val bundle = state.weatherBundle ?: return
+    val bundle = state.weatherBundle
+    if (bundle == null) {
+        Box(
+            modifier = modifier.fillMaxSize().padding(28.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (state.isRefreshing) "正在同步 ${state.activeCity.name} 气象数据…" else "暂无 ${state.activeCity.name} 气象数据",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = baseColors.ink
+                )
+                if (!state.isRefreshing) {
+                    Text(
+                        text = "检查网络连接后重试，或前往城市页切换其他地点",
+                        fontSize = 12.sp,
+                        color = baseColors.sub
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(baseColors.stripWell)
+                            .border(1.dp, baseColors.hairline, RoundedCornerShape(10.dp))
+                            .clickable { viewModel.refreshActiveCity() }
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Text(text = "重新同步", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = baseColors.ink)
+                    }
+                }
+            }
+        }
+        return
+    }
     val slots = bundle.hourlySlots
     val selectedIdx = state.selectedSlotIndex.coerceIn(0, (slots.lastIndex).coerceAtLeast(0))
     val rawSlot = slots.getOrElse(selectedIdx) { return }
@@ -430,12 +469,13 @@ fun NowScreen(
         modifier = modifier.fillMaxSize()
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val viewportH = maxHeight
-            val safeDialSize = remember(maxWidth, viewportH) {
-                val byWidth = min(maxWidth - 64.dp, 268.dp)
-                val byHeight = (viewportH - 460.dp).coerceIn(200.dp, 264.dp)
-                min(byWidth, byHeight)
+            var lastLayoutTier by remember { mutableStateOf<VernierAndroidLayoutTier?>(null) }
+            val windowLayout = remember(maxWidth, maxHeight) {
+                VernierWindowLayout.resolve(maxWidth.value, maxHeight.value, lastLayoutTier)
             }
+            SideEffect { lastLayoutTier = windowLayout.tier }
+            val viewportH = maxHeight
+            val safeDialSize = remember(windowLayout) { windowLayout.dialMaxDiameterDp }
 
             if (usePhysicalSky && chromeFrame.isDarkTop && chromeFrame.colorAt(0).luminance() >= 0.08f) {
                 Box(
@@ -453,6 +493,15 @@ fun NowScreen(
             }
 
             if (usePhysicalSky) {
+                val renderState = remember(bundle.city.id, activeSlot, decorGlyph, chromeFrame, state.preferences.thunderFlashEnabled, state.preferences.motionEnabled) {
+                    WeatherRenderState.resolve(
+                        city = bundle.city,
+                        slot = activeSlot,
+                        glyphType = decorGlyph,
+                        skyFrame = chromeFrame,
+                        allowThunderFlash = state.preferences.thunderFlashEnabled && state.preferences.motionEnabled
+                    )
+                }
                 LiveWeatherAtmosphereLayer(
                     glyphType = decorGlyph,
                     windSpeedKmh = activeSlot.windSpeedKmh.toFloat(),
@@ -460,6 +509,8 @@ fun NowScreen(
                     isTwilight = chromeFrame.isTwilight,
                     motionEnabled = state.preferences.motionEnabled && state.preferences.ambientMotionEnabled,
                     pauseMotion = !isForeground || !animateBackdrop || scrubbing,
+                    renderState = renderState,
+                    skyFrame = chromeFrame,
                     modifier = Modifier.fillMaxSize()
                 )
             }

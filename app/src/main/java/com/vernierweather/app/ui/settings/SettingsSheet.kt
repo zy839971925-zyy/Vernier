@@ -247,6 +247,13 @@ fun SettingsSheet(
                 onCheckedChange = { viewModel.updateAmbientMotion(it, view) }
             )
 
+            ToggleRow(
+                title = "雷暴云内闪光",
+                subtitle = "低频克制云内照明（关闭动效时自动禁用）",
+                checked = prefs.thunderFlashEnabled,
+                onCheckedChange = { viewModel.updateThunderFlash(it, view) }
+            )
+
             Spacer(modifier = Modifier.height(18.dp))
         }
     }

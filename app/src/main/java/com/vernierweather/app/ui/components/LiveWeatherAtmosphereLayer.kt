@@ -27,6 +27,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import android.os.Build
+import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
+import com.vernierweather.app.core.optics.AtmosphericSkyShader
+import com.vernierweather.app.core.optics.WeatherRenderState
 import com.vernierweather.app.domain.model.WeatherGlyphType
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -81,8 +85,15 @@ fun LiveWeatherAtmosphereLayer(
     isTwilight: Boolean,
     motionEnabled: Boolean,
     modifier: Modifier = Modifier,
-    pauseMotion: Boolean = false
+    pauseMotion: Boolean = false,
+    renderState: WeatherRenderState? = null,
+    skyFrame: AtmosphericOpticsEngine.SkyOpticalFrame? = null
 ) {
+    val agslShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { AtmosphericSkyShader.createRuntimeShader() }.getOrNull()
+        } else null
+    }
     val count = 48
     // 确定性伪随机种子初始化 48 槽静态粒子池
     val seedX = remember { FloatArray(count) { i -> ((i * 37 + 13) % 97) / 97f } }
@@ -178,6 +189,18 @@ fun LiveWeatherAtmosphereLayer(
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
         val t = if (motionEnabled) clockSec.floatValue else 2.4f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            agslShader != null && !isPowerSaveMode && skyFrame != null && renderState != null) {
+            val brush = AtmosphericSkyShader.updateUniforms(
+                shader = agslShader,
+                width = w,
+                height = h,
+                timeSec = t,
+                skyFrame = skyFrame,
+                state = renderState
+            )
+            drawRect(brush = brush, size = Size(w, h))
+        }
         val windTilt = (windSpeedKmh / 40f).coerceIn(0.08f, 0.65f)
         val lightTint = if (isDarkSky) Color.White else Color(0xFF1E293B)
 

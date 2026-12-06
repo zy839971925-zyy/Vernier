@@ -237,6 +237,7 @@ data class UserPreferences(
     val motionEnabled: Boolean = true,
     val glassLevel: GlassLevel = GlassLevel.SOFT,
     val ambientMotionEnabled: Boolean = true,
+    val thunderFlashEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val soundEnabled: Boolean = true,
     val activeCityId: String = "shanghai",

@@ -12,6 +12,7 @@ import com.vernierweather.app.domain.model.TempUnit
 import com.vernierweather.app.domain.model.ThemePreference
 import com.vernierweather.app.domain.model.TypographyStyle
 import com.vernierweather.app.domain.model.UserPreferences
+import com.vernierweather.app.data.provider.WeatherProviderId
 import com.vernierweather.app.domain.model.WeatherBundle
 import com.vernierweather.app.domain.model.WindUnit
 import com.vernierweather.app.domain.model.deduplicateCities
@@ -36,6 +37,7 @@ class PreferencesStore(private val context: Context) {
         val WIND_UNIT = stringPreferencesKey("wind_unit")
         val GLASS = stringPreferencesKey("glass_level")
         val AMBIENT_MOTION = booleanPreferencesKey("ambient_motion_enabled")
+        val THUNDER_FLASH = booleanPreferencesKey("thunder_flash_enabled")
         val MOTION = booleanPreferencesKey("motion_enabled")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val SOUND = booleanPreferencesKey("sound_enabled")
@@ -61,6 +63,7 @@ class PreferencesStore(private val context: Context) {
             glassLevel = prefs[Keys.GLASS]?.let { runCatching { GlassLevel.valueOf(it) }.getOrNull() }
                 ?: GlassLevel.SOFT,
             ambientMotionEnabled = prefs[Keys.AMBIENT_MOTION] ?: true,
+            thunderFlashEnabled = prefs[Keys.THUNDER_FLASH] ?: true,
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             soundEnabled = prefs[Keys.SOUND] ?: true,
             activeCityId = prefs[Keys.ACTIVE_CITY] ?: "shanghai",
@@ -108,6 +111,10 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun updateAmbientMotion(enabled: Boolean) {
         context.konghouDataStore.edit { it[Keys.AMBIENT_MOTION] = enabled }
+    }
+
+    suspend fun updateThunderFlash(enabled: Boolean) {
+        context.konghouDataStore.edit { it[Keys.THUNDER_FLASH] = enabled }
     }
 
     suspend fun updateMotion(enabled: Boolean) {
@@ -160,20 +167,29 @@ class WeatherCacheStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cacheDir = File(context.filesDir, "weather_cache_v1").apply { mkdirs() }
 
-    fun saveBundle(bundle: WeatherBundle) {
+    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO) {
         runCatching {
-            val target = File(cacheDir, "${sanitizeId(bundle.city.id)}.json")
-            val tmp = File(cacheDir, "${sanitizeId(bundle.city.id)}.json.tmp")
+            val key = cacheKey(providerId, bundle.city.id)
+            val target = File(cacheDir, "$key.json")
+            val tmp = File(cacheDir, "$key.json.tmp")
             tmp.writeText(json.encodeToString(bundle))
             if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
         }
     }
 
-    fun loadBundle(cityId: String): WeatherBundle? = runCatching {
-        val file = File(cacheDir, "${sanitizeId(cityId)}.json")
-        if (!file.exists()) return null
-        json.decodeFromString<WeatherBundle>(file.readText())
+    fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? = runCatching {
+        val scoped = File(cacheDir, "${cacheKey(providerId, cityId)}.json")
+        val target = when {
+            scoped.exists() -> scoped
+            providerId == WeatherProviderId.OPEN_METEO -> File(cacheDir, "${sanitizeId(cityId)}.json")
+            else -> return null
+        }
+        if (!target.exists()) return null
+        json.decodeFromString<WeatherBundle>(target.readText())
     }.getOrNull()
+
+    fun cacheKey(providerId: WeatherProviderId, cityId: String): String =
+        "${providerId.wireKey}_${sanitizeId(cityId)}" 
 
     private fun sanitizeId(id: String): String =
         id.replace(Regex("[^a-zA-Z0-9_-]"), "_")

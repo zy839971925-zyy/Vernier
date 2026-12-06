@@ -1,0 +1,197 @@
+import CoreGraphics
+import Foundation
+
+/// Type-safe physical atmospheric render contract decoupled from raw weather DTOs.
+/// Mirrors Android `WeatherRenderState` so both platforms respond consistently to
+/// meteorological parameters while using native GPU pipelines (Metal vs AGSL/Canvas).
+enum WeatherPrecipitationKind: Int, Equatable, Hashable, Sendable {
+    case none = 0
+    case drizzle = 1
+    case rain = 2
+    case heavyRain = 3
+    case snow = 4
+    case sleet = 5
+}
+
+struct WeatherRenderState: Equatable, Sendable {
+    let kind: AtmosphericKind
+    let solarElevationDeg: Double
+    let solarAzimuthNorm: Double
+    let dayWeight: Double
+    let twilightWeight: Double
+    let nightWeight: Double
+    /// Synodic lunar phase in [0, 1): 0.0 = new moon, 0.25 = first quarter, 0.5 = full moon, 0.75 = last quarter.
+    let lunarPhase: Double
+    /// Visible moon intensity in [0, 1], attenuated by daylight and dense cloud cover.
+    let moonVisibility: Double
+    /// Total cloud fraction in [0, 1] (uses live cloudCover % when present, else WMO model fallback).
+    let cloudCover: Double
+    /// 0 = broken cumulus, 1 = continuous overcast stratus deck.
+    let stratusRatio: Double
+    /// Signed horizontal wind advection factor in [-1, 1] derived from wind speed & direction.
+    let windVectorX: Double
+    let windSpeedKmh: Double
+    let precipitationKind: WeatherPrecipitationKind
+    let precipitationIntensity: Double
+    /// Beer-Lambert optical haze/fog extinction in [0, 1] from visibility and fog/dust state.
+    let hazeExtinction: Double
+    /// Dust/aerosol intensity in [0, 1] for windy dust advection.
+    let dustIntensity: Double
+    /// Thunderstorm intensity in [0, 1]; gated to 0 when user disables thunder flashes or Reduce Motion is on.
+    let thunderstormIntensity: Double
+    /// Deterministic seed in [0, 1) derived from city/time for reproducible procedural clouds & particles.
+    let deterministicSeed: Double
+
+    static func resolve(
+        city: City,
+        reading: Reading,
+        sky: OpticalSky,
+        allowThunderFlash: Bool = true
+    ) -> WeatherRenderState {
+        let kind = AtmosphericKind(reading)
+        let sun = sky.sunElevation
+        let dayWeight = smoothstep(-4.0, 12.0, sun)
+        let nightWeight = 1.0 - smoothstep(-10.0, -2.0, sun)
+        let twilightWeight = smoothstep(-9.0, -1.0, sun) * (1.0 - smoothstep(2.0, 14.0, sun))
+
+        // Prefer real meteorological cloud cover when provided by the active weather provider.
+        let cloudFromReading = reading.cloudCover.map { min(1.0, max(0.0, Double($0) / 100.0)) }
+        let effectiveCloud = cloudFromReading.map { max($0, sky.cloudCover * 0.55) } ?? sky.cloudCover
+
+        let stratusRatio: Double = {
+            switch kind {
+            case .overcast, .fogHaze: return 0.92
+            case .lightRain, .heavyRain, .sleet, .thunderstorm: return 0.85
+            case .snow: return 0.78
+            case .partlyCloudyDay, .cloudyNight: return 0.32
+            case .windyDust: return 0.55
+            case .clearDay, .clearNight: return 0.15
+            }
+        }()
+
+        // Wind advection vector (km/h + meteorological bearing).
+        let windSpeed = max(0.0, reading.wind ?? 8.0)
+        let windMag = min(1.0, max(0.12, windSpeed / 45.0))
+        let windSign: Double = {
+            guard let deg = reading.windDirection else { return 1.0 }
+            let rad = deg * .pi / 180.0
+            return sin(rad) >= 0 ? 1.0 : -1.0
+        }()
+        let windVectorX = windSign * windMag
+
+        // Precipitation classification & continuous intensity.
+        let precipKind: WeatherPrecipitationKind = {
+            switch kind {
+            case .lightRain:
+                return (reading.code.map { (51...57).contains($0) } ?? false) ? .drizzle : .rain
+            case .heavyRain, .thunderstorm: return .heavyRain
+            case .snow: return .snow
+            case .sleet: return .sleet
+            default: return .none
+            }
+        }()
+        let rawRain = reading.rain ?? 0.0
+        let rawSnow = reading.snowfall ?? 0.0
+        let precipIntensity: Double = {
+            switch precipKind {
+            case .none: return 0.0
+            case .drizzle: return min(1.0, max(0.28, rawRain / 2.5))
+            case .rain: return min(1.0, max(0.45, rawRain / 6.0))
+            case .heavyRain: return min(1.0, max(0.75, rawRain / 12.0))
+            case .snow: return min(1.0, max(0.42, max(rawSnow, rawRain) / 4.0))
+            case .sleet: return min(1.0, max(0.60, rawRain / 8.0))
+            }
+        }()
+
+        // Beer-Lambert atmospheric transmittance from visibility (meters) + fog/dust state.
+        let visibilityExtinction: Double = {
+            guard let vis = reading.visibility, vis > 0 else { return 0.0 }
+            // Reference clear-air visibility 16 km -> extinction ~0; < 1 km -> extinction ~0.92.
+            let km = vis / 1000.0
+            return min(0.95, max(0.0, 1.0 - exp(-2.2 / max(0.4, km))))
+        }()
+        let hazeExtinction = min(1.0, max(sky.hazeIntensity, visibilityExtinction))
+        let dustIntensity = kind == .windyDust ? min(1.0, max(0.45, windMag)) : 0.0
+
+        // Astronomical lunar phase approximation (synodic period = 29.53058867 days from J2000 new moon).
+        let lunarPhase = approximateLunarPhase(date: reading.time)
+        let moonVisibility = nightWeight * (1.0 - effectiveCloud * 0.72) * (1.0 - hazeExtinction * 0.45)
+
+        // Normalized horizontal sun anchor in [0.16, 0.84].
+        let solarAzimuthNorm = Double(sky.sunAnchor.x)
+
+        // Deterministic seed from location & day so procedural clouds remain coherent.
+        let seedRaw = sin(city.latitude * 12.9898 + city.longitude * 78.233) * 43758.5453
+        let deterministicSeed = seedRaw - floor(seedRaw)
+
+        let thunder = (kind == .thunderstorm && allowThunderFlash) ? 1.0 : 0.0
+
+        return WeatherRenderState(
+            kind: kind,
+            solarElevationDeg: sun,
+            solarAzimuthNorm: solarAzimuthNorm,
+            dayWeight: dayWeight,
+            twilightWeight: twilightWeight,
+            nightWeight: nightWeight,
+            lunarPhase: lunarPhase,
+            moonVisibility: moonVisibility,
+            cloudCover: effectiveCloud,
+            stratusRatio: stratusRatio,
+            windVectorX: windVectorX,
+            windSpeedKmh: windSpeed,
+            precipitationKind: precipKind,
+            precipitationIntensity: precipIntensity,
+            hazeExtinction: hazeExtinction,
+            dustIntensity: dustIntensity,
+            thunderstormIntensity: thunder,
+            deterministicSeed: deterministicSeed
+        )
+    }
+
+    /// Computes approximate synodic lunar phase in [0, 1) using J2000 reference new moon (2000-01-06 18:14 UTC).
+    static func approximateLunarPhase(date: Date) -> Double {
+        let referenceNewMoon: TimeInterval = 947_182_440.0 // 2000-01-06T18:14:00Z
+        let synodicMonth: TimeInterval = 29.53058867 * 86_400.0
+        let elapsed = date.timeIntervalSince1970 - referenceNewMoon
+        let cycles = elapsed / synodicMonth
+        let phase = cycles - floor(cycles)
+        return phase < 0 ? phase + 1.0 : phase
+    }
+
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Phase-continuous animation clock that accumulates elapsed time only while running,
+/// preventing visual jumps after backgrounding, low-power freeze, or Stage Manager resize.
+struct AtmosphereClockState: Equatable, Sendable {
+    private(set) var accumulatedSeconds: Double = 0.0
+    private(set) var lastResumeDate: Date? = nil
+    private(set) var isPaused: Bool = false
+
+    mutating func setPaused(_ paused: Bool, at now: Date = .now) {
+        if paused == isPaused { return }
+        if paused {
+            if let resumed = lastResumeDate {
+                accumulatedSeconds += max(0.0, now.timeIntervalSince(resumed))
+            }
+            lastResumeDate = nil
+            isPaused = true
+        } else {
+            lastResumeDate = now
+            isPaused = false
+        }
+    }
+
+    func elapsed(at date: Date) -> Double {
+        if isPaused { return accumulatedSeconds }
+        guard let resumed = lastResumeDate else { return accumulatedSeconds }
+        return accumulatedSeconds + max(0.0, date.timeIntervalSince(resumed))
+    }
+
+    static func running(at now: Date = .now) -> AtmosphereClockState {
+        AtmosphereClockState(accumulatedSeconds: 0.0, lastResumeDate: now, isPaused: false)
+    }
+}

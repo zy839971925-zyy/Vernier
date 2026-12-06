@@ -12,6 +12,7 @@ struct WeatherPage: View {
     @AppStorage("vernier.motion") private var motion = true
     @AppStorage("vernier.sky") private var physicalSky = true
     @AppStorage("vernier.feedback") private var feedback = true
+    @AppStorage("vernier.dialHintSeen") private var dialHintSeen = false
 
     @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize = 68.0
     @Environment(\.layoutMetrics) private var metrics
@@ -42,8 +43,8 @@ struct WeatherPage: View {
 
         return VStack(alignment: .leading, spacing: 16) {
             header(forecast: forecast, reading: reading)
-            HStack(alignment: .top, spacing: 24) {
-                // Left Sticky Cockpit Column (clamped 344-420pt): Dial + Hero Temp + TimeTape + 2x2 Advice
+            VernierAdaptiveSplitContainer(spacing: 24, primaryWidth: metrics.leftCockpitWidth) {
+                // Left Sticky Cockpit Column (clamped 332-420pt): Dial + Hero Temp + TimeTape + 2x2 Advice
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 14) {
                         instrument(forecast, reading)
@@ -52,8 +53,7 @@ struct WeatherPage: View {
                     }
                     .padding(.bottom, 24)
                 }
-                .frame(width: metrics.leftCockpitWidth)
-
+            } secondary: {
                 // Right Bento Instrument Deck (Full 1:1 Android Dot-Matrix & Physical Micro-Gauges)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 16) {
@@ -257,9 +257,9 @@ struct WeatherPage: View {
                 if feedback { VernierHaptics.shared.confirm() }
             } label: {
                 if store.location.busy {
-                    ProgressView().controlSize(.small).frame(width: 42, height: 42)
+                    ProgressView().controlSize(.small).frame(width: 44, height: 44)
                 } else {
-                    VernierIcon(.locate, size: 18).frame(width: 42, height: 42)
+                    VernierIcon(.locate, size: 18).frame(width: 44, height: 44)
                 }
             }
             .buttonStyle(.plain)
@@ -274,7 +274,7 @@ struct WeatherPage: View {
                 VernierIcon(.refresh, size: 18)
                     .rotationEffect(.degrees(store.refreshing ? 360 : 0))
                     .animation(store.refreshing && animate ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: store.refreshing)
-                    .frame(width: 42, height: 42)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .vernierGlassChrome(in: Circle(), interactive: true)
@@ -286,7 +286,7 @@ struct WeatherPage: View {
                 physicalSky.toggle()
                 if feedback { VernierHaptics.shared.confirm() }
             } label: {
-                VernierIcon(.theme, size: 18).frame(width: 42, height: 42)
+                VernierIcon(.theme, size: 18).frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .vernierGlassChrome(in: Circle(), interactive: true)
@@ -294,7 +294,7 @@ struct WeatherPage: View {
             .accessibilityLabel("切换物理天空")
 
             Button(action: openSettings) {
-                VernierIcon(.settings, size: 18).frame(width: 42, height: 42)
+                VernierIcon(.settings, size: 18).frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .vernierGlassChrome(in: Circle(), interactive: true)
@@ -324,6 +324,16 @@ struct WeatherPage: View {
                         previewIndex: $store.previewIndex, animate: animate, feedback: feedback)
                 .frame(maxWidth: metrics.dialMaxDiameter)
                 .padding(.top, 2)
+                .onChange(of: store.previewIndex) { _, val in
+                    if val != nil && !dialHintSeen { dialHintSeen = true }
+                }
+
+            if !dialHintSeen && store.selectedTime == nil {
+                Text("旋转刻度环或拖动时间轴查看逐时变化")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.62))
+                    .transition(.opacity)
+            }
 
             HStack(alignment: .bottom, spacing: 12) {
                 Text(temperature(reading.temperature, unit: units))

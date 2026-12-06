@@ -27,9 +27,9 @@ struct CitiesPage: View {
                         store.location.locate { city in choose(city) }
                     } label: {
                         if store.location.busy {
-                            ProgressView().controlSize(.small).frame(width: 42, height: 42)
+                            ProgressView().controlSize(.small).frame(width: 44, height: 44)
                         } else {
-                            VernierIcon(.locate, size: 18).frame(width: 42, height: 42)
+                            VernierIcon(.locate, size: 18).frame(width: 44, height: 44)
                         }
                     }
                     .buttonStyle(.plain)
@@ -161,7 +161,7 @@ struct CitiesPage: View {
                 Button(role: .destructive) { store.remove(city) } label: {
                     Image(systemName: "minus.circle")
                         .foregroundStyle(.primary.opacity(0.55))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("移除\(city.name)")
@@ -215,7 +215,7 @@ struct CitiesPage: View {
     @MainActor private func search(for term: String) async {
         results = []
         searchFailed = false
-        searching = term.count >= 1
+        searching = term.count >= 2
         guard searching else { return }
         do {
             try await Task.sleep(for: .milliseconds(320))
