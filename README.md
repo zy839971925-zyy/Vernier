@@ -23,26 +23,26 @@
 <table width="100%">
 <tr>
 <td align="center" width="100%">
-  <img src="docs/images/vernier-ipad-weather.jpg" width="100%" alt="Vernier iPad 横屏天气页 — 上海 21°，空气质量 167 AQI" />
+  <img src="docs/images/vernier-ipad-weather.jpg" width="900" height="620" alt="Vernier iPad 横屏天气页 — 上海 21°，空气质量 167 AQI" />
   <br />
   <sub><b>iPad 横屏天气</b>：上海 · 21° · 空气质量 167 AQI · 顶部液态玻璃导航</sub>
 </td>
 </tr>
 <tr>
 <td align="center" width="100%">
-  <img src="docs/images/vernier-ipad-radar.jpg" width="100%" alt="Vernier iPad 横屏雷达页 — 西北方向约 65km 处小雨回波，22:00 推演" />
+  <img src="docs/images/vernier-ipad-radar.jpg" width="900" height="620" alt="Vernier iPad 横屏雷达页 — 西北方向约 65km 处小雨回波，22:00 推演" />
   <br />
   <sub><b>iPad 横屏雷达</b>：西北方向约 65km 处小雨回波 · 22:00 推演</sub>
 </td>
 </tr>
 <tr>
 <td align="center" valign="top" width="50%">
-  <img src="docs/images/vernier-phone-weather.jpg" width="100%" alt="Vernier 手机天气页 — 杭州 21°，此刻毛毛雨" />
+  <img src="docs/images/vernier-phone-weather.jpg" width="300" height="649" alt="Vernier 手机天气页 — 杭州 21°，此刻毛毛雨" />
   <br />
   <sub><b>Android 手机天气</b>：杭州 · 21° · 此刻毛毛雨</sub>
 </td>
 <td align="center" valign="top" width="50%">
-  <img src="docs/images/vernier-phone-radar.jpg" width="100%" alt="Vernier 手机雷达页 — 杭州城区大雨，22:00 推演" />
+  <img src="docs/images/vernier-phone-radar.jpg" width="300" height="649" alt="Vernier 手机雷达页 — 杭州城区大雨，22:00 推演" />
   <br />
   <sub><b>Android 手机雷达</b>：杭州城区大雨 · 22:00 推演</sub>
 </td>
@@ -50,6 +50,8 @@
 </table>
 
 Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间轴，就能在已过去时段、当前时刻和未来预报之间切换。天空颜色随时间与天气变化，天气图案用点阵呈现，不堆图标。
+
+使用时先选择城市或开启定位，首页的拨盘与时间带围绕当前选中时段联动；雷达页可切换 RainViewer 实况与 Open-Meteo 未来 6 小时推演，城市页可保存常用地点。数据来自 Open-Meteo、RainViewer 和地图瓦片服务；离线时优先显示本地缓存，不会因为没有新数据而把界面清空。
 
 ---
 
@@ -64,6 +66,12 @@ Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间
 **历史签名包**：[v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装；不是当前版本）。
 
 **系统要求**：Android 8.0（API 26）及以上； iOS 17.0 及以上。双端包名 / Bundle ID 均为 `com.vernierweather.app`。
+
+#### 安装前核对
+
+- Android 安装包应为当前 Release 的 `vernier-*.apk`，并在对应 Release 的 `SHA256SUMS` 中有同名条目；从其他来源下载的同名包请先核哈希。
+- 若从 v6.0.7 升级到 v6.1.4，必须先卸载旧版，因为两版证书不同；卸载会清除本地缓存、收藏和设置。
+- iOS 下载到的 `*-unsigned.ipa` 不能直接装真机，需要按 [iOS 构建与签名](ios/docs/BUILD-IPA.md) 用 Apple 证书重签；不要把 `unsigned` 当作已签名。
 
 > CI 产物（debug、unsigned release、unsigned IPA）不能直接安装——Android 表现为系统「未知错误」，这是未签名的预期行为，不是包损坏。正式分发只用签名 APK。
 
@@ -84,6 +92,26 @@ Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间
 | **交互与设置** | 液态玻璃胶囊导航（iOS 顶部居中 + 紧凑可展开；Android 浮动玻璃胶囊），主题与物理天空、动效与玻璃强度、触觉与声音、温度/风单位。拨盘转动有分档触觉与短音，反馈尊重系统开关。Android 另有桌面天气小组件。 |
 
 双端能力差异见 [双端能力对照](docs/PARITY.md)。
+
+### 从拨盘到雷达
+
+- **拨盘与时间轴**：拖动拨盘、点按 24 小时逐时中的任意时刻，或拖动底部时间带，读数与时间会落在同一选择上；跨刻度时有分档触觉和短音反馈，系统关闭触觉或静音后会同步减弱。
+- **雷达**：页面内可切换“此刻 / 推演”，实况和未来 6 小时模型推演分别标注；推演是预报网格的计算结果，不是气象台实况。iPad 横屏把圆盘和右侧工具区按可用高度平衡放大。
+- **城市与定位**：可以搜索、保存和切换城市，也可以在授权后使用当前位置。区县或路名只有在定位足够新鲜且精度合格时才显示；地名精度可以到路段，但气象数值仍是 Open-Meteo 网格插值，不宣称路级气象。
+- **设置**：可调整明暗主题、玻璃强度、环境动效、触觉与声音、温度和风速单位。更完整的行为说明见 [交互与视觉设计](docs/DESIGN.md)，数据与权限细节见 [数据与隐私](docs/DATA-AND-PRIVACY.md)。
+
+---
+
+## 双端技术架构速览
+
+|  | Android | iOS |
+| --- | --- | --- |
+| 工程与 UI | Kotlin + Jetpack Compose / Material 3，单 Activity（`app/`） | Swift + SwiftUI，XcodeGen 工程（`ios/`） |
+| 状态与异步 | `WeatherViewModel` + `StateFlow`，Coroutines | `@MainActor @Observable WeatherStore`，Swift Concurrency |
+| 网络与缓存 | OkHttp + kotlinx.serialization；缓存优先、后台刷新 | URLSession `async/await`；内存/系统缓存 + `URLCache` |
+| 系统能力 | FUSED/GPS/NETWORK 定位、Geocoder、桌面 Glance 小组件 | CoreLocation + `CLGeocoder`、Metal 天光、Liquid Glass |
+
+两端是独立原生实现，不共享业务代码；共享的是数据接口约定、仪表设计语言和点阵资产。完整状态与数据流见 [技术架构](docs/ARCHITECTURE.md)，跨端差异见 [双端能力对照](docs/PARITY.md)。
 
 ---
 
@@ -117,6 +145,16 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 
 ---
 
+## 常见问题
+
+- **Android 安装时报「未知错误」**：先确认安装的是正式签名 APK，而不是 debug 或 unsigned release。未签名包不能直接安装；若已使用签名包仍失败，核对 `SHA256SUMS`、证书指纹和最低系统版本（API 26），或先卸载旧版后重试。
+- **空气质量显示为空**：Open-Meteo 不支持部分气体参数，单个非法字段会让整次请求失败；当前版本只请求合法的 `us_aqi,european_aqi,pm2_5,pm10`。断网或服务无数据时以占位表示，不用伪造 AQI。
+- **定位区名不准或忽然显示坐标**：旧缓存或低精度定位不会再直接反查区/路名；位置不确定时应先打开系统定位并等待刷新，或手动选城。
+- **iOS IPA 装不上**：当前 Release 的 IPA 是 unsigned，需要用 Apple 证书重签。没有 Apple secrets 时，CI 仍可产出工程验证包，但不能导出可真机安装的签名 IPA。
+- **为什么天气不是路级精度**：定位可以精确到街道、路段，但 Open-Meteo 的气象数据是网格插值结果；文档和界面因此只宣传网格精度，不宣传路级气象。
+
+---
+
 ## 文档
 
 | 文档 | 内容 |
@@ -129,7 +167,7 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 | [验收与排障](docs/QA.md) | 最小验收矩阵与常见问题 |
 | [iOS 说明](ios/README.md) | iOS 端当前能力与工程入口 |
 | [贡献指南](CONTRIBUTING.md) | 贡献流程、代码结构、验证与发版边界 |
-| [更新记录](CHANGELOG.md) | 各版本改动（已撤回版本已标注） |
+| [更新记录](CHANGELOG.md) | 各版本改动、撤回记录与验签记录（已撤回版本已标注） |
 | [第三方声明](THIRD_PARTY_NOTICES.md) | 依赖与素材归属 |
 
 新贡献者先读 [技术架构](docs/ARCHITECTURE.md) 和 [构建文档](docs/BUILD.md)；后续 AI Agent 请先读 [AGENTS.md](AGENTS.md)。

@@ -41,6 +41,17 @@ flowchart LR
 | 玻璃 | Haze 1.6.10 模糊 + 自绘玻璃材质 | `GlassEffectContainer`（iOS 26 Liquid Glass），旧系统材质回退 |
 | 小组件 | Glance 桌面小组件（读本地缓存，随选城刷新） | 暂无桌面小组件（平台差异，非未完成项） |
 
+## 阅读状态生命周期
+
+两端都把用户看到的状态收敛为不可变的 UI 模型，网络响应不会直接驱动视图：
+
+1. **选城**：用户从搜索、收藏、定位或手选城市中改变当前地点，状态层清掉旧城市的进行中任务。
+2. **先缓存**：有可用的本地缓存时，先渲染缓存画面，避免断网或弱网白屏；缓存时间或状态会与画面一起呈现。
+3. **再联网**：状态层请求 Open-Meteo、空气质量和城市地理编码，雷达另走 RainViewer 实况与 Open-Meteo 推演管线。
+4. **校验与变换**：解析服务器时间和数值字段；缺字段保持可空，交给 UI 占位，不用伪造温度、AQI、湿度或气压。
+5. **渲染与回路**：点阵图案、物理天光和时间选择在 UI 层联动；时间拖动只更新选择位置，不会为每个中间帧重复发网络请求。
+6. **失败降级**：服务不可达、权限缺失或反查失败时，保留已有缓存、城市和设置；更具体的退路见 [QA](QA.md)。
+
 ## Android 结构
 
 入口：`KonghouApp.kt`（依赖装配）、`MainActivity.kt`（主题、权限、三页切换、系统栏与 Haze 状态）。
@@ -83,11 +94,22 @@ flowchart LR
 
 ### 状态与任务
 
-`WeatherStore` 是 `@Observable` 单一状态源。选城后天气任务按城市重启，旧任务取消，避免过期响应覆盖新城市。定位只有在用户触发时请求，15 秒超时后停止；取到的 fix 要在 60 秒内且精度合格才拿去反查地名，不合格只显示坐标。
+`WeatherStore` 是 `@MainActor @Observable` 单一状态源。选城后天气任务按城市重启，旧任务取消，避免过期响应覆盖新城市。定位只有在用户触发时请求，15 秒超时后停止；取到的 fix 要在 60 秒内且精度合格才拿去反查地名，不合格只显示坐标。
 
 ### 雷达
 
 实况（过去）从 RainViewer 元数据取不透明路径，采样到 30×30 网格并计算强度；未来 6 小时由 Open-Meteo 的 5×5 降水网格上采样到 30×30。两条管线在界面上明确区分：实况与推演不混标。底图为 Esri World Light/Dark Gray + OSM 兜底（与 Android 一致），不使用 MapKit。
+
+## 跨端变更核对清单
+
+| 改动类型 | 必须核对的另一端 | 通常要改的地方 |
+| --- | --- | --- |
+| 新增或更名天气/AQI 字段 | 两端 DTO 与 UI 模型 | `OpenMeteoApi.kt` / `WeatherData.swift` 以及双端界面模型 |
+| 改变城市搜索触发字数、排序或地名门控 | 两端搜索与定位链路 | Android 内置目录与地理编码；iOS `CitiesPage.swift` 与 `WeatherStore.swift` |
+| 雷达采样网格、距离/强度阈值、实况与推演标识 | 两端雷达管线 | `WeatherRepository.kt` / `RadarPipeline.swift`，并更新 [PARITY](PARITY.md) |
+| 点阵图案、太阳高度、刻度或拨盘反馈 | 双端渲染与反馈 | Android `DotMatrixWeatherEngine`、`core/feedback/`；iOS `WeatherMatrix.swift`、`VernierHaptics.swift` |
+| 设计令牌、导航形态、布局断点 | 双端 UI 与文档 | 对应 Compose/SwiftUI 页面与 [DESIGN](DESIGN.md) |
+| 缓存、单位或设置键 | 两端偏好与缓存 | Android DataStore；iOS 系统缓存与设置 UI |
 
 ## 共享约定（非共享代码）
 
@@ -95,6 +117,14 @@ flowchart LR
 - 雷达研判：50 km 均值/峰值统计、强度分档阈值在双端对齐（见 [双端能力对照](PARITY.md)）；推演始终标为推演，不冒充实况。
 - 视觉：扁平仪表语言——深色平面、细线分隔、点阵数字、刻度尺；玻璃只出现在导航与原生控件上，天气内容区不堆叠大圆角卡片。
 - 点阵：Android `DotMatrixWeatherEngine` 预计算光强帧，仓库内 `ios/tools/refresh-matrix-atlas.sh` 刷新 iOS 的 `VernierMatrix.vma`。改动矩阵引擎后必须双端一起验证外观。
+
+## 新人入手路线
+
+- 只想理解产品：先读根 [README](../README.md) 和 [QA](QA.md) 的验收矩阵；不必立即读源码。
+- 要改 Android：从 `WeatherViewModel` 追到 `WeatherRepository`，再查 `OpenMeteoApi.kt`、`NativeLocationProvider.kt` 和 `WeatherCacheStore`。
+- 要改 iOS：从 `VernierApp.swift` 进入 `WeatherStore`，再查 `WeatherData.swift`、`RadarPipeline.swift` 和 `WeatherMatrix.swift`。
+- 要改点阵或天光：Android 点阵引擎或光学帧变化后，必须更新 `VernierMatrix.vma` 并同时看两端外观；批量生成说明在 [BUILD](BUILD.md)。
+- 要改文档：先用当前构建配置、Actions 与 Release 资产核对事实，再同步本架构页和 [PARITY](PARITY.md)。
 
 ## 尚未验证 / 设计目标（不要当成既成能力）
 

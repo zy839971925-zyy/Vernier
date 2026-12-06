@@ -24,6 +24,13 @@
 - 改天气点阵引擎后，必须运行 `ios/tools/refresh-matrix-atlas.sh` 刷新 `ios/Resources/VernierMatrix.vma`，并双端一起看外观。
 - 网络字段允许可空；缺数据只能显示占位或「待同步」，不许伪造默认值。
 
+## 修改前检查
+
+- 需要改双端行为时，先看 [PARITY.md](docs/PARITY.md)，再定位 Android 与 iOS 同类文件；
+- 需要改版本、构建或签名时，先读 [BUILD.md](docs/BUILD.md)；
+- 需要改定位或数据口径时，先读 [DATA-AND-PRIVACY.md](docs/DATA-AND-PRIVACY.md)；
+- 需要改设计时，先读 [DESIGN.md](docs/DESIGN.md) 的组件与状态约束，不要凭历史截图猜当前形态。
+
 ## 最低验证
 
 - 文档改动：检查链接与路径存在；涉及版本/发布说明时先核对 Release 资产与 CI 记录。

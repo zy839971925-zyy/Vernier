@@ -7,7 +7,10 @@ iOS 原生移植以 Android 的仪表视觉为基准。iPad 横屏将仪表与�
 - 时间轴与拨盘共用连续位置，天光在相邻时段插值。持有或拖动时保持系统外观，释放后更新。
 - 导航使用系统玻璃：iOS 26 为原生 Liquid Glass（`GlassEffectContainer`），iOS 17–25 用系统材质回退。设置可调玻璃档位、点阵字型、天气背景动效与触觉。
 - 雷达：实况（RainViewer）与未来 6 小时推演（Open-Meteo 5×5 网格）分开；底图 Esri World Light/Dark Gray + OSM 兜底。
-- 城市：Open-Meteo 地理编码搜索（单字可搜），收藏与当前位置入口。定位只有用户触发时请求。
+- 城市：Open-Meteo 地理编码搜索；结果列表需至少输入 2 字才显示，收藏与当前位置入口同样保留。定位只有用户触发时请求，并遵守 ≤60 秒新鲜度和 ≤200 米精度门控。
+- 设置：主/暗主题、可调玻璃档位、点阵字型、环境动效与触觉；Web 之外的 Native 设置仍以界面为准。
+
+状态由 `@MainActor @Observable WeatherStore` 统一管理，选城时会取消旧任务，避免旧响应覆盖新城市。完整任务与雷达管线见 [ENGINEERING.md](docs/ENGINEERING.md)。
 
 构建与签名见 [BUILD-IPA.md](docs/BUILD-IPA.md)；实现说明见 [ENGINEERING.md](docs/ENGINEERING.md)；双端对照见 [双端能力对照](../docs/PARITY.md)。
 

@@ -77,6 +77,22 @@ bash scripts/sign-release.sh
 
 补齐后 workflow 走归档 + `exportArchive` 导出签名 IPA；未补齐时只产出 unsigned IPA artifact 并逐项打印缺失项。完整步骤与排查见 [iOS 构建与签名](../ios/docs/BUILD-IPA.md)。
 
+## 产物验核
+
+- **Android 签名 APK**：`apksigner verify --verbose --print-certs` 应通过，证书指纹与当前正式证书记录一致；再核对 `aapt dump badging` 中的包名、versionCode 与 versionName，并比对 `SHA256SUMS`。
+- **Android 未签名包**：只能用于诊断，不能作为下载分发。正式版不要上传 debug 或 unsigned APK。
+- **iOS 签名 IPA**：归档导出后确认证书、描述文件与宿主设备或分发方式一致；当前 v6.1.4 产物仍是 unsigned，不可直接安装。
+- **发布资产**：只下载签名 APK、明确标注的 IPA 与 `SHA256SUMS`，并按实际文件名重算和复核各文件哈希。
+
+## 常见构建失败处置
+
+| 现象 | 首查 | 处置 |
+| --- | --- | --- |
+| Gradle 找不到 SDK | `ANDROID_HOME`、`local.properties` 的 `sdk.dir`、本机 SDK 版本 | 安装 Platform 35 / Build Tools 35.0.0 后重跑 `./gradlew :app:assembleDebug` |
+| APK 安装显示「未知错误」 | 是否为签名 APK、包名和证书指纹 | 使用正式签名 APK；与 v6.0.7 交叉升级时先卸载旧版 |
+| 签名脚本未运行或证书断言失败 | `VERNIER_*` 四件套、keystore 路径和 GitHub Secrets 名称 | 补齐 secrets 并核对 workflow 中的证书指纹；不要把 keystore 加入仓库 |
+| XcodeGen 或真机构建失败 | macOS、Xcode 26+、XcodeGen 版本、`ios/project.yml` | 先运行 `xcodegen generate`，再跑模拟器编译；检查签名 secrets 是否完整 |
+
 ## 发版流程
 
 1. 在 `main` 上改代码并通过 CI（Android / iOS 两条工作流都绿）。
@@ -86,3 +102,11 @@ bash scripts/sign-release.sh
 5. 更新 README 的下载入口（只改到新 Release 链接）并推送。
 
 已撤回版本（v6.1.1～v6.1.3）的 Release 与 tag 已删除，请勿恢复或重新发布；其代码仍在 `main` 历史中可查。
+
+### 发版前检查清单
+
+- 两条 Actions 均通过，或对应失败已如实记录；
+- Android / iOS 版本号、CHANGELOG 和 Release 资产名称相互一致；
+- 签名 APK 已验签，`SHA256SUMS` 与实际上传文件一致；
+- README 只指向真实的新 Release，不保留旧版本链接；
+- 未把 debug/unsigned APK、keystore、私钥、密码或临时产物加入仓库。
