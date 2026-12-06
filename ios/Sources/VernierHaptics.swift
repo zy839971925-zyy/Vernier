@@ -105,7 +105,7 @@ final class VernierHaptics {
         let generator = impact
         let gen = generation
         let work = DispatchWorkItem {
-            guard gen == generation else { return }
+            guard gen == self.generation else { return }
             generator.impactOccurred(intensity: second)
             generator.prepare()
         }
