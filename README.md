@@ -10,7 +10,7 @@
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.4">v6.1.4 发布说明</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/blob/main/CHANGELOG.md">更新记录</a>
+<a href="CHANGELOG.md">更新记录</a>
 
 </div>
 
@@ -128,6 +128,7 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 | [数据与隐私](docs/DATA-AND-PRIVACY.md) | 服务、权限、缓存、定位精度与署名条件 |
 | [验收与排障](docs/QA.md) | 最小验收矩阵与常见问题 |
 | [iOS 说明](ios/README.md) | iOS 端当前能力与工程入口 |
+| [贡献指南](CONTRIBUTING.md) | 贡献流程、代码结构、验证与发版边界 |
 | [更新记录](CHANGELOG.md) | 各版本改动（已撤回版本已标注） |
 | [第三方声明](THIRD_PARTY_NOTICES.md) | 依赖与素材归属 |
 

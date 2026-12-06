@@ -13,7 +13,7 @@
 | 雷达实况 | RainViewer 过去帧 | RainViewer 过去帧 | 已实现 |
 | 雷达未来推演 | Open-Meteo 5×5 网格上采样 | Open-Meteo 5×5 网格上采样 | 已实现（推演，非实况） |
 | 雷达底图 | Esri World Light/Dark Gray + OSM 兜底 | 同左 | 已实现 |
-| 城市搜索 | 内置目录 + Open-Meteo 地理编码，空查询不搜 | Open-Meteo 地理编码，单字可搜（`term.count >= 1`） | 已实现（路径不同） |
+| 城市搜索 | 内置目录 + Open-Meteo 地理编码，空查询不搜；输入 1 字即起查（`searchQuery.isNotBlank()`） | Open-Meteo 地理编码；结果列表需输入至少 2 字才展示（`CitiesPage.swift` 的 `key.count < 2`），底层 `search(for:)` 以 1 字触发 | 已实现（路径与可见阈值不同） |
 | 定位与地名 | FUSED/GPS/NETWORK + Geocoder → Nominatim → 兜底 | CoreLocation + CLGeocoder | 已实现；精度门待验证 |
 | 温度单位 | 摄氏/华氏 | 摄氏/华氏 | 已实现 |
 | 拨盘触觉与声音 | 分档触觉 + 短音，尊重系统开关 | 触觉分档，声音层较弱 | 部分实现 |
