@@ -1,5 +1,14 @@
 # 更新记录
 
+## 6.1.1（Android 6.1.1 + iOS 1.2.0 build 4）
+
+- Android 6.1.1（versionCode 21）与 iOS 1.2.0 build 4 同步修复，`main` 双端同源：Android 在 `app/`，iOS 在 `ios/`。
+- Android 拨盘顶部掐断：`NowScreen` 顶部安全余白从 8dp 增至 18dp，`safeDialSize` 高度扣减从 420dp 增至 460dp，上限 268dp→264dp，拨盘不再贴状态栏边缘被矩形视口平切；列表底部沿用 `navigationContentClearance` 防半切误以为 bug。
+- iPad 雷达过小：`RadarPage.expandedInstrumentLayout` 去掉 280pt 死钳，改用 `metrics.leftCockpitWidth - 72` 且上限 520pt，右侧改用 `metrics.rightDeckWidth`（上限 520），`maxWidth` 1180→1240，原生玻璃/点阵/天光不变。
+- 路级天气（零 key 默认）：Android 沿用系统 Geocoder + Nominatim + BigDataCloud 四级链路与 `fineLocationLabel = 区 · 路` 显示； iOS `LocationLookup` 精度从 `kCLLocationAccuracyKilometer` 改为 `kCLLocationAccuracyNearestTenMeters`，坐标从 2 位小数（≈1.1km）改为 4 位小数，新增系统 `CLGeocoder` 反查 `subLocality + thoroughfare`，≤200m 显示“附近”；Open-Meteo 天气仍为 9–11km 网格插值，不宣称路级气象。
+- 发版口径：仅推一个可安装的 release APK（无 debug 包）；IPA 构建方式不变，仍 unsigned，需 Apple secrets 重签。
+
+
 ## 6.1.0（含 iOS 1.2.0）
 
 - Android 6.1.0（versionCode 20）与 iOS 1.2.0（build 3）同步发布，双端代码已合入 `main`：Android 在 `app/`，iOS 在 `ios/`。

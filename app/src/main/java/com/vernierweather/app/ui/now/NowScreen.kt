@@ -426,7 +426,7 @@ fun NowScreen(
             val viewportH = maxHeight
             val safeDialSize = remember(maxWidth, viewportH) {
                 val byWidth = min(maxWidth - 64.dp, 268.dp)
-                val byHeight = (viewportH - 420.dp).coerceIn(204.dp, 268.dp)
+                val byHeight = (viewportH - 460.dp).coerceIn(200.dp, 264.dp)
                 min(byWidth, byHeight)
             }
 
@@ -464,14 +464,14 @@ fun NowScreen(
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 ),
                 contentPadding = PaddingValues(
-                    start = 20.dp, end = 20.dp, top = 8.dp,
+                    start = 20.dp, end = 20.dp, top = 18.dp,
                     bottom = 22.dp + navigationContentClearance()
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item("overview") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // 1. 顶栏：可点击城市名 + 微过渡天气状态 + 40dp 精简三按钮
                 Row(

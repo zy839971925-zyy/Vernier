@@ -76,7 +76,7 @@ struct RadarPage: View {
             HStack(alignment: .center, spacing: 34) {
                 VStack(spacing: 16) {
                     radarDial(pos: pos)
-                        .frame(width: min(280, fittedDialSize), height: min(280, fittedDialSize))
+                        .frame(width: min(metrics.leftCockpitWidth - 72, fittedDialSize, 520), height: min(metrics.leftCockpitWidth - 72, fittedDialSize, 520))
                     summaryPill
                 }
                 .frame(maxWidth: .infinity)
@@ -86,12 +86,12 @@ struct RadarPage: View {
                     waveformCard(pos: pos)
                     metricsAndLegendCard
                 }
-                .frame(width: min(470, max(360, metrics.size.width * 0.44)))
+                .frame(width: min(metrics.rightDeckWidth, 520))
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, metrics.horizontalPadding)
-        .frame(maxWidth: 1180)
+        .frame(maxWidth: 1240)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, 8)
         .padding(.bottom, 20)

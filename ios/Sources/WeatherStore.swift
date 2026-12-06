@@ -348,7 +348,7 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
     }
 
     func locate(_ completion: @escaping (City) -> Void) {
@@ -382,14 +382,26 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard busy, let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
-        let lat = (fix.coordinate.latitude * 100).rounded() / 100
-        let lon = (fix.coordinate.longitude * 100).rounded() / 100
-        let place = City(id: "location", name: "当前位置",
-                         detail: String(format: "%.2f°, %.2f°", lat, lon),
-                         latitude: lat, longitude: lon)
+        let lat = (fix.coordinate.latitude * 10000).rounded() / 10000
+        let lon = (fix.coordinate.longitude * 10000).rounded() / 10000
+        let acc = fix.horizontalAccuracy
         let action = completion
         finish()
-        action?(place)
+        CLGeocoder().reverseGeocodeLocation(fix) { placemarks, _ in
+            let pm = placemarks?.first
+            let cityName = pm?.locality ?? pm?.administrativeArea ?? "当前位置"
+            let parts = [pm?.subLocality, pm?.thoroughfare].compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != cityName }
+            let detail: String
+            if parts.isEmpty {
+                detail = String(format: "%.2f°, %.2f°", lat, lon)
+            } else if acc <= 200 {
+                detail = parts.joined(separator: " · ") + "附近"
+            } else {
+                detail = parts.joined(separator: " · ")
+            }
+            let place = City(id: "location", name: cityName, detail: detail, latitude: lat, longitude: lon)
+            action?(place)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
