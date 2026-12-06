@@ -1,10 +1,10 @@
-# 交给构建 Agent
+# iOS 构建与签名
 
-当前双端主线为 `zy839971925-zyy/Vernier` 的 `main` 分支，其 `ios/` 目录（iOS 1.2.0，build 3）；`ios` 分支已冻结保留（1.1.0），不再开发。构建请在 `main` 上运行。交付包含 SwiftUI 源码、素材、隐私清单和 XcodeGen 配置。构建工作由接手 Agent 完成。
+当前双端主线为 `zy839971925-zyy/Vernier` 的 `main` 分支，其 `ios/` 目录（iOS 1.3.1，build 7）。`ios` 分支已冻结，不再开发。构建请在 `main` 上运行。
 
-## 生成工程和做首轮编译
+## 生成工程与首轮编译
 
-准备 macOS、**Xcode 26 或更新版本**、XcodeGen 2.42 或更新版本。在 GitHub Actions 选择当期提供该 SDK 的 macOS runner，并在日志打印 `xcodebuild -version` 与 `xcodebuild -showsdks`。如 runner 预装多个版本，显式设定 `DEVELOPER_DIR`。指令如下：
+准备 macOS、**Xcode 26+**、XcodeGen 2.42+。GitHub Actions 使用 `macos-26` runner，显式选 Xcode 26 并打印 SDK（见 `.github/workflows/build-ios.yml`）。
 
 ```sh
 cd ios
@@ -15,13 +15,22 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-应用支持 iOS 17+。使用 iOS 26 SDK 编译，以便编译器识别 `GlassEffectContainer` 和 `glassEffect`，运行时由 `#available` 选择材质。生成的 `.xcodeproj` 与 Info.plist 由 `project.yml` 管理。
+应用支持 iOS 17+；用 iOS 26 SDK 编译以识别 `GlassEffectContainer` / `glassEffect`，运行时用 `#available` 选择材质。生成的 `.xcodeproj` 与 Info.plist 由 `project.yml` 管理。
 
-## 签名、归档与 IPA
+## 产物分类
 
-1. 核对 Apple Team 和归属该团队的 Bundle ID。源码默认 `com.vernierweather.app`，若 Apple Developer 账户需使用其他 ID，在工程配置和描述文件同步修改。
-2. 确认目标分发方式。TestFlight/App Store、Ad Hoc 和开发安装需要匹配其各自的证书、描述文件和导出配置。Ad Hoc 还涉及登记目标设备。签名材料及密码通过受保护的 GitHub Actions secrets 或发布环境导入临时钥匙串。
-3. 在后续 Agent 的工作流中按签名方式归档，以下以自动签名配置为例。手动签名团队需额外指定签名证书、描述文件和方式。以 runner 的 `xcodebuild -help` 确认当前 SDK 的导出参数和签名选项。
+| 产物 | 能否装真机 | 说明 |
+| --- | --- | --- |
+| 模拟器构建 | 否 | 只用于开发检查 |
+| unsigned IPA（当前 GitHub 产物） | 否 | 无 `_CodeSignature`；装真机前必须重签 |
+| 签名 IPA | 能（匹配证书/描述文件/设备） | 补齐 secrets 后由 workflow 导出 |
+
+## 签名、归档与 IPA（手动/CI 通用）
+
+1. 核对 Apple Team 与 Bundle ID。源码默认 `com.vernierweather.app`；若 Apple Developer 账户需要其他 ID，在 `project.yml` 与描述文件同步修改。
+2. 确认分发方式（TestFlight/App Store、Ad Hoc、开发安装），其证书、描述文件与导出配置各不相同；Ad Hoc 还需登记目标设备。
+3. 签名材料与密码只通过受保护的 GitHub Actions secrets 或发布环境导入临时钥匙串，绝不进仓库。常用 secrets 见根 [构建文档](../../docs/BUILD.md) 的 CI（iOS）一节。
+4. 归档与导出（CI 以此为准，手动执行时按当前 SDK 的 `xcodebuild` 参数与所选分发方式生成 `ExportOptions.plist`）：
 
 ```sh
 cd ios
@@ -36,14 +45,12 @@ xcodebuild -exportArchive \
   -exportPath "$RUNNER_TEMP/VernierExport"
 ```
 
-由接手 Agent 根据选定的分发方式生成 `ExportOptions.plist`。自动签名需该 runner 拥有对应的授权和配置权限。发布前检查 IPA 中的 Bundle ID、版本、签名和描述文件，再上传 Actions artifact 或 TestFlight。模拟器构建产物不作为真机 IPA 分发。
+发布前检查 IPA 的 Bundle ID、版本、签名与描述文件，再上传 Actions artifact 或 TestFlight。模拟器构建产物不得作为真机 IPA 分发。
 
-## 分支导入
+## Secrets 缺失时的行为
 
-在原始仓库根目录执行，根据情况选择一个方式：
+未补齐 Apple secrets 时，workflow 会逐项打印缺失项并只产出 **unsigned IPA**（artifact 名含 `unsigned`），并明确标注不能真机安装。证书 material 存在但密码为空会直接报错，不会回退为 unsigned。
 
-- 与交接时的基线一致时，`git fetch /绝对路径/Vernier-ios.bundle refs/heads/ios:refs/heads/ios`，然后 `git switch ios`。
-- 默认分支已推进时，从最新的 `origin/main` 创建 `ios` 分支，执行 `git am /绝对路径/vernier-ios.patch` 并检查冲突。若远端已有同名分支，先读其提交记录再合并。
-- `source/` 保留 iOS 源码树，便于人工接手。该目录内的 `ios/` 应位于 Android 项目的同级仓库根目录。
+## 历史说明
 
-推送分支前确认授权。`main` 的 Android 工程及其工作流无需因 iOS 首轮编译而修改。
+早期交接包的分支导入与补丁流程已归档，不再是当前入口。`ios` 分支停在 1.1.0，仅作历史保留。
