@@ -36,6 +36,10 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
     let pressure: Double?
     let visibility: Double?
     let dewPoint: Double?
+    let windGusts: Double?
+    let cloudCover: Int?
+    let snowfall: Double?
+    let shortwave: Double?
 
     var id: Date { time }
     var weather: WeatherKind { WeatherKind(wmo: code, day: day) }
@@ -54,7 +58,11 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
         windDirection: Double? = nil,
         pressure: Double? = nil,
         visibility: Double? = nil,
-        dewPoint: Double? = nil
+        dewPoint: Double? = nil,
+        windGusts: Double? = nil,
+        cloudCover: Int? = nil,
+        snowfall: Double? = nil,
+        shortwave: Double? = nil
     ) {
         self.time = time
         self.temperature = temperature
@@ -70,6 +78,10 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
         self.pressure = pressure
         self.visibility = visibility
         self.dewPoint = dewPoint
+        self.windGusts = windGusts
+        self.cloudCover = cloudCover
+        self.snowfall = snowfall
+        self.shortwave = shortwave
     }
 }
 
@@ -84,6 +96,9 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
     let rainSum: Double?
     let uvMax: Double?
     let windMax: Double?
+    let snowfallSum: Double?
+    let precipitationHours: Double?
+    let windGustsMax: Double?
 
     var id: Date { time }
 
@@ -97,7 +112,10 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
         rainChanceMax: Int? = nil,
         rainSum: Double? = nil,
         uvMax: Double? = nil,
-        windMax: Double? = nil
+        windMax: Double? = nil,
+        snowfallSum: Double? = nil,
+        precipitationHours: Double? = nil,
+        windGustsMax: Double? = nil
     ) {
         self.time = time
         self.sunrise = sunrise
@@ -109,6 +127,9 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
         self.rainSum = rainSum
         self.uvMax = uvMax
         self.windMax = windMax
+        self.snowfallSum = snowfallSum
+        self.precipitationHours = precipitationHours
+        self.windGustsMax = windGustsMax
     }
 }
 
@@ -120,6 +141,12 @@ struct Forecast: Codable, Equatable, Sendable {
     let days: [DayForecast]
     let aqi: Int?
     let pm25: Double?
+    let pm10: Double?
+    let europeanAqi: Int?
+    let co: Double?
+    let no2: Double?
+    let so2: Double?
+    let o3: Double?
 
     init(
         fetched: Date,
@@ -128,7 +155,13 @@ struct Forecast: Codable, Equatable, Sendable {
         hours: [Reading],
         days: [DayForecast],
         aqi: Int?,
-        pm25: Double? = nil
+        pm25: Double? = nil,
+        pm10: Double? = nil,
+        europeanAqi: Int? = nil,
+        co: Double? = nil,
+        no2: Double? = nil,
+        so2: Double? = nil,
+        o3: Double? = nil
     ) {
         self.fetched = fetched
         self.timezone = timezone
@@ -137,6 +170,12 @@ struct Forecast: Codable, Equatable, Sendable {
         self.days = days
         self.aqi = aqi
         self.pm25 = pm25
+        self.pm10 = pm10
+        self.europeanAqi = europeanAqi
+        self.co = co
+        self.no2 = no2
+        self.so2 = so2
+        self.o3 = o3
     }
 
     var zone: TimeZone { TimeZone(identifier: timezone) ?? TimeZone(secondsFromGMT: 0)! }
@@ -343,16 +382,16 @@ struct WeatherAPI: Sendable {
         async let air: AirReply? = try? request(
             "air-quality-api.open-meteo.com",
             "/v1/air-quality",
-            coordinates(city) + [.init(name: "current", value: "us_aqi,pm2_5")]
+            coordinates(city) + [.init(name: "current", value: "us_aqi,european_aqi,pm2_5,pm10,co,no2,so2,o3")]
         )
         let raw: ForecastReply = try await request(forecastHost, "/v1/forecast", coordinates(city) + [
             .init(name: "timezone", value: "auto"),
             .init(name: "timeformat", value: "unixtime"),
             .init(name: "past_days", value: "1"),
             .init(name: "forecast_days", value: "7"),
-            .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure,weather_code,is_day,precipitation"),
-            .init(name: "hourly", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure,visibility,dew_point_2m,weather_code,is_day,precipitation,precipitation_probability,uv_index"),
-            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max")
+            .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,snowfall,shortwave_radiation,surface_pressure,weather_code,is_day,precipitation"),
+            .init(name: "hourly", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,snowfall,shortwave_radiation,surface_pressure,visibility,dew_point_2m,weather_code,is_day,precipitation,precipitation_probability,uv_index"),
+            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max,snowfall_sum,precipitation_hours,wind_gusts_10m_max")
         ])
         let airReply = await air
         let hour = raw.hourly
@@ -376,7 +415,11 @@ struct WeatherAPI: Sendable {
                     windDirection: hour.wind_direction_10m?.value(at: i) ?? nil,
                     pressure: hour.surface_pressure?.value(at: i) ?? nil,
                     visibility: hour.visibility?.value(at: i) ?? nil,
-                    dewPoint: hour.dew_point_2m?.value(at: i) ?? nil
+                    dewPoint: hour.dew_point_2m?.value(at: i) ?? nil,
+                    windGusts: hour.wind_gusts_10m?.value(at: i) ?? nil,
+                    cloudCover: hour.cloud_cover?.value(at: i) ?? nil,
+                    snowfall: hour.snowfall?.value(at: i) ?? nil,
+                    shortwave: hour.shortwave_radiation?.value(at: i) ?? nil
                 )
             },
             days: day.time.indices.map { i in
@@ -390,11 +433,20 @@ struct WeatherAPI: Sendable {
                     rainChanceMax: day.precipitation_probability_max?.value(at: i) ?? nil,
                     rainSum: day.precipitation_sum?.value(at: i) ?? nil,
                     uvMax: day.uv_index_max?.value(at: i) ?? nil,
-                    windMax: day.wind_speed_10m_max?.value(at: i) ?? nil
+                    windMax: day.wind_speed_10m_max?.value(at: i) ?? nil,
+                    snowfallSum: day.snowfall_sum?.value(at: i) ?? nil,
+                    precipitationHours: day.precipitation_hours?.value(at: i) ?? nil,
+                    windGustsMax: day.wind_gusts_10m_max?.value(at: i) ?? nil
                 )
             },
             aqi: airReply?.current.us_aqi,
-            pm25: airReply?.current.pm2_5
+            pm25: airReply?.current.pm2_5,
+            pm10: airReply?.current.pm10,
+            europeanAqi: airReply?.current.european_aqi,
+            co: airReply?.current.co,
+            no2: airReply?.current.no2,
+            so2: airReply?.current.so2,
+            o3: airReply?.current.o3
         )
     }
 
@@ -481,6 +533,10 @@ private struct ForecastReply: Decodable {
         let is_day: Int?
         let weather_code: Int?
         let precipitation: Double?
+        let wind_gusts_10m: Double?
+        let cloud_cover: Int?
+        let snowfall: Double?
+        let shortwave_radiation: Double?
         var reading: Reading {
             .init(
                 time: Date(timeIntervalSince1970: time),
@@ -494,7 +550,11 @@ private struct ForecastReply: Decodable {
                 rain: precipitation,
                 uv: nil,
                 windDirection: wind_direction_10m,
-                pressure: surface_pressure
+                pressure: surface_pressure,
+                windGusts: wind_gusts_10m,
+                cloudCover: cloud_cover,
+                snowfall: snowfall,
+                shortwave: shortwave_radiation
             )
         }
     }
@@ -514,6 +574,10 @@ private struct ForecastReply: Decodable {
         let precipitation_probability: [Int?]?
         let precipitation: [Double?]?
         let uv_index: [Double?]?
+        let wind_gusts_10m: [Double?]?
+        let cloud_cover: [Int?]?
+        let snowfall: [Double?]?
+        let shortwave_radiation: [Double?]?
     }
 
     struct Daily: Decodable {
@@ -527,6 +591,9 @@ private struct ForecastReply: Decodable {
         let precipitation_sum: [Double?]?
         let uv_index_max: [Double?]?
         let wind_speed_10m_max: [Double?]?
+        let snowfall_sum: [Double?]?
+        let precipitation_hours: [Double?]?
+        let wind_gusts_10m_max: [Double?]?
     }
 }
 
@@ -547,7 +614,13 @@ private struct QuickSummaryReply: Decodable {
 private struct AirReply: Decodable {
     struct Current: Decodable {
         let us_aqi: Int?
+        let european_aqi: Int?
         let pm2_5: Double?
+        let pm10: Double?
+        let co: Double?
+        let no2: Double?
+        let so2: Double?
+        let o3: Double?
     }
     let current: Current
 }

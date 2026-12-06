@@ -41,7 +41,11 @@ private data class CurrentDto(
     @SerialName("wind_speed_10m") val windSpeed10m: Double = 9.0,
     @SerialName("wind_direction_10m") val windDirection10m: Int = 135,
     @SerialName("surface_pressure") val surfacePressure: Double? = null,
-    @SerialName("is_day") val isDay: Int = 1
+    @SerialName("is_day") val isDay: Int = 1,
+    @SerialName("wind_gusts_10m") val windGusts10m: Double? = null,
+    @SerialName("cloud_cover") val cloudCover: Int? = null,
+    val snowfall: Double? = null,
+    @SerialName("shortwave_radiation") val shortwaveRadiation: Double? = null
 )
 
 @Serializable
@@ -59,7 +63,11 @@ private data class HourlyDto(
     @SerialName("uv_index") val uvIndex: List<Double?> = emptyList(),
     val visibility: List<Double?> = emptyList(),
     @SerialName("surface_pressure") val surfacePressure: List<Double?> = emptyList(),
-    @SerialName("is_day") val isDay: List<Int> = emptyList()
+    @SerialName("is_day") val isDay: List<Int> = emptyList(),
+    @SerialName("wind_gusts_10m") val windGusts10m: List<Double?> = emptyList(),
+    @SerialName("cloud_cover") val cloudCover: List<Int?> = emptyList(),
+    val snowfall: List<Double?> = emptyList(),
+    @SerialName("shortwave_radiation") val shortwaveRadiation: List<Double?> = emptyList()
 )
 
 @Serializable
@@ -73,7 +81,11 @@ private data class DailyDto(
     @SerialName("uv_index_max") val uvIndexMax: List<Double?> = emptyList(),
     @SerialName("precipitation_probability_max") val precipProbMax: List<Int?> = emptyList(),
     @SerialName("precipitation_sum") val precipSum: List<Double?> = emptyList(),
-    @SerialName("wind_speed_10m_max") val windSpeedMax: List<Double?> = emptyList()
+    @SerialName("wind_speed_10m_max") val windSpeedMax: List<Double?> = emptyList(),
+    @SerialName("rain_sum") val rainSum: List<Double?> = emptyList(),
+    @SerialName("snowfall_sum") val snowfallSum: List<Double?> = emptyList(),
+    @SerialName("precipitation_hours") val precipitationHours: List<Double?> = emptyList(),
+    @SerialName("wind_gusts_10m_max") val windGustsMax: List<Double?> = emptyList()
 )
 
 @Serializable
@@ -87,7 +99,11 @@ private data class AirQualityCurrentDto(
     @SerialName("us_aqi") val usAqi: Int? = null,
     @SerialName("european_aqi") val europeanAqi: Int? = null,
     @SerialName("pm2_5") val pm25: Double? = null,
-    val pm10: Double? = null
+    val pm10: Double? = null,
+    val co: Double? = null,
+    val no2: Double? = null,
+    val so2: Double? = null,
+    val o3: Double? = null
 )
 
 @Serializable
@@ -136,9 +152,9 @@ class OpenMeteoApi(private val client: OkHttpClient) {
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${"%.4f".format(Locale.US, city.latitude)}" +
             "&longitude=${"%.4f".format(Locale.US, city.longitude)}" +
-            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,is_day" +
-            "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index,visibility,surface_pressure,is_day" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,snowfall,shortwave_radiation,surface_pressure,is_day" +
+            "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,snowfall,shortwave_radiation,uv_index,visibility,surface_pressure,is_day" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,rain_sum,snowfall_sum,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max" +
             "&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=7"
 
         val body = executeGet(url)
@@ -180,7 +196,11 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                     windDirDeg = hourlyDto.windDirection10m.getOrElse(i) { 135 },
                     uvIndex = hourlyDto.uvIndex.getOrNull(i) ?: 0.0,
                     visibilityMeters = hourlyDto.visibility.getOrNull(i) ?: 15000.0,
-                    surfacePressureHpa = hourlyDto.surfacePressure.getOrNull(i)
+                    surfacePressureHpa = hourlyDto.surfacePressure.getOrNull(i),
+                    windGustsKmh = hourlyDto.windGusts10m.getOrNull(i),
+                    cloudCoverPercent = hourlyDto.cloudCover.getOrNull(i),
+                    snowfallMm = hourlyDto.snowfall.getOrNull(i),
+                    shortwaveWm2 = hourlyDto.shortwaveRadiation.getOrNull(i)
                 )
             )
         }
@@ -226,7 +246,11 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                 sunriseEpoch = dailyDto.sunrise.getOrElse(i) { ep },
                 sunsetEpoch = dailyDto.sunset.getOrElse(i) { ep },
                 precipSumMm = dailyDto.precipSum.getOrNull(i) ?: 0.0,
-                windSpeedMaxKmh = dailyDto.windSpeedMax.getOrNull(i) ?: 0.0
+                windSpeedMaxKmh = dailyDto.windSpeedMax.getOrNull(i) ?: 0.0,
+                rainSumMm = dailyDto.rainSum.getOrNull(i),
+                snowfallSumMm = dailyDto.snowfallSum.getOrNull(i),
+                precipitationHours = dailyDto.precipitationHours.getOrNull(i),
+                windGustsMaxKmh = dailyDto.windGustsMax.getOrNull(i)
             )
         }
         val todayDateIso = todayLocalDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -248,6 +272,9 @@ class OpenMeteoApi(private val client: OkHttpClient) {
             currentWindKmh = cur.windSpeed10m,
             currentWindDirDeg = cur.windDirection10m,
             currentPressureHpa = cur.surfacePressure,
+            currentWindGustsKmh = cur.windGusts10m,
+            currentCloudCoverPercent = cur.cloudCover,
+            currentSnowfallMm = cur.snowfall,
             todayHighC = high,
             todayLowC = low,
             nowSlotIndex = relativeNowIdx,
@@ -263,7 +290,7 @@ class OpenMeteoApi(private val client: OkHttpClient) {
             val url = "https://air-quality-api.open-meteo.com/v1/air-quality" +
                 "?latitude=${"%.4f".format(Locale.US, lat)}" +
                 "&longitude=${"%.4f".format(Locale.US, lon)}" +
-                "&current=us_aqi,european_aqi,pm2_5,pm10&timezone=auto&timeformat=unixtime"
+                "&current=us_aqi,european_aqi,pm2_5,pm10,co,no2,so2,o3&timezone=auto&timeformat=unixtime"
             val body = executeGet(url)
             val dto = json.decodeFromString<AirQualityResponseDto>(body).current ?: return@withContext null
             AirQualitySnapshot(
@@ -271,7 +298,11 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                 europeanAqi = dto.europeanAqi ?: 0,
                 pm25 = dto.pm25 ?: 0.0,
                 pm10 = dto.pm10 ?: 0.0,
-                updatedEpochSeconds = dto.time
+                updatedEpochSeconds = dto.time,
+                co = dto.co,
+                no2 = dto.no2,
+                so2 = dto.so2,
+                o3 = dto.o3
             )
         } catch (e: CancellationException) {
             throw e

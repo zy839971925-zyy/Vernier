@@ -121,7 +121,11 @@ data class HourlyWeatherSlot(
     val windDirDeg: Int,
     val uvIndex: Double,
     val visibilityMeters: Double = 15000.0,
-    val surfacePressureHpa: Double? = null
+    val surfacePressureHpa: Double? = null,
+    val windGustsKmh: Double? = null,
+    val cloudCoverPercent: Int? = null,
+    val snowfallMm: Double? = null,
+    val shortwaveWm2: Double? = null
 )
 
 @Immutable
@@ -138,7 +142,11 @@ data class DailyWeatherSummary(
     val sunriseEpoch: Long,
     val sunsetEpoch: Long,
     val precipSumMm: Double = 0.0,
-    val windSpeedMaxKmh: Double = 0.0
+    val windSpeedMaxKmh: Double = 0.0,
+    val rainSumMm: Double? = null,
+    val snowfallSumMm: Double? = null,
+    val precipitationHours: Double? = null,
+    val windGustsMaxKmh: Double? = null
 )
 
 @Immutable
@@ -148,7 +156,11 @@ data class AirQualitySnapshot(
     val europeanAqi: Int = 0,
     val pm25: Double,
     val pm10: Double,
-    val updatedEpochSeconds: Long
+    val updatedEpochSeconds: Long,
+    val co: Double? = null,
+    val no2: Double? = null,
+    val so2: Double? = null,
+    val o3: Double? = null
 )
 
 @Immutable
@@ -167,6 +179,9 @@ data class WeatherBundle(
     val currentWindKmh: Double,
     val currentWindDirDeg: Int,
     val currentPressureHpa: Double? = null,
+    val currentWindGustsKmh: Double? = null,
+    val currentCloudCoverPercent: Int? = null,
+    val currentSnowfallMm: Double? = null,
     val todayHighC: Double,
     val todayLowC: Double,
     val nowSlotIndex: Int,

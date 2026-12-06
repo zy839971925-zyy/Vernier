@@ -292,6 +292,35 @@ fun AtmosphericInstrumentSection(
             animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
             label = "dew"
         )
+        val gustsKmh = activeSlot.windGustsKmh?.toFloat()
+        val cloudPctF = (activeSlot.cloudCoverPercent ?: 0).toFloat()
+        val hasGusts = activeSlot.windGustsKmh != null
+        val hasCloud = activeSlot.cloudCoverPercent != null
+        val gustInt = gustsKmh?.roundToInt() ?: 0
+        val gustNote = when {
+            !hasGusts -> "待同步"
+            gustInt < 20 -> "平缓"
+            gustInt < 40 -> "一阵风"
+            else -> "强劲阵风"
+        }
+        val cloudInt = activeSlot.cloudCoverPercent ?: 0
+        val cloudNote = when {
+            !hasCloud -> "待同步"
+            cloudInt < 20 -> "晴空"
+            cloudInt < 50 -> "多云"
+            cloudInt < 80 -> "多云阴"
+            else -> "云蔽天"
+        }
+        val animGust by animateFloatAsState(
+            targetValue = gustsKmh ?: 0f,
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
+            label = "gust"
+        )
+        val animCloud by animateFloatAsState(
+            targetValue = cloudPctF,
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
+            label = "cloud"
+        )
 
         // Row 1: 体感温度 | 紫外线
         InstrumentGridRow {
@@ -363,6 +392,29 @@ fun AtmosphericInstrumentSection(
                 isRightCol = true,
                 modifier = Modifier.weight(1f)
             ) { DewPointZoneCanvas(dewC = animDew) }
+        }
+
+        // Row 4: 阵风 | 云量
+        InstrumentGridRow {
+            SensorCell(
+                title = "阵风",
+                subTag = "",
+                value = if (hasGusts) "${gustInt}" else "--",
+                unit = "km/h",
+                note = gustNote,
+                isRightCol = false,
+                modifier = Modifier.weight(1f)
+            ) { GustScaleCanvas(gustKmh = if (hasGusts) animGust else null) }
+
+            SensorCell(
+                title = "云量",
+                subTag = "",
+                value = if (hasCloud) "${cloudInt}" else "--",
+                unit = "%",
+                note = cloudNote,
+                isRightCol = true,
+                modifier = Modifier.weight(1f)
+            ) { CloudStepCanvas(cloudPct = if (hasCloud) animCloud else null) }
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -553,6 +605,25 @@ fun AtmosphericInstrumentSection(
                                     text = "日出 $riseStr · 日落 $setStr",
                                     style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = colors.sub)
                                 )
+                            }
+                            val detailBits = mutableListOf<String>()
+                            if (day.rainSumMm != null) detailBits += "雨量 ${"%.1f".format(Locale.US, day.rainSumMm)}mm"
+                            if (day.snowfallSumMm != null) detailBits += "降雪 ${"%.1f".format(Locale.US, day.snowfallSumMm)}cm"
+                            if (day.precipitationHours != null) detailBits += "降水 ${"%.1f".format(Locale.US, day.precipitationHours)}h"
+                            if (detailBits.isNotEmpty() || day.windGustsMaxKmh != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = detailBits.joinToString(" · ").ifBlank { "降水 0h" },
+                                        style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = colors.sub)
+                                    )
+                                    Text(
+                                        text = day.windGustsMaxKmh?.let { "最大阵风 ${"%.1f".format(Locale.US, it)} km/h" } ?: "阵风 待同步",
+                                        style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = colors.sub)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1159,6 +1230,85 @@ private fun DewPointZoneCanvas(dewC: Float) {
 }
 
 /** 03 · 7 日精密垂直刻度温差带（Micro-Tick Range Strip） */
+/** 02g · 阵风：线性风尺 + 阈值刻 + 游标针 */
+@Composable
+private fun GustScaleCanvas(gustKmh: Float?) {
+    val colors = KonghouTheme.colors
+    Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
+        val padX = 3.dp.toPx()
+        val len = size.width - padX * 2f
+        val yBase = size.height - 4.5.dp.toPx()
+        val g = (gustKmh ?: 0f).coerceIn(0f, 100f)
+        val xp = padX + (g / 100f) * len
+        drawLine(
+            color = colors.ink.copy(alpha = if (colors.isDark) 0.14f else 0.12f),
+            start = Offset(padX, yBase),
+            end = Offset(size.width - padX, yBase),
+            strokeWidth = 0.65.dp.toPx()
+        )
+        for (i in 0..20) {
+            val x = padX + (i / 20f) * len
+            val isMaj = i % 5 == 0
+            val inDelta = x <= xp
+            val th = (if (isMaj) 8.2f else 5f).dp.toPx()
+            drawLine(
+                color = colors.ink.copy(alpha = if (inDelta) 0.50f else 0.22f),
+                start = Offset(x, yBase),
+                end = Offset(x, yBase - th),
+                strokeWidth = (if (isMaj) 1.1f else 0.9f).dp.toPx(),
+                cap = StrokeCap.Butt
+            )
+        }
+        if (gustKmh != null) {
+            val cutW = 4.6.dp.toPx()
+            if (!colors.isPhysicalSky) drawRect(
+                color = colors.surface,
+                topLeft = Offset(xp - cutW * 0.5f, 1.5.dp.toPx()),
+                size = Size(cutW, size.height - 1.5.dp.toPx())
+            )
+            val hw = 0.85.dp.toPx()
+            val needle = Path().apply {
+                moveTo(xp, 2.5.dp.toPx())
+                lineTo(xp + hw, 5.2.dp.toPx())
+                lineTo(xp + hw, yBase + 2.dp.toPx())
+                lineTo(xp - hw, yBase + 2.dp.toPx())
+                lineTo(xp - hw, 5.2.dp.toPx())
+                close()
+            }
+            drawPath(path = needle, color = colors.ink.copy(alpha = 0.96f))
+        }
+    }
+}
+
+/** 02h · 云量：10 段阶级填充阶梯 */
+@Composable
+private fun CloudStepCanvas(cloudPct: Float?) {
+    val colors = KonghouTheme.colors
+    Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
+        val count = 10
+        val padX = 3.dp.toPx()
+        val gap = 4.dp.toPx()
+        val totalGap = gap * (count - 1)
+        val wSeg = (size.width - padX * 2f - totalGap) / count
+        val yBase = size.height - 4.dp.toPx()
+        val maxH = 14.dp.toPx()
+        val pct = (cloudPct ?: 0f).coerceIn(0f, 100f)
+        val filled = (pct / 10f).toInt()
+        for (k in 0 until count) {
+            val x = padX + k * (wSeg + gap)
+            val active = cloudPct != null && k < filled || cloudPct != null && k == filled && (pct % 10f) >= 5f
+            val h = maxH * ((k + 1f) / count)
+            drawLine(
+                color = colors.ink.copy(alpha = if (active) 0.72f else 0.16f),
+                start = Offset(x + wSeg * 0.5f, yBase),
+                end = Offset(x + wSeg * 0.5f, yBase - h),
+                strokeWidth = 1.8.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
 @Composable
 private fun MicroTickRangeStrip(
     dayMin: Float,

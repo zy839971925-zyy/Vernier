@@ -167,7 +167,10 @@ fun NowScreen(
                 isDay = bundle.currentIsDay,
                 windSpeedKmh = bundle.currentWindKmh,
                 windDirDeg = bundle.currentWindDirDeg,
-                surfacePressureHpa = bundle.currentPressureHpa
+                surfacePressureHpa = bundle.currentPressureHpa,
+                windGustsKmh = bundle.currentWindGustsKmh ?: rawSlot.windGustsKmh,
+                cloudCoverPercent = bundle.currentCloudCoverPercent ?: rawSlot.cloudCoverPercent,
+                snowfallMm = bundle.currentSnowfallMm ?: rawSlot.snowfallMm
             )
         } else {
             rawSlot

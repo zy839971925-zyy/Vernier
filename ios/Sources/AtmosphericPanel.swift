@@ -259,6 +259,17 @@ struct AtmosphericSensorsCard: View {
         let dewC = reading.dewPoint ?? max(-10, (reading.temperature ?? 15) - 5)
         let dewNote = dewC < 10 ? "干爽舒适" : (dewC < 16 ? "湿度适宜" : (dewC < 21 ? "微有潮感" : "闷热潮湿"))
 
+        let gustVal = reading.windGusts
+        let gustNote: String = {
+            guard let g = gustVal else { return "待同步" }
+            return g < 20 ? "平缓" : (g < 40 ? "一阵风" : "强劲阵风")
+        }()
+        let cloudVal = reading.cloudCover
+        let cloudNote: String = {
+            guard let c = cloudVal else { return "待同步" }
+            return c < 20 ? "晴空" : (c < 50 ? "多云" : (c < 80 ? "多云阴" : "云蔽天"))
+        }()
+
         WeatherInstrumentSection(
             "环境传感",
             trailing: isNow ? "实时传感" : "\(forecast.clock(reading.time)) · 预报"
@@ -292,6 +303,16 @@ struct AtmosphericSensorsCard: View {
                 sensorCell(title: "露点温度", subTag: "", value: temperature(dewC, unit: unit), unitText: "", note: dewNote) {
                     DewPointZoneGauge(dewC: dewC)
                         .animation(animSpec, value: dewC)
+                }
+
+                sensorCell(title: "阵风", subTag: "", value: gustVal.map { "\(Int($0.rounded()))" } ?? "--", unitText: "km/h", note: gustNote) {
+                    GustScaleGauge(gustKmh: gustVal ?? 0, hasValue: gustVal != nil)
+                        .animation(animSpec, value: gustVal ?? 0)
+                }
+
+                sensorCell(title: "云量", subTag: "", value: cloudVal.map(String.init) ?? "--", unitText: "%", note: cloudNote) {
+                    CloudStepGauge(cloudPct: Double(cloudVal ?? 0), hasValue: cloudVal != nil)
+                        .animation(animSpec, value: Double(cloudVal ?? 0))
                 }
             }
         }
@@ -611,6 +632,76 @@ private struct DewPointZoneGauge: View, Animatable {
     }
 }
 
+private struct GustScaleGauge: View, Animatable {
+    var gustKmh: Double
+    let hasValue: Bool
+    var animatableData: Double { get { gustKmh } set { gustKmh = newValue } }
+
+    var body: some View {
+        Canvas { context, size in
+            let padX: CGFloat = 3
+            let len = size.width - padX * 2
+            let yBase = size.height - 4.5
+            let g = min(100, max(0, gustKmh))
+            let xp = padX + CGFloat(g / 100.0) * len
+            var base = Path()
+            base.move(to: CGPoint(x: padX, y: yBase))
+            base.addLine(to: CGPoint(x: size.width - padX, y: yBase))
+            context.stroke(base, with: .color(.primary.opacity(0.18)), style: StrokeStyle(lineWidth: 0.65))
+            for i in 0...20 {
+                let x = padX + CGFloat(Double(i) / 20.0) * len
+                let inDelta = hasValue && x <= xp
+                let th: CGFloat = i % 5 == 0 ? 8.2 : 5.0
+                let tw: CGFloat = i % 5 == 0 ? 1.1 : 0.9
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: yBase))
+                p.addLine(to: CGPoint(x: x, y: yBase - th))
+                context.stroke(p, with: .color(.primary.opacity(inDelta ? 0.50 : 0.22)), style: StrokeStyle(lineWidth: tw))
+            }
+            if hasValue {
+                let hw: CGFloat = 0.9
+                var needle = Path()
+                needle.move(to: CGPoint(x: xp, y: 2.5))
+                needle.addLine(to: CGPoint(x: xp + hw, y: 5.2))
+                needle.addLine(to: CGPoint(x: xp + hw, y: yBase + 2.0))
+                needle.addLine(to: CGPoint(x: xp - hw, y: yBase + 2.0))
+                needle.addLine(to: CGPoint(x: xp - hw, y: 5.2))
+                needle.closeSubpath()
+                context.fill(needle, with: .color(.primary.opacity(0.96)))
+            }
+        }
+    }
+}
+
+private struct CloudStepGauge: View, Animatable {
+    var cloudPct: Double
+    let hasValue: Bool
+    var animatableData: Double { get { cloudPct } set { cloudPct = newValue } }
+
+    var body: some View {
+        Canvas { context, size in
+            let count = 10
+            let padX: CGFloat = 3
+            let gap: CGFloat = 4
+            let totalGap = gap * CGFloat(count - 1)
+            let wSeg = (size.width - padX * 2 - totalGap) / CGFloat(count)
+            let yBase = size.height - 4.0
+            let maxH: CGFloat = 14.0
+            let pct = min(100, max(0, cloudPct))
+            let filled = Int(pct / 10.0)
+            for k in 0..<count {
+                let x = padX + CGFloat(k) * (wSeg + gap)
+                let active = hasValue && (k < filled || (k == filled && pct.truncatingRemainder(dividingBy: 10.0) >= 5.0))
+                let h = maxH * CGFloat(Double(k + 1) / Double(count))
+                var p = Path()
+                p.move(to: CGPoint(x: x + wSeg * 0.5, y: yBase))
+                p.addLine(to: CGPoint(x: x + wSeg * 0.5, y: yBase - h))
+                context.stroke(p, with: .color(.primary.opacity(active ? 0.72 : 0.16)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+        }
+    }
+}
+
 // MARK: - 03 / 7 日精密垂直刻度温差表 (1:1 Android MicroTickRangeStrip + Silkscreen Footer)
 
 struct SevenDayForecastCard: View {
@@ -725,6 +816,22 @@ struct SevenDayForecastCard: View {
                                     Text("日出 \(forecast.clock(sr)) · 日落 \(forecast.clock(ss))")
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(.primary.opacity(0.72))
+                                }
+                            }
+                            if day.snowfallSum != nil || day.precipitationHours != nil || day.windGustsMax != nil {
+                                HStack {
+                                    let snowStr = day.snowfallSum.map { String(format: "降雪 %.1fcm", $0) }
+                                    let hourStr = day.precipitationHours.map { String(format: "降水 %.1fh", $0) }
+                                    let bits = [snowStr, hourStr].compactMap { $0 }
+                                    Text(bits.joined(separator: " · "))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.primary.opacity(0.72))
+                                    Spacer()
+                                    if let gm = day.windGustsMax {
+                                        Text("最大阵风 \(Int(gm.rounded())) km/h")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.primary.opacity(0.72))
+                                    }
                                 }
                             }
                         }
