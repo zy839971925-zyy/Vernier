@@ -28,7 +28,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 "$tools/zipalign" -c -P 16 4 "$tmp/app-release-signed.apk"
 CERTS="$("$tools/apksigner" verify -v --print-certs "$tmp/app-release-signed.apk")"
 echo "$CERTS"
-if ! echo "$CERTS" | grep -qi "$EXPECTED_CERT"; then
+EXPECTED_NORM="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+if ! echo "$CERTS" | grep -qi "$EXPECTED_NORM"; then
   echo "Signed APK certificate does not match the expected formal fingerprint." >&2
   exit 1
 fi

@@ -88,7 +88,8 @@ jobs:
           echo "$CERTS"
           # B4: enforce the expected certificate (default = current formal keystore).
           EXPECTED_CERT="${VERNIER_EXPECTED_CERT_SHA256:-21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83}"
-          if ! echo "$CERTS" | grep -qi "$EXPECTED_CERT"; then
+          EXPECTED_NORM="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if ! echo "$CERTS" | grep -qi "$EXPECTED_NORM"; then
             echo "::error::Signed APK certificate does not match the expected formal fingerprint. Refusing unsigned/mismatched distribution."
             exit 1
           fi
