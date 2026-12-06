@@ -18,7 +18,7 @@
 
 </div>
 
-> **当前状态（待发版）**：`main` 当前代码基于 v6.1.0 之后的修复，包含设计统一、拨盘顶部、iPad 雷达、台前调度、湿度与触觉声音等优化，正在本轮重新设计与验证，**新版 Release 尚未发布**，下方下载区先预留占位，待本轮 CI 跑绿后由维护者填入正式链接。v6.1.1 / v6.1.2 的 Release 已撤回，不再提供下载，请勿使用旧文档里的 v6.1.2 链接。
+> **当前状态（已发布）**：最新稳定版为 **v6.1.3**（Android 6.1.3 + iOS 1.3.0），正式签名 APK 与 IPA 见下方下载区。v6.1.1 / v6.1.2 的 Release 已撤回，不再提供下载，请勿使用旧文档里的 v6.1.2 链接。
 
 ---
 
@@ -54,24 +54,24 @@ Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时
 
 ## 下载与安装
 
-> **新版下载占位（待本轮发版填入）**：
+> **v6.1.3 下载（已发布）**：
 >
-> - Android 正式签名 APK：`<!-- 待填入：本轮 Release 的 Vernier-*-release.apk 直接下载链接 -->`（发布后请替换本注释为正式链接）
-> - 校验文件：`<!-- 待填入：本轮 Release 的 SHA256SUMS -->`
-> - iOS IPA：`<!-- 待填入：本轮 iOS workflow 的 IPA artifact / Release 资产链接；当前仍为 unsigned，需自签后真机安装 -->`
+> - Android 正式签名 APK：[Vernier 6.1.3 release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/vernier-6.1.3-release.apk)（新证书，安装前请先卸载旧版）
+> - 校验文件：[SHA256SUMS](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/SHA256SUMS)
+> - iOS IPA：[Vernier 6.1.3 unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/Vernier-6.1.3-unsigned.ipa)（未签名，需用 Apple 证书重签后真机安装）
 >
-> 在占位填入前，请使用下方已发布的稳定版，不要安装未签名或 debug 包。
+> Release 页：[v6.1.3](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.3)
 
 |  | Android | iOS |
 | --- | --- | --- |
-| **当前代码状态** | `main` 主线（基于 v6.1.0 之后修复），待新版 Release | `main` 的 `ios/`，待新版 IPA |
-| **已发布稳定版** | [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0)（含 debug，仅参考）+ [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装） | [v6.1.0 IPA（unsigned）](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa)（不能直接真机安装，见下） |
+| **当前代码状态** | [v6.1.3](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.3) 已发布（`main` HEAD `e897f86`，CI 双绿） | 同上（`ios/`，1.3.0） |
+| **已发布稳定版** | [v6.1.3 APK（正式签名）](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/vernier-6.1.3-release.apk)（新证书，先卸载旧版）+ [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装） | [v6.1.3 IPA（unsigned）](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/Vernier-6.1.3-unsigned.ipa)（不能直接真机安装，见下） |
 | **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
 | **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
 | **源码分支** | `main` | `main`（`ios/`） |
-| **新版安装包（待发版）** | 待本轮 Release 发布后填入**正式签名** APK（新证书，见签名状态）；**必须先卸载旧版再装** | 待本轮构建后填入 IPA；当前仍为 **unsigned，需用 Apple 签名重签** |
+| **新版安装包（v6.1.3）** | [vernier-6.1.3-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/vernier-6.1.3-release.apk)（正式签名，新证书）；**必须先卸载旧版再装** | [Vernier-6.1.3-unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.3/Vernier-6.1.3-unsigned.ipa)；仍为 **unsigned，需用 Apple 签名重签** |
 | **签名状态** | 新正式证书 SHA-256 `21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83`（v2/v3）；与 v6.0.7 老证书 `8458b0ea…` 不同，**不能覆盖安装，必须先卸载** | **unsigned IPA，不能直接真机安装**（无 `_CodeSignature`）；需自签后安装 |
-| **Release 页** | 待本轮填入新版链接（历史稳定版见上） | 待本轮填入（历史见上） |
+| **Release 页** | [v6.1.3](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.3)（历史稳定版见上） | 同左 |
 
 **Android**：下载新版正式签名 APK 后用 Android 文件管理器打开，按系统提示允许当前来源安装。**安装前请先卸载已装的 Vernier 旧版**（新证书与老证书不同，无法覆盖升级；卸载会清除本地缓存与设置）。安装后可手动搜索城市，也可使用系统定位。
 
