@@ -422,25 +422,3 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
     }
 }
 
-@MainActor
-final class VernierHaptics {
-    static let shared = VernierHaptics()
-    private let selection = UISelectionFeedbackGenerator()
-    private let impact = UIImpactFeedbackGenerator(style: .soft)
-    private var lastTick = TimeInterval.zero
-
-    func prepare() { selection.prepare() }
-
-    func tick() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastTick >= 0.045 else { return }
-        lastTick = now
-        selection.selectionChanged()
-        selection.prepare()
-    }
-
-    func confirm() {
-        impact.impactOccurred(intensity: 0.65)
-        impact.prepare()
-    }
-}

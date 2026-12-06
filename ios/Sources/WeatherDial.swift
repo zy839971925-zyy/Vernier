@@ -197,10 +197,42 @@ struct WeatherDial: View {
 
     @State private var floatingIndex = 0.0
     @State private var dragging = false
+    /// Last mechanical 5° detent position (1/3-hour units; 1 hour = 15°),
+    /// reset on every grab so page switches never replay a stale tick.
+    @State private var lastDetent = 0
 
     private var index: Int {
         if let selection, let i = forecast.hours.firstIndex(where: { $0.time == selection }) { return i }
         return forecast.hours.lastIndex(where: { $0.time <= forecast.current.time }) ?? 0
+    }
+
+    private var nowIndex: Int {
+        forecast.hours.lastIndex { $0.time <= forecast.current.time } ?? 0
+    }
+
+    /// 5° mechanical detent in 1/3-hour units (1 hour = 15° on this dial).
+    private func detent(of position: Double) -> Int { Int((position * 3.0).rounded()) }
+
+    private func dayOffset(of hourIndex: Int) -> Int {
+        guard let hour = forecast.hours.value(at: hourIndex) else { return 0 }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = forecast.zone
+        return cal.dateComponents([.day],
+            from: cal.startOfDay(for: forecast.current.time),
+            to: cal.startOfDay(for: hour.time)).day ?? 0
+    }
+
+    /// Classify an hour-crossing as now-anchor / midnight-cross / plain tick
+    /// (Android `NOW_ANCHOR` / `MIDNIGHT_CROSS` / `TICK_NORMAL` parity).
+    private func fireHourFeedback(target: Int) {
+        guard feedback, target != index, forecast.hours.value(at: target) != nil else { return }
+        if target == nowIndex {
+            VernierHaptics.shared.anchor()
+        } else if dayOffset(of: target) != dayOffset(of: index) {
+            VernierHaptics.shared.midnight()
+        } else {
+            VernierHaptics.shared.tick()
+        }
     }
 
     private var angle: Double {
@@ -233,11 +265,20 @@ struct WeatherDial: View {
                 floatingIndex = Double(index)
                 dragging = true
                 previewIndex = floatingIndex
+                lastDetent = detent(of: floatingIndex)
+                VernierHaptics.shared.resetThrottle()
             },
             onAngleDelta: { delta in
                 guard !forecast.hours.isEmpty else { return }
                 floatingIndex = min(Double(forecast.hours.count - 1), max(0, floatingIndex + delta * 12 / .pi))
                 previewIndex = floatingIndex
+                let detent = detent(of: floatingIndex)
+                if detent != lastDetent {
+                    lastDetent = detent
+                    let target = Int(floatingIndex.rounded())
+                    if target != index { fireHourFeedback(target: target) }
+                    else if feedback { VernierHaptics.shared.tick() }
+                }
                 commit(Int(floatingIndex.rounded()))
             },
             onEndDrag: {
@@ -252,17 +293,18 @@ struct WeatherDial: View {
         .accessibilityValue("\(forecast.clock(reading.time))，\(reading.weather.label)")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: commit(index + 1)
-            case .decrement: commit(index - 1)
+            case .increment: fireHourFeedback(target: index + 1); commit(index + 1)
+            case .decrement: fireHourFeedback(target: index - 1); commit(index - 1)
             @unknown default: break
             }
         }
     }
 
+    /// Selection update only — feedback is dispatched by the detent path
+    /// (`onAngleDelta` / accessibility) so one crossing fires exactly once.
     private func commit(_ target: Int) {
         guard let hour = forecast.hours.value(at: target), hour.id != selection, target != index else { return }
         selection = hour.id
-        if feedback { VernierHaptics.shared.tick() }
     }
 }
 
