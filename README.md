@@ -18,7 +18,7 @@
 
 </div>
 
-> **当前状态（已发布）**：最新稳定版为 **v6.1.4**（Android 6.1.4 + iOS 1.3.1），正式签名 APK 与 IPA 见下方下载区。v6.1.1 / v6.1.2 / v6.1.3 的 Release 已撤回，不再提供下载；v6.1.4 恢复了液态玻璃胶囊导航（iOS 顶部居中 + 紧凑可展开，Android 浮动玻璃胶囊），并修复定位错区与 AQI 读不出。
+> **当前状态（已发布）**：最新稳定版为 **v6.1.4**（Android 6.1.4 + iOS 1.3.1），正式签名 APK 与 IPA 见下方下载区。v6.1.1 / v6.1.2 / v6.1.3 的 Release 已撤回，不再提供下载；v6.1.4 恢复了液态玻璃胶囊导航（iOS 顶部居中 + 紧凑可展开，Android 浮动玻璃胶囊）；定位加了新鲜度与精度门控以减少旧缓存误标风险，AQI 修复为删除非法 `current` 参数以避免整单请求失败。定位场景尚未完成真机复现验证。
 
 ---
 
@@ -64,7 +64,7 @@ Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时
 
 |  | Android | iOS |
 | --- | --- | --- |
-| **当前代码状态** | [v6.1.4](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.4) 已发布（`main` HEAD `e3a7456`，CI 双绿） | 同上（`ios/`，1.3.1） |
+| **当前代码状态** | [v6.1.4](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.4) 已发布（发布 tag 对应提交 `e3a7456`，CI 双绿；其后 main 仅有文档提交） | 同上（`ios/`，1.3.1） |
 | **已发布稳定版** | [v6.1.4 APK（正式签名）](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.4/vernier-6.1.4-release.apk)（新证书，先卸载旧版）+ [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装） | [v6.1.4 IPA（unsigned）](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.4/Vernier-6.1.4-unsigned.ipa)（不能直接真机安装，见下） |
 | **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
 | **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
