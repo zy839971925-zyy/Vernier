@@ -1,0 +1,557 @@
+import CoreLocation
+import Foundation
+
+struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let detail: String
+    let latitude: Double
+    let longitude: Double
+
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    static let shanghai = City(
+        id: "geo-1796236",
+        name: "上海",
+        detail: "中国",
+        latitude: 31.22222,
+        longitude: 121.45806
+    )
+}
+
+struct Reading: Codable, Identifiable, Equatable, Sendable {
+    let time: Date
+    let temperature: Double?
+    let feelsLike: Double?
+    let humidity: Int?
+    let wind: Double?
+    let code: Int?
+    let day: Bool
+    let rainChance: Int?
+    let rain: Double?
+    let uv: Double?
+    let windDirection: Double?
+    let pressure: Double?
+    let visibility: Double?
+    let dewPoint: Double?
+
+    var id: Date { time }
+    var weather: WeatherKind { WeatherKind(wmo: code, day: day) }
+
+    init(
+        time: Date,
+        temperature: Double?,
+        feelsLike: Double?,
+        humidity: Int?,
+        wind: Double?,
+        code: Int?,
+        day: Bool,
+        rainChance: Int?,
+        rain: Double?,
+        uv: Double?,
+        windDirection: Double? = nil,
+        pressure: Double? = nil,
+        visibility: Double? = nil,
+        dewPoint: Double? = nil
+    ) {
+        self.time = time
+        self.temperature = temperature
+        self.feelsLike = feelsLike
+        self.humidity = humidity
+        self.wind = wind
+        self.code = code
+        self.day = day
+        self.rainChance = rainChance
+        self.rain = rain
+        self.uv = uv
+        self.windDirection = windDirection
+        self.pressure = pressure
+        self.visibility = visibility
+        self.dewPoint = dewPoint
+    }
+}
+
+struct DayForecast: Codable, Identifiable, Equatable, Sendable {
+    let time: Date
+    let sunrise: Date?
+    let sunset: Date?
+    let high: Double?
+    let low: Double?
+    let code: Int?
+    let rainChanceMax: Int?
+    let rainSum: Double?
+    let uvMax: Double?
+    let windMax: Double?
+
+    var id: Date { time }
+
+    init(
+        time: Date,
+        sunrise: Date?,
+        sunset: Date?,
+        high: Double?,
+        low: Double?,
+        code: Int?,
+        rainChanceMax: Int? = nil,
+        rainSum: Double? = nil,
+        uvMax: Double? = nil,
+        windMax: Double? = nil
+    ) {
+        self.time = time
+        self.sunrise = sunrise
+        self.sunset = sunset
+        self.high = high
+        self.low = low
+        self.code = code
+        self.rainChanceMax = rainChanceMax
+        self.rainSum = rainSum
+        self.uvMax = uvMax
+        self.windMax = windMax
+    }
+}
+
+struct Forecast: Codable, Equatable, Sendable {
+    let fetched: Date
+    let timezone: String
+    let current: Reading
+    let hours: [Reading]
+    let days: [DayForecast]
+    let aqi: Int?
+    let pm25: Double?
+
+    init(
+        fetched: Date,
+        timezone: String,
+        current: Reading,
+        hours: [Reading],
+        days: [DayForecast],
+        aqi: Int?,
+        pm25: Double? = nil
+    ) {
+        self.fetched = fetched
+        self.timezone = timezone
+        self.current = current
+        self.hours = hours
+        self.days = days
+        self.aqi = aqi
+        self.pm25 = pm25
+    }
+
+    var zone: TimeZone { TimeZone(identifier: timezone) ?? TimeZone(secondsFromGMT: 0)! }
+
+    func day(for date: Date) -> DayForecast? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return days.first { calendar.isDate($0.sunrise ?? $0.time, inSameDayAs: date) }
+    }
+
+    func clock(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    func relativeDayLabel(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let todayStart = calendar.startOfDay(for: current.time)
+        let targetStart = calendar.startOfDay(for: date)
+        let diff = calendar.dateComponents([.day], from: todayStart, to: targetStart).day ?? 0
+        if diff == 0 { return "今日" }
+        if diff == 1 { return "明日" }
+        let weekday = calendar.component(.weekday, from: date)
+        switch weekday {
+        case 1: return "周日"
+        case 2: return "周一"
+        case 3: return "周二"
+        case 4: return "周三"
+        case 5: return "周四"
+        case 6: return "周五"
+        case 7: return "周六"
+        default: return "周一"
+        }
+    }
+
+    func shortDateLabel(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let comps = calendar.dateComponents([.month, .day], from: date)
+        return "\(comps.month ?? 1)/\(comps.day ?? 1)"
+    }
+
+    func windDescription(for reading: Reading) -> String {
+        guard let speed = reading.wind else { return "—" }
+        guard let deg = reading.windDirection else {
+            return "\(Int(speed.rounded())) km/h"
+        }
+        let norm = ((deg.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
+        let dirs = ["北风", "东北风", "东风", "东南风", "南风", "西南风", "西风", "西北风"]
+        let idx = Int(((norm + 22.5) / 45.0).rounded(.down)) % 8
+        let level: Int
+        switch speed {
+        case ..<1: level = 0
+        case 1..<6: level = 1
+        case 6..<12: level = 2
+        case 12..<20: level = 3
+        case 20..<29: level = 4
+        case 29..<39: level = 5
+        case 39..<50: level = 6
+        case 50..<62: level = 7
+        case 62..<75: level = 8
+        default: level = 9
+        }
+        return "\(dirs[idx]) \(level) 级"
+    }
+
+    func aqiLevelLabel() -> String? {
+        guard let aqi else { return nil }
+        switch aqi {
+        case ...50: return "优"
+        case 51...100: return "良"
+        case 101...150: return "轻度污染"
+        case 151...200: return "中度污染"
+        case 201...300: return "重度污染"
+        default: return "严重污染"
+        }
+    }
+
+    /// 12-level weather trend advisory matching Android WmoWeatherMapper.buildInstrumentNote
+    func instrumentNote(for reading: Reading, upcoming: [Reading], isNow: Bool) -> (text: String, isAlert: Bool) {
+        let code = reading.code ?? 0
+        let horizon12 = Array(upcoming.prefix(12))
+        let horizon6 = Array(upcoming.prefix(6))
+
+        if (95...99).contains(code) {
+            return ("雷暴天气，注意防雷避险", true)
+        }
+        if let storm = horizon6.first(where: { (95...99).contains($0.code ?? 0) }) {
+            return ("\(clock(storm.time)) 前后可能有雷暴，注意防范", true)
+        }
+        if [56, 57, 66, 67].contains(code) || ((reading.temperature ?? 10) <= 0 && ((reading.rain ?? 0) >= 0.1 || (reading.rainChance ?? 0) >= 50)) {
+            return ("路面易结冰，出行注意防滑", true)
+        }
+        if code == 45 || code == 48 || (reading.visibility ?? 10_000) < 1_000 {
+            return ("能见度较低，出行注意安全", true)
+        }
+        let isWet = (reading.rain ?? 0) >= 0.1 || [51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82].contains(code)
+        if isWet {
+            if let stop = horizon12.first(where: { ($0.rain ?? 0) < 0.1 && ($0.rainChance ?? 0) < 35 }) {
+                return ("降水预计 \(clock(stop.time)) 前后停歇", (reading.rain ?? 0) >= 5.0)
+            }
+            return ("未来数小时持续降水，外出请带伞", (reading.rain ?? 0) >= 5.0)
+        }
+        if let nextRain = horizon12.first(where: { ($0.rain ?? 0) >= 0.1 || ($0.rainChance ?? 0) >= 50 }) {
+            return ("\(clock(nextRain.time)) 前后可能转\(nextRain.weather.label)，建议带伞", false)
+        }
+        if isNow, let aqi, aqi > 100, let level = aqiLevelLabel() {
+            return ("空气\(level)（AQI \(aqi)），减少户外剧烈活动", aqi > 150)
+        }
+        if (reading.wind ?? 0) >= 35 {
+            return ("风力较大（\(windDescription(for: reading))），注意防风", (reading.wind ?? 0) >= 50)
+        }
+        if ((reading.temperature ?? 0) >= 30 && (reading.humidity ?? 0) >= 65) || (reading.feelsLike ?? 0) >= 35 {
+            return ("体感湿热，注意防暑补水", (reading.feelsLike ?? 0) >= 38)
+        }
+        if reading.day && (reading.uv ?? 0) >= 7 {
+            return ("紫外线较强（UV \(Int((reading.uv ?? 0).rounded()))），注意防晒", (reading.uv ?? 0) >= 10)
+        }
+        if let d = day(for: reading.time), let hi = d.high, let lo = d.low, hi - lo >= 10 {
+            return ("昼夜温差达 \(Int((hi - lo).rounded()))°，注意适时添衣", false)
+        }
+        return (reading.day ? "天气平稳，适宜出行" : "夜间天气平稳，适宜休息", false)
+    }
+}
+
+enum WeatherKind: String, Sendable {
+    case clear, night, clouds, fog, drizzle, rain, snow, storm, unknown
+
+    init(wmo: Int?, day: Bool) {
+        guard let wmo else { self = .unknown; return }
+        switch wmo {
+        case 0: self = day ? .clear : .night
+        case 1, 2, 3: self = .clouds
+        case 45, 48: self = .fog
+        case 51...57: self = .drizzle
+        case 61...67, 80...82: self = .rain
+        case 71...77, 85...86: self = .snow
+        case 95...99: self = .storm
+        default: self = .unknown
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .clear: "sun.max"
+        case .night: "moon.stars"
+        case .clouds: "cloud"
+        case .fog: "cloud.fog"
+        case .drizzle: "cloud.drizzle"
+        case .rain: "cloud.rain"
+        case .snow: "cloud.snow"
+        case .storm: "cloud.bolt.rain"
+        case .unknown: "questionmark"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .clear, .night: "晴"
+        case .clouds: "多云"
+        case .fog: "雾"
+        case .drizzle: "毛毛雨"
+        case .rain: "雨"
+        case .snow: "雪"
+        case .storm: "雷雨"
+        case .unknown: "天气未知"
+        }
+    }
+}
+
+struct CityWeatherSummary: Codable, Equatable, Sendable {
+    let tempC: Double?
+    let highC: Double?
+    let lowC: Double?
+    let weatherCode: Int?
+    let isDay: Bool
+}
+
+struct RadarFrameSample: Identifiable, Equatable, Sendable {
+    let epochSeconds: Int64
+    let labelTime: String
+    let isForecast: Bool
+    let intensities: [Float]
+    let echo50kmMean: Float
+    let echo50kmPeak: Float
+    let maxRadiusKm: Float
+    var id: Int64 { epochSeconds }
+}
+
+struct RadarTimeline: Equatable, Sendable {
+    let frames: [RadarFrameSample]
+    let nowIndex: Int
+    let hasLivePast: Bool
+    let isFallback: Bool
+}
+
+struct WeatherAPI: Sendable {
+    private let forecastHost = "api.open-meteo.com"
+
+    func forecast(_ city: City) async throws -> Forecast {
+        async let air: AirReply? = try? request(
+            "air-quality-api.open-meteo.com",
+            "/v1/air-quality",
+            coordinates(city) + [.init(name: "current", value: "us_aqi,pm2_5")]
+        )
+        let raw: ForecastReply = try await request(forecastHost, "/v1/forecast", coordinates(city) + [
+            .init(name: "timezone", value: "auto"),
+            .init(name: "timeformat", value: "unixtime"),
+            .init(name: "past_days", value: "1"),
+            .init(name: "forecast_days", value: "7"),
+            .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure,weather_code,is_day,precipitation"),
+            .init(name: "hourly", value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure,visibility,dew_point_2m,weather_code,is_day,precipitation,precipitation_probability,uv_index"),
+            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max")
+        ])
+        let airReply = await air
+        let hour = raw.hourly
+        let day = raw.daily
+        return Forecast(
+            fetched: Date(),
+            timezone: raw.timezone,
+            current: raw.current.reading,
+            hours: hour.time.indices.map { i in
+                Reading(
+                    time: Date(timeIntervalSince1970: hour.time[i]),
+                    temperature: hour.temperature_2m?.value(at: i) ?? nil,
+                    feelsLike: hour.apparent_temperature?.value(at: i) ?? nil,
+                    humidity: hour.relative_humidity_2m?.value(at: i) ?? nil,
+                    wind: hour.wind_speed_10m?.value(at: i) ?? nil,
+                    code: hour.weather_code?.value(at: i) ?? nil,
+                    day: hour.is_day?.value(at: i) == 1,
+                    rainChance: hour.precipitation_probability?.value(at: i) ?? nil,
+                    rain: hour.precipitation?.value(at: i) ?? nil,
+                    uv: hour.uv_index?.value(at: i) ?? nil,
+                    windDirection: hour.wind_direction_10m?.value(at: i) ?? nil,
+                    pressure: hour.surface_pressure?.value(at: i) ?? nil,
+                    visibility: hour.visibility?.value(at: i) ?? nil,
+                    dewPoint: hour.dew_point_2m?.value(at: i) ?? nil
+                )
+            },
+            days: day.time.indices.map { i in
+                DayForecast(
+                    time: Date(timeIntervalSince1970: day.time[i]),
+                    sunrise: (day.sunrise?.value(at: i) ?? nil).map(Date.init(timeIntervalSince1970:)),
+                    sunset: (day.sunset?.value(at: i) ?? nil).map(Date.init(timeIntervalSince1970:)),
+                    high: day.temperature_2m_max?.value(at: i) ?? nil,
+                    low: day.temperature_2m_min?.value(at: i) ?? nil,
+                    code: day.weather_code?.value(at: i) ?? nil,
+                    rainChanceMax: day.precipitation_probability_max?.value(at: i) ?? nil,
+                    rainSum: day.precipitation_sum?.value(at: i) ?? nil,
+                    uvMax: day.uv_index_max?.value(at: i) ?? nil,
+                    windMax: day.wind_speed_10m_max?.value(at: i) ?? nil
+                )
+            },
+            aqi: airReply?.current.us_aqi,
+            pm25: airReply?.current.pm2_5
+        )
+    }
+
+    func quickSummary(_ city: City) async throws -> CityWeatherSummary {
+        let raw: QuickSummaryReply = try await request(forecastHost, "/v1/forecast", coordinates(city) + [
+            .init(name: "timezone", value: "auto"),
+            .init(name: "forecast_days", value: "1"),
+            .init(name: "current", value: "temperature_2m,weather_code,is_day"),
+            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min")
+        ])
+        return CityWeatherSummary(
+            tempC: raw.current?.temperature_2m,
+            highC: raw.daily?.temperature_2m_max?.first ?? nil,
+            lowC: raw.daily?.temperature_2m_min?.first ?? nil,
+            weatherCode: raw.current?.weather_code,
+            isDay: (raw.current?.is_day ?? 1) == 1
+        )
+    }
+
+    func search(_ text: String) async throws -> [City] {
+        let result: SearchReply = try await request("geocoding-api.open-meteo.com", "/v1/search", [
+            .init(name: "name", value: text),
+            .init(name: "count", value: "12"),
+            .init(name: "language", value: "zh")
+        ])
+        return (result.results ?? []).map {
+            City(
+                id: "geo-\($0.id)",
+                name: $0.name,
+                detail: [$0.admin1, $0.country].compactMap { $0 }.joined(separator: " · "),
+                latitude: $0.latitude,
+                longitude: $0.longitude
+            )
+        }
+    }
+
+    private func coordinates(_ city: City) -> [URLQueryItem] {
+        [.init(name: "latitude", value: String(city.latitude)), .init(name: "longitude", value: String(city.longitude))]
+    }
+
+    private func request<T: Decodable>(_ host: String, _ path: String, _ query: [URLQueryItem]) async throws -> T {
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = host
+        url.path = path
+        if !query.isEmpty { url.queryItems = query }
+        guard let endpoint = url.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: endpoint, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 12)
+        request.setValue("Vernier-iOS/1.2", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+private struct SearchReply: Decodable {
+    let results: [Result]?
+    struct Result: Decodable {
+        let id: Int
+        let name: String
+        let admin1: String?
+        let country: String?
+        let latitude: Double
+        let longitude: Double
+    }
+}
+
+private struct ForecastReply: Decodable {
+    let timezone: String
+    let current: Current
+    let hourly: Hourly
+    let daily: Daily
+
+    struct Current: Decodable {
+        let time: TimeInterval
+        let temperature_2m: Double?
+        let apparent_temperature: Double?
+        let relative_humidity_2m: Int?
+        let wind_speed_10m: Double?
+        let wind_direction_10m: Double?
+        let surface_pressure: Double?
+        let is_day: Int?
+        let weather_code: Int?
+        let precipitation: Double?
+        var reading: Reading {
+            .init(
+                time: Date(timeIntervalSince1970: time),
+                temperature: temperature_2m,
+                feelsLike: apparent_temperature,
+                humidity: relative_humidity_2m,
+                wind: wind_speed_10m,
+                code: weather_code,
+                day: is_day == 1,
+                rainChance: nil,
+                rain: precipitation,
+                uv: nil,
+                windDirection: wind_direction_10m,
+                pressure: surface_pressure
+            )
+        }
+    }
+
+    struct Hourly: Decodable {
+        let time: [TimeInterval]
+        let temperature_2m: [Double?]?
+        let apparent_temperature: [Double?]?
+        let relative_humidity_2m: [Int?]?
+        let wind_speed_10m: [Double?]?
+        let wind_direction_10m: [Double?]?
+        let surface_pressure: [Double?]?
+        let visibility: [Double?]?
+        let dew_point_2m: [Double?]?
+        let is_day: [Int?]?
+        let weather_code: [Int?]?
+        let precipitation_probability: [Int?]?
+        let precipitation: [Double?]?
+        let uv_index: [Double?]?
+    }
+
+    struct Daily: Decodable {
+        let time: [TimeInterval]
+        let sunrise: [TimeInterval?]?
+        let sunset: [TimeInterval?]?
+        let temperature_2m_max: [Double?]?
+        let temperature_2m_min: [Double?]?
+        let weather_code: [Int?]?
+        let precipitation_probability_max: [Int?]?
+        let precipitation_sum: [Double?]?
+        let uv_index_max: [Double?]?
+        let wind_speed_10m_max: [Double?]?
+    }
+}
+
+private struct QuickSummaryReply: Decodable {
+    struct Current: Decodable {
+        let temperature_2m: Double?
+        let weather_code: Int?
+        let is_day: Int?
+    }
+    struct Daily: Decodable {
+        let temperature_2m_max: [Double?]?
+        let temperature_2m_min: [Double?]?
+    }
+    let current: Current?
+    let daily: Daily?
+}
+
+private struct AirReply: Decodable {
+    struct Current: Decodable {
+        let us_aqi: Int?
+        let pm2_5: Double?
+    }
+    let current: Current
+}
+
+extension Array {
+    func value(at index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}

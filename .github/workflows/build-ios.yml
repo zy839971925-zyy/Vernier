@@ -1,0 +1,191 @@
+name: iOS build
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build and export IPA
+    runs-on: macos-26
+
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+      PROVISIONING_PROFILE_NAME: ${{ secrets.PROVISIONING_PROFILE_NAME }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          xcodebuild -version || true
+          echo 'Available Xcode installations:'
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+
+          XCODE_APP=''
+          for candidate in /Applications/Xcode_26.4.app /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app /Applications/Xcode.app; do
+            if [ -d "$candidate" ]; then
+              XCODE_APP="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$XCODE_APP" ]; then
+            echo '::error::No Xcode app found; install an Xcode 26+ runner image.'
+            exit 1
+          fi
+
+          echo "Using $XCODE_APP"
+          sudo xcode-select --switch "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -showsdks
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate and build for simulator
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -list -project Vernier.xcodeproj
+          xcodebuild \
+            -project Vernier.xcodeproj \
+            -scheme Vernier \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/VernierDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Build or archive for device
+        working-directory: ios
+        run: |
+          set -euo pipefail
+
+          DERIVED_DATA="$RUNNER_TEMP/VernierDerivedData"
+          ARCHIVE_PATH="$RUNNER_TEMP/Vernier.xcarchive"
+          EXPORT_PATH="$RUNNER_TEMP/VernierExport"
+
+          if [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ] && [ -n "${PROVISIONING_PROFILE_BASE64:-}" ]; then
+            echo 'Signed export: importing certificate and provisioning profile'
+            KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+            CERT_PATH="$RUNNER_TEMP/ios-distribution.p12"
+            PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
+            echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$CERT_PATH"
+            echo "$PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+
+            PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")
+            if [ -z "$PROFILE_UUID" ]; then
+              echo '::error::Could not determine the UUID in the provisioning profile.'
+              exit 1
+            fi
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+
+            security create-keychain -p actions "$KEYCHAIN_PATH"
+            security default-keychain -s "$KEYCHAIN_PATH"
+            security unlock-keychain -p actions "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-identity trusted-app $KEYCHAIN_PATH >/dev/null 2>&1 || true
+            security set-keychain-settings -t 0 -l "$KEYCHAIN_PATH"
+            security list-keychains -s "$KEYCHAIN_PATH"
+
+            PROFILE_NAME="${PROVISIONING_PROFILE_NAME:-Vernier Distribution}"
+            cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>development</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Development</string>
+            <key>provisioningProfiles</key>
+            <dict><key>com.vernierweather.app</key><string>${PROFILE_NAME}</string></dict>
+            <key>compileBitcode</key><false/>
+            <key>stripSwiftSymbols</key><true/>
+            <key>thinning</key><string>none</string>
+          </dict>
+          </plist>
+          EOF
+
+            xcodebuild \
+              -project Vernier.xcodeproj \
+              -scheme Vernier \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath "$DERIVED_DATA" \
+              -archivePath "$ARCHIVE_PATH" \
+              DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY='Apple Development' \
+              PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+              archive
+
+            xcodebuild -exportArchive \
+              -archivePath "$ARCHIVE_PATH" \
+              -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+              -exportPath "$EXPORT_PATH"
+
+            cp "$EXPORT_PATH"/*.ipa "$RUNNER_TEMP/Vernier-signed.ipa"
+            echo 'EXPORT_MODE=signed' >> "$GITHUB_ENV"
+          else
+            echo 'Unsigned build: repository signing secrets are not all configured.'
+            if [ -z "${APPLE_TEAM_ID:-}" ]; then echo '- Missing secret: APPLE_TEAM_ID'; fi
+            if [ -z "${APPLE_CERTIFICATE_P12_BASE64:-}" ]; then echo '- Missing secret: APPLE_CERTIFICATE_P12_BASE64'; fi
+            if [ -z "${PROVISIONING_PROFILE_BASE64:-}" ]; then echo '- Missing secret: PROVISIONING_PROFILE_BASE64'; fi
+
+            xcodebuild \
+              -project Vernier.xcodeproj \
+              -scheme Vernier \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath "$DERIVED_DATA" \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+
+            APP_PATH=$(find "$DERIVED_DATA/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name 'Vernier.app' -print -quit)
+            if [ -z "$APP_PATH" ]; then
+              echo '::error::Vernier.app was not produced.'
+              exit 1
+            fi
+
+            rm -rf "$RUNNER_TEMP/Payload"
+            mkdir -p "$RUNNER_TEMP/Payload"
+            cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
+            (
+              cd "$RUNNER_TEMP"
+              zip -qry "Vernier-unsigned.ipa" Payload
+            )
+            cp "$RUNNER_TEMP/Vernier-unsigned.ipa" "$RUNNER_TEMP/Vernier.ipa"
+            echo 'EXPORT_MODE=unsigned' >> "$GITHUB_ENV"
+          fi
+
+      - name: Inspect IPA and upload artifact
+        run: |
+          set -euo pipefail
+          echo "Export mode: $EXPORT_MODE"
+          ls -lh "$RUNNER_TEMP/Vernier.ipa"
+          shasum -a 256 "$RUNNER_TEMP/Vernier.ipa"
+          unzip -l "$RUNNER_TEMP/Vernier.ipa" | head -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vernier-${{ env.EXPORT_MODE == 'signed' && 'signed' || 'unsigned' }}-IPA
+          path: ${{ runner.temp }}/Vernier.ipa
+          if-no-files-found: error
