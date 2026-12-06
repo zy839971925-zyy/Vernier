@@ -1,12 +1,24 @@
 package com.vernierweather.app.ui.components
 
+import android.content.Context
+import android.os.PowerManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -22,11 +34,45 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 零 GC 120Hz 全屏实时气象粒子与大气光效层（Vernier v5.0）：
+ * Motion guards (Android equivalent of iOS WeatherAtmosphere / Stage Manager) — DO NOT REMOVE.
+ * The A1245891 stripe tearing has an Android twin: a full-screen 120Hz particle layer
+ * while a multi-window/split-screen divider drags the window size every frame. The guards
+ * below keep that class of bug shut the same way iOS does:
+ *  1. Throttle: the frame loop below may advance [clockSec] at most once per
+ *     [MIN_FRAME_INTERVAL_NANOS] (32ms ≈ 31Hz, iOS 30Hz cap path — the header's
+ *     "120Hz" is a legacy label, not the real budget). Do NOT remove the check.
+ *  2. Freeze, don't degrade: low power, lifecycle < RESUMED, caller pause
+ *     (tab background / scrolled away / dial scrubbing), and narrow windows
+ *     (<360dp, iOS static-frame threshold) all PAUSE the clock. The Canvas
+ *     then draws ONE static frame from the frozen [clockSec] (or the canonical
+ *     2.4f pose when motion is off) with zero frame callbacks. Replacing a
+ *     freeze with a lower particle count while frames keep running is NOT
+ *     equivalent — frames are the cost.
+ *  3. Snapshot lifecycle: [clockSec] is remember'ed across glyph changes, so
+ *     weather changes never reset animation time to 0. Keep it that way.
+ *  4. Dial/radar rotation MUST NOT feed this layer. This composable reads no
+ *     dial angle, no radar playback position, and no size from a BoxWith-
+ *     Constraints of a dial/radar layout — rotation therefore cannot restart
+ *     the particle clock or re-layout this Canvas. The haptics/sound engine
+ *     thresholds live elsewhere and are untouched here.
+ *  5. Flattening migration (Fig. 2): do NOT add a full-screen backdrop blur,
+ *     heavy shadow, or a second large sky/atmosphere repaint behind the flat
+ *     instrument panels. The flat language is hairlines + dot matrix on the
+ *     single existing atmosphere layer. Power-save haze removal in MainActivity
+ *     stays the only blur-adjacent degrade; do not re-add haze here.
+ *
+ * 零 GC 全屏实时气象粒子与大气光效层（Vernier v5.0）：
  * - SoA 定长 FloatArray(48) 静态粒子池，帧内零对象分配
  * - 12 种天气态各自拥有独特动态光效（体积光束、微闪星野+流星、漂移云絮、风偏雨丝+水花、远空闪电余晖、正弦雪晶、薄雾带、气动风迹）
  * - motionEnabled == false 时自动冻结为静态高级构图，零持续功耗
  */
+// GUARD: minimum wall time between clock advances. 32ms ≈ 31Hz; the iOS cap is
+// 1/30s. Do NOT lower this to audit "smoothness" — the Stage Manager / divider
+// drag striping returns when the layer ticks at display rate during resize.
+private const val MIN_FRAME_INTERVAL_NANOS = 32_000_000L
+// GUARD: windows narrower than this freeze (iOS static-frame threshold).
+private const val NARROW_STATIC_WIDTH_DP = 360
+
 @Composable
 fun LiveWeatherAtmosphereLayer(
     glyphType: WeatherGlyphType,
@@ -45,6 +91,39 @@ fun LiveWeatherAtmosphereLayer(
     val seedPh = remember { FloatArray(count) { i -> ((i * 23) % 628) / 100f } }
 
     val clockSec = remember { mutableFloatStateOf(0f) }
+    // GUARD (power/lifecycle): read PowerManager once, then re-read on every
+    // RESUME via the lifecycle observer — a plain remember(context) would go
+    // stale if the user toggles power-save while the app is alive (the
+    // MainActivity companion remember has the same staleness; do not copy it).
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isPowerSaveMode by remember { mutableStateOf((context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true) }
+    var isResumed by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    isPowerSaveMode = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // GUARD: narrow-window static frame (multi-window / split-screen drag).
+    // onGloballyPositioned observes THIS layer's settled size only; dial and
+    // radar rotation do not resize this Canvas, so turning them never toggles
+    // this and never restarts the clock. The assignment is idempotent — only
+    // a threshold crossing recomposes.
+    val density = LocalDensity.current
+    var isNarrow by remember { mutableStateOf(false) }
+    // GUARD (snapshot): freeze while any non-critical reason holds. The frozen
+    // Canvas below keeps drawing from the frozen clockSec; no frame callbacks
+    // run while paused, so background/low-power cost is zero.
+    val effectivelyPaused = pauseMotion || isPowerSaveMode || !isResumed || isNarrow
     val stormCanopyColor = remember(glyphType) {
         when (glyphType) {
             WeatherGlyphType.THUNDERSTORM -> Color(0xFF0A0B1E)
@@ -73,13 +152,13 @@ fun LiveWeatherAtmosphereLayer(
         }
     }
 
-    LaunchedEffect(motionEnabled, pauseMotion) {
-        if (!motionEnabled || pauseMotion) return@LaunchedEffect
+    LaunchedEffect(motionEnabled, effectivelyPaused) {
+        if (!motionEnabled || effectivelyPaused) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
             withFrameNanos { now ->
                 if (lastNanos == 0L) lastNanos = now
-                if (now - lastNanos >= 32_000_000L) {
+                if (now - lastNanos >= MIN_FRAME_INTERVAL_NANOS) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
                     clockSec.floatValue += dt
                     lastNanos = now
@@ -89,7 +168,11 @@ fun LiveWeatherAtmosphereLayer(
     }
 
     Canvas(
-        modifier = modifier.graphicsLayer()
+        modifier = modifier.graphicsLayer().onGloballyPositioned { coordinates ->
+            val widthDp = with(density) { coordinates.size.width.toDp() }
+            val narrow = widthDp < NARROW_STATIC_WIDTH_DP.dp
+            if (narrow != isNarrow) isNarrow = narrow
+        }
     ) {
         val w = size.width
         val h = size.height

@@ -72,6 +72,12 @@ struct VernierRoot: View {
     @State private var viewportSize: CGSize = CGSize(width: 393, height: 852)  // safe first-frame size; onGeometryChange updates it
     @State private var lastTier: VernierLayoutTier = .compact
     @State private var geometryTask: Task<Void, Never>? = nil
+    // GUARD (motion): true while a debounced geometry change is pending.
+    // VernierRoot feeds it into the sky/particle `paused` props so the sky
+    // freezes during Stage Manager animated resize instead of smearing.
+    // Managed ONLY by onGeometryChange + scenePhase below; never set from
+    // dial/radar state (rotation must not freeze the sky).
+    @State private var isResizingGeometry = false
     @State private var radarWarmupTask: Task<Void, Never>?
 
     @AppStorage("vernier.motion") private var motion = true
@@ -133,7 +139,8 @@ struct VernierRoot: View {
         ZStack {
             // Layer 1: Full-screen Metal physical sky backdrop
             if physicalSky, let sky = activeSky {
-                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil || viewportSize.width < 360)
+                // GUARD: static frame while narrow (<360pt) OR resizing; see onGeometryChange.
+                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil || viewportSize.width < 360 || isResizingGeometry)
             } else {
                 LinearGradient(
                     colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
@@ -146,13 +153,16 @@ struct VernierRoot: View {
             // Layer 2: Live weather particles (weather page only)
             if physicalSky, router.selectedTab == .weather, let reading = ambientReading, let frame = ambientSky {
                 WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
-                                  paused: store.previewIndex != nil)
+                                  paused: store.previewIndex != nil || isResizingGeometry)
             }
 
             // Layer 3: Mid-luminance sky top scrim for high-contrast header & status bar
             TopSkyScrim(active: topScrimActive)
 
             // Layer 4: Persistent pages (no destructive .id(tab) recreation!)
+            // GUARD (motion): keep persistent + opacity/accessibilityHidden.
+            // Adding .id(tab) here would reset scroll, sky snapshot and haptics
+            // on every tab change; flattening must reuse this stack as-is.
             ZStack {
                 WeatherPage(
                     store: store,
@@ -219,14 +229,28 @@ struct VernierRoot: View {
         .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
             // P0 Stage Manager fix: debounce geometry storm, ignore jitter.
+            // GUARD (motion, Stage Manager): full contract — do not weaken:
+            //  - ignore sizes differing by <=8pt on BOTH axes (haptics/dial
+            //    jitter band; rotation-only changes never reach here anyway
+            //    because the observed size does not change when a dial turns).
+            //  - 150ms trailing debounce: a burst of animated sizes collapses
+            //    to the last settled size. Cancelling the previous task is
+            //    part of the guard.
+            //  - isResizingGeometry is true during the wait so the sky stays
+            //    frozen; viewportSize commits before lastTier is derived, and
+            //    layoutMetrics is evaluated AFTER the commit (order matters:
+            //    layoutMetrics reads viewportSize + previous lastTier).
+            //  - dial/radar playback must not call this path nor set the flag.
             guard newSize.width > 0, newSize.height > 0,
                   abs(newSize.width - viewportSize.width) > 8 || abs(newSize.height - viewportSize.height) > 8 else { return }
             geometryTask?.cancel()
+            isResizingGeometry = true
             geometryTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
                 viewportSize = newSize
                 lastTier = layoutMetrics.tier
+                isResizingGeometry = false
             }
         }
         .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
@@ -238,6 +262,11 @@ struct VernierRoot: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
+                // GUARD (snapshot lifecycle): a pending geometry commit must
+                // not land while backgrounded and re-layout the sky offscreen.
+                geometryTask?.cancel()
+                geometryTask = nil
+                isResizingGeometry = false
                 radarWarmupTask?.cancel()
                 store.handleSceneDidEnterBackground()
             case .active:

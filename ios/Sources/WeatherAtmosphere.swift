@@ -1,5 +1,39 @@
 import SwiftUI
 
+// MARK: - Motion guards (Stage Manager + power) — DO NOT REMOVE
+// This file owns the full-screen sky/particle motion budget. The A1245891
+// stripe tearing came from the Metal physical-sky shader running at device
+// refresh (P0 comment below) while Stage Manager animated the window size:
+// proxy.size changed every frame and the FBM gradient smeared into vertical
+// stripes that persisted after expanding back to fullscreen.
+//
+// Guards owned here (coordinated with VernierRoot):
+// 1. Hard cap: every TimelineView here stays at minimumInterval 1/30 (30Hz).
+//    Never "restore" 120Hz for smoothness. The particle clock and the shader
+//    clock share this cap so the two layers cannot beat against each other.
+// 2. Frozen when not animating: user motion toggle, Reduce Motion, scene
+//    background, low power, preview/scrub (external `paused` prop), narrow
+//    static-frame width (<360pt, supplied by the prop), and geometry resize
+//    (isResizingGeometry, also via the prop). All of these flow through
+//    `isPaused`; new pause reasons must be added THERE, not as extra
+//    Tasks/animations elsewhere.
+// 3. Snapshot lifecycle: while paused, time is FROZEN at pauseDate, not
+//    reset to 0 and not advanced by wall clock. On resume, time continues
+//    from the frozen instant (no jump). The legacy `isPaused ? 0.0` reset
+//    for the sky is intentionally superseded by pauseDate; do not re-add it.
+// 4. Low power freezes non-critical motion entirely (no TimelineView ticks,
+//    no particle budget loop), it does not merely halve the particle count.
+//    The count reduction (26 vs 52) is kept only as a second-order budget
+//    for the non-low-power path; the freeze is the real guard.
+// 5. Flattening migration (Fig. 2): do NOT add full-screen backdrop blur,
+//    heavy shadows, or a second large sky repaint (e.g. a blurred duplicate
+//    of the physical sky) behind the flat instrument panels. The flat language
+//    is hairline separators + dot-matrix digits on the existing single sky.
+//    Any new "glass" must reuse the existing chrome, never sample the sky again.
+// 6. Dial/radar rotation must not drive this file. These views read only
+//    sky/reading/animate-paused; they never observe dial angle or radar
+//    playback position, so turning the dial cannot restart the sky clock.
+
 struct VernierSkyBackdrop: View {
     let sky: OpticalSky
     let animate: Bool
@@ -9,9 +43,15 @@ struct VernierSkyBackdrop: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var startDate = Date.now
+    // GUARD (snapshot lifecycle): freeze elapsed at the moment ANY pause
+    // reason becomes true; nil means running. Mirrors WeatherAtmosphere.
+    @State private var pauseDate: Date? = nil
 
     private var isPaused: Bool {
-        !animate || paused || reduceMotion || scenePhase != .active
+        // GUARD: isLowPower is part of the freeze, not just a budget knob.
+        // Adding a pause source here freezes BOTH the TimelineView ticks and
+        // the shader elapsed time below.
+        !animate || paused || reduceMotion || isLowPower || scenePhase != .active
     }
 
     private var interval: Double? {
@@ -20,7 +60,8 @@ struct VernierSkyBackdrop: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: interval, paused: isPaused)) { timeline in
-            let elapsed: Float = isPaused ? 0.0 : Float(timeline.date.timeIntervalSince(startDate))
+            // GUARD: frozen snapshot while paused. Do NOT use `isPaused ? 0.0`.
+            let elapsed: Float = Float((pauseDate ?? timeline.date).timeIntervalSince(startDate))
             let dayWeight: Float = Float(max(0.0, min(1.0, (sky.sunElevation + 8.0) / 18.0)))
             let thunder: Float = sky.isThunderstorm
                 ? Float(max(0.0, pow(max(0.0, sin(Double(elapsed) * 0.85) * sin(Double(elapsed) * 2.3)), 14.0)))
@@ -49,6 +90,8 @@ struct VernierSkyBackdrop: View {
         .ignoresSafeArea(.all)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        // GUARD: observe ALL pause reasons (prop + system), not just `paused`.
+        .onChange(of: isPaused, initial: true) { _, nowPaused in pauseDate = nowPaused ? Date() : nil }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
@@ -61,20 +104,27 @@ struct WeatherAtmosphere: View {
     let animate: Bool
     let paused: Bool
 
-    @State private var pauseDate: Date?
+    @State private var pauseDate: Date? = nil
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPaused: Bool {
-        !animate || paused || reduceMotion || phase != .active
+        // GUARD: keep in lockstep with VernierSkyBackdrop.isPaused above.
+        // Low power freezes the particle TimelineView; the 26-particle budget
+        // below is only a secondary reduction when NOT frozen.
+        !animate || paused || reduceMotion || isLowPower || phase != .active
     }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { clock in
             Canvas { context, size in
                 let kind = AtmosphericKind(reading)
+                // GUARD: keep the canonical static pose when motion is OFF
+                // (animate/reduceMotion); otherwise frozen-then-live clock.
+                // pauseDate is now set for every pause reason, so background/
+                // low-power/resize no longer advance particles by wall clock.
                 let elapsed = animate && !reduceMotion ? (pauseDate ?? clock.date).timeIntervalSinceReferenceDate : 2.4
                 let width = size.width, height = size.height
                 guard width > 1, height > 1 else { return }
@@ -140,7 +190,9 @@ struct WeatherAtmosphere: View {
                 }
             }
         }
-        .onChange(of: paused) { _, isNowPaused in pauseDate = isNowPaused ? Date() : nil }
+        // GUARD: freeze on ANY pause reason. Was `of: paused` only, which let
+        // background/low-power/resize slip through as wall-clock advances.
+        .onChange(of: isPaused, initial: true) { _, nowPaused in pauseDate = nowPaused ? Date() : nil }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
