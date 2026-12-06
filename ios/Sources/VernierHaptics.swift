@@ -54,7 +54,7 @@ final class VernierHaptics {
     /// Haptic-only selection for ordinary buttons/taps: same selection
     /// generator as `tick()` but no synthesized click, so buttons do not
     /// inherit the dial's 16 ms mechanical sound.
-    func selection() {
+    func buttonFeedback() {
         selection.selectionChanged()
         selection.prepare()
     }

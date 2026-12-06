@@ -649,7 +649,7 @@ struct SevenDayForecastCard: View {
                         withAnimation(animate ? .spring(response: 0.28, dampingFraction: 0.84) : nil) {
                             expandedDayID = isExpanded ? nil : day.id
                         }
-                        if feedback { VernierHaptics.shared.selection() }
+                        if feedback { VernierHaptics.shared.buttonFeedback() }
                     } label: {
                         HStack(spacing: 8) {
                             Text(forecast.relativeDayLabel(for: day.sunrise ?? day.time))

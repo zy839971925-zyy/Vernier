@@ -148,7 +148,7 @@ struct RadarPage: View {
             VStack(alignment: .trailing, spacing: 5) {
                 Button {
                     playing = false
-                    if feedback { VernierHaptics.shared.selection() }
+                    if feedback { VernierHaptics.shared.buttonFeedback() }
                     Task {
                         await store.reloadRadar(force: true, isDark: scheme == .dark)
                         syncVisualPosToNow()
