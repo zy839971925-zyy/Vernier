@@ -76,7 +76,7 @@ class KonghouCoreTests {
     fun touchDuringAnOlderSnapKeepsTheNewNeedlePosition() {
         val controller = DialPhysicsController(
             minIndex = { 0 }, maxIndex = { 48 }, nowAnchorIndex = { 6 },
-            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = {},
+            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = { _, _ -> },
             initialIndex = 8
         )
         assertEquals(8f, controller.visualVal, 0f)
@@ -100,7 +100,7 @@ class KonghouCoreTests {
     fun cancelledTapePressDoesNotEndANewerDrag() {
         val controller = DialPhysicsController(
             minIndex = { 0 }, maxIndex = { 48 }, nowAnchorIndex = { 6 },
-            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = {},
+            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = { _, _ -> },
             initialIndex = 8
         )
         val old = controller.beginPress()
