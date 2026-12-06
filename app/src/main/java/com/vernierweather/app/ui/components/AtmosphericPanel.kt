@@ -54,6 +54,8 @@ import com.vernierweather.app.domain.model.HourlyWeatherSlot
 import com.vernierweather.app.domain.model.TempUnit
 import com.vernierweather.app.domain.model.WmoWeatherMapper
 import com.vernierweather.app.ui.theme.KonghouTheme
+import com.vernierweather.app.ui.theme.LocalVernierEffects
+import androidx.compose.animation.core.snap
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -157,6 +159,7 @@ fun AtmosphericInstrumentSection(
     modifier: Modifier = Modifier
 ) {
     val colors = KonghouTheme.colors
+    val motionEnabled = LocalVernierEffects.current.motionEnabled
     val settleStiffness = if (isScrubbing) 1600f else 460f
 
     val sunState = remember(activeSlot.epochSeconds, isNow, dailySummaries, timezoneId) {
@@ -180,10 +183,7 @@ fun AtmosphericInstrumentSection(
 
             val animSunProg by animateFloatAsState(
                 targetValue = sunState.progress,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = settleStiffness
-                ),
+                animationSpec = if (motionEnabled) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = settleStiffness) else snap(),
                 label = "sunProg"
             )
 
@@ -263,32 +263,32 @@ fun AtmosphericInstrumentSection(
 
         val animFeels by animateFloatAsState(
             targetValue = rawFeelsDelta,
-            animationSpec = spring(Spring.DampingRatioNoBouncy, settleStiffness),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
             label = "feels"
         )
         val animUv by animateFloatAsState(
             targetValue = uv,
-            animationSpec = spring(Spring.DampingRatioNoBouncy, if (isScrubbing) 1600f else 580f),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, if (isScrubbing) 1600f else 580f) else snap(),
             label = "uv"
         )
         val animAqi by animateFloatAsState(
             targetValue = (airQuality?.usAqi ?: 0).toFloat(),
-            animationSpec = spring(Spring.DampingRatioNoBouncy, settleStiffness),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
             label = "aqi"
         )
         val animPres by animateFloatAsState(
             targetValue = pressureHpa,
-            animationSpec = spring(Spring.DampingRatioNoBouncy, if (isScrubbing) 1600f else 340f),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, if (isScrubbing) 1600f else 340f) else snap(),
             label = "pres"
         )
         val animVis by animateFloatAsState(
             targetValue = visKm,
-            animationSpec = spring(Spring.DampingRatioNoBouncy, settleStiffness),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
             label = "vis"
         )
         val animDew by animateFloatAsState(
             targetValue = dewC,
-            animationSpec = spring(Spring.DampingRatioNoBouncy, settleStiffness),
+            animationSpec = if (motionEnabled) spring(Spring.DampingRatioNoBouncy, settleStiffness) else snap(),
             label = "dew"
         )
 
@@ -569,7 +569,7 @@ fun AtmosphericInstrumentSection(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.5.sp,
                 letterSpacing = 1.4.sp,
-                color = colors.sub.copy(alpha = 0.36f)
+                color = colors.sub.copy(alpha = if (colors.isPhysicalSky) 0.56f else 0.42f)
             )
         )
     }

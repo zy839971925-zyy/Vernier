@@ -14,7 +14,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -230,7 +233,7 @@ private fun AdviceChip(
 ) {
     val colors = KonghouTheme.colors
     Column(
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(colors.stripWell).padding(horizontal = 3.dp, vertical = 9.dp),
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(colors.stripWell).border(0.5.dp, if (highlight) highlightColor.copy(alpha = 0.35f) else colors.hairline, RoundedCornerShape(12.dp)).padding(horizontal = 3.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -463,6 +466,13 @@ fun PrecipRhythmCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
+                        .pointerInput(next12, startIdx) {
+                            detectTapGestures { offset ->
+                                val n = next12.size.coerceAtLeast(1)
+                                val idx = (offset.x / (size.width.toFloat() / n)).toInt().coerceIn(0, n - 1)
+                                onSelectSlot(startIdx + idx)
+                            }
+                        }
                 ) {
                     val n = next12.size.coerceAtLeast(1)
                     val step = size.width / n

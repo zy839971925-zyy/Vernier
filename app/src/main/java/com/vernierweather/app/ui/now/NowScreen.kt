@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
@@ -427,6 +428,21 @@ fun NowScreen(
                 val byWidth = min(maxWidth - 64.dp, 268.dp)
                 val byHeight = (viewportH - 420.dp).coerceIn(204.dp, 268.dp)
                 min(byWidth, byHeight)
+            }
+
+            if (usePhysicalSky && chromeFrame.isDarkTop && chromeFrame.colorAt(0).luminance() >= 0.08f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF0B1320).copy(alpha = 0.32f),
+                                0.48f to Color(0xFF0B1320).copy(alpha = 0.14f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
             }
 
             if (usePhysicalSky) {

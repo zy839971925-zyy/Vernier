@@ -31,7 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,12 +68,41 @@ fun SettingsSheet(
     onDismiss: () -> Unit
 ) {
     val colors = KonghouTheme.colors
+    val effects = LocalVernierEffects.current
     val view = LocalView.current
+    val useGlassSheet = prefs.colorMode == ColorMode.PHYSICAL_SKY && effects.glassLevel != GlassLevel.SOLID
+    val sheetContainerColor = if (useGlassSheet) {
+        val alpha = when (effects.glassLevel) {
+            GlassLevel.CLEAR -> if (colors.isDark) 0.72f else 0.80f
+            GlassLevel.SOFT -> if (colors.isDark) 0.84f else 0.88f
+            GlassLevel.SOLID -> 1f
+        }
+        colors.surface.copy(alpha = alpha)
+    } else {
+        colors.surface
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
+        containerColor = sheetContainerColor,
         contentColor = colors.ink
     ) {
+        val sheetView = LocalView.current
+        SideEffect {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    val window = (sheetView.parent as? DialogWindowProvider)?.window
+                    if (window != null) {
+                        if (useGlassSheet) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            window.setBackgroundBlurRadius(if (effects.glassLevel == GlassLevel.CLEAR) 56 else 36)
+                        } else {
+                            window.setBackgroundBlurRadius(0)
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        }
+                    }
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
