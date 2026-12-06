@@ -180,8 +180,10 @@ class MainActivity : ComponentActivity() {
                         motionEnabled = state.preferences.motionEnabled,
                         powerSaveMode = powerSaveMode
                     ),
-                    LocalSkyHazeState provides skyHazeState,
-                    LocalContentHazeState provides contentHazeState
+                    // M4 conservative degrade: on power-save, drop Haze entirely
+                    // (no hazeSource recording; glass falls back to tint via VernierEffects).
+                    LocalSkyHazeState provides if (powerSaveMode) null else skyHazeState,
+                    LocalContentHazeState provides if (powerSaveMode) null else contentHazeState
                 ) {
                     val view = LocalView.current
                     val baseColors = KonghouTheme.colors
@@ -200,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .hazeSource(state = skyHazeState)
+                                .then(if (powerSaveMode) Modifier else Modifier.hazeSource(state = skyHazeState))
                                 .vernierBackdrop(
                                     enabled = state.preferences.colorMode == ColorMode.PHYSICAL_SKY,
                                     fallback = baseColors.surface,
@@ -215,7 +217,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clipToBounds()
-                                .hazeSource(state = contentHazeState),
+                                .then(if (powerSaveMode) Modifier else Modifier.hazeSource(state = contentHazeState)),
                             transitionSpec = {
                                 if (!state.preferences.motionEnabled) {
                                     EnterTransition.None togetherWith ExitTransition.None

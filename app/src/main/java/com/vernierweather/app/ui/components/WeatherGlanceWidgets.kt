@@ -266,6 +266,7 @@ fun HourlyGlanceStrip(
     tempUnit: TempUnit,
     accentColor: Color,
     onSelectSlot: (Int) -> Unit,
+    isScrubbing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (slots.isEmpty()) return
@@ -341,7 +342,7 @@ fun HourlyGlanceStrip(
                         .width(50.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .drawBehind { drawRect(bgColor.value) }
-                        .clickable { onSelectSlot(absIdx) }
+                        .clickable(enabled = !isScrubbing) { onSelectSlot(absIdx) }
                         .padding(top = 8.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -405,6 +406,7 @@ fun PrecipRhythmCard(
     selectedIndex: Int,
     accentColor: Color,
     onSelectSlot: (Int) -> Unit,
+    isScrubbing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (slots.isEmpty()) return
@@ -466,8 +468,10 @@ fun PrecipRhythmCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
-                        .pointerInput(next12, startIdx) {
+                        .pointerInput(next12, startIdx, isScrubbing) {
                             detectTapGestures { offset ->
+                                // M2: while tape/dial owns a held gesture, ignore taps here
+                                if (isScrubbing) return@detectTapGestures
                                 val n = next12.size.coerceAtLeast(1)
                                 val idx = (offset.x / (size.width.toFloat() / n)).toInt().coerceIn(0, n - 1)
                                 onSelectSlot(startIdx + idx)
@@ -523,7 +527,7 @@ fun PrecipRhythmCard(
                         Text(
                             text = if (idx == 0) "此刻" else s.displayTime,
                             style = KonghouTheme.tabularNumberStyle.copy(fontSize = 10.sp, color = colors.sub),
-                            modifier = Modifier.clickable { onSelectSlot(startIdx + idx) }
+                            modifier = Modifier.clickable(enabled = !isScrubbing) { onSelectSlot(startIdx + idx) }
                         )
                     }
                 }

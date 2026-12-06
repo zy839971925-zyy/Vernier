@@ -24,7 +24,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: zh_CN
-        LSRequiresIPhoneOS: true
+        LSRequiresIPhoneOS: false
         UILaunchScreen: {}
         UIAppFonts:
           - konghou_matrix_bold.ttf

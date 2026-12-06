@@ -69,7 +69,7 @@ struct VernierRoot: View {
     @State private var hasResolvedSkyDark = false
     @State private var ambientReading: Reading?
     @State private var ambientSky: OpticalSky?
-    @State private var viewportSize: CGSize = UIScreen.main.bounds.size
+    @State private var viewportSize: CGSize = CGSize(width: 393, height: 852)  // safe first-frame size; onGeometryChange updates it
     @State private var radarWarmupTask: Task<Void, Never>?
 
     @AppStorage("vernier.motion") private var motion = true

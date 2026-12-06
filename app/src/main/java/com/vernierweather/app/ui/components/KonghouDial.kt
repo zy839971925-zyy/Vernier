@@ -92,6 +92,9 @@ fun KonghouDial(
                 val touchSlopPx = viewConfiguration.touchSlop * 0.65f
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // M3: cancel any in-flight snap on new press.
+                    snapJob?.cancel()
+                    snapJob = null
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.5f
                     val d = size.width.toFloat()

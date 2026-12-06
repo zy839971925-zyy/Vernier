@@ -99,7 +99,9 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         let isShortHeight = height > 0 && height < 700
 
         let tier: VernierLayoutTier
-        if width < 560 || hSizeClass == .compact || dynamicType.isAccessibilitySize {
+        // Only a truly narrow window is compact. iPad wide windows with large
+        // Dynamic Type keep their expanded tier and scale text inside it.
+        if width < 560 {
             tier = .compact
         } else if width <= 880 {
             tier = .medium

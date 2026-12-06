@@ -1,6 +1,6 @@
 # 交给构建 Agent
 
-移植目标为 `zy839971925-zyy/Vernier` 的 `ios` 分支。交付包含 SwiftUI 源码、素材、隐私清单和 XcodeGen 配置。构建工作由接手 Agent 完成。
+当前双端主线为 `zy839971925-zyy/Vernier` 的 `main` 分支，其 `ios/` 目录（iOS 1.2.0，build 3）；`ios` 分支已冻结保留（1.1.0），不再开发。构建请在 `main` 上运行。交付包含 SwiftUI 源码、素材、隐私清单和 XcodeGen 配置。构建工作由接手 Agent 完成。
 
 ## 生成工程和做首轮编译
 

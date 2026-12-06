@@ -7,11 +7,31 @@ private struct MatrixAtlas {
     let rate: Double
     let frames: [String: [UInt8]]
 
-    static let shared: Self? = {
+    /// Async loader: the 2.5MB VMA file is decoded on a background queue so the
+    /// main thread never blocks on first frame. Header validation (VMA1) is unchanged.
+    @MainActor static var shared: Self? = nil
+
+    private static var loadStarted = false
+
+    static func loadAsyncIfNeeded() {
+        guard !loadStarted else { return }
+        loadStarted = true
+        Task.detached(priority: .userInitiated) {
+            guard let url = Bundle.main.url(forResource: "VernierMatrix", withExtension: "vma"),
+                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
+            let atlas = Self.decode(Array(data))
+            await MainActor.run {
+                MatrixAtlas.shared = atlas
+            }
+        }
+    }
+
+    /// Test-only synchronous loader (not used in production path).
+    static func loadSyncForTest() -> Self? {
         guard let url = Bundle.main.url(forResource: "VernierMatrix", withExtension: "vma"),
               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         return Self.decode(Array(data))
-    }()
+    }
 
     private static func decode(_ bytes: [UInt8]) -> Self? {
         guard bytes.count >= 12, Array(bytes[0..<4]) == Array("VMA1".utf8) else { return nil }
@@ -88,6 +108,7 @@ struct FlowingWeatherMatrix: View {
     let reading: Reading
     let animate: Bool
     let scrubbing: Bool
+    @State private var atlas: MatrixAtlas? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var prior: [Double] = []
@@ -96,8 +117,18 @@ struct FlowingWeatherMatrix: View {
 
     private var kind: AtmosphericKind { AtmosphericKind(reading) }
 
+    // Poll until background decode publishes; show placeholder icon meanwhile.
+    private func pollAtlas() async {
+        MatrixAtlas.loadAsyncIfNeeded()
+        while atlas == nil {
+            try? await Task.sleep(nanoseconds: 100 * 1_000_000)
+            await MainActor.run { atlas = MatrixAtlas.shared }
+            if Task.isCancelled { break }
+        }
+    }
+
     var body: some View {
-        if let atlas = MatrixAtlas.shared {
+        if let atlas = atlas {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: !animate || scenePhase != .active)) { clock in
                 Canvas { context, size in
                     let radius = min(size.width, size.height) * 0.50
@@ -147,6 +178,7 @@ struct FlowingWeatherMatrix: View {
             .accessibilityHidden(true)
         } else {
             Image(systemName: reading.weather.symbol).font(.system(size: 68)).accessibilityHidden(true)
+                .task { await pollAtlas() }
         }
     }
 

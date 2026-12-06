@@ -1,4 +1,4 @@
-# 1.1.0 双端视觉对齐
+# 双端视觉对齐（1.1.0 基线，1.2.0 续补）
 
 | 范围 | iOS 实现 |
 |---|---|
@@ -18,3 +18,8 @@ Android 6.0.8 在时间轴按下至释放或取消期间延后明暗配色与系
 1. Android 在此刻、晨昏和晴雨相邻时段按住时间轴两秒，分别测试原地释放、轻微抖动、跨档、纵向滚动抢占及取消。观察底色、系统栏、温度与指针。
 2. iOS 用晴昼、晴夜、雨、雾和雪验证点阵循环、全屏天气、时间轴跟手和玻璃降级。至少覆盖 iPad 横屏和 iPhone 横竖屏。
 3. 验证 Xcode 打包后的 app 包含 `VernierMatrix.vma` 与两份 TTF。开启系统减少动态效果和减少透明度，确认界面保留清晰的静态材质和读数。
+
+## 1.2.0 续补（main 的 ios/，build 3）
+
+- 点阵大气面板（`AtmosphericPanel.swift`）与自适应四档布局（`LayoutMetrics.swift`）、原生玻璃材质层（`VernierMaterials.swift`）、雷达管线与底图（`RadarPipeline.swift` / `RadarBasemapRepository.swift`）已与 Android 1:1 对齐；雷达底图为 Esri World Light/Dark Gray + OSM 兜底（非 MapKit）。
+- City search 双端差异、雷达离线与单位能力见根 README「双端能力差异」。

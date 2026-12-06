@@ -20,7 +20,12 @@ enum AtmosphericKind: String {
         case 66, 67: self = .sleet
         case 71, 73, 75, 77, 85, 86: self = .snow
         case 95, 96, 99: self = .thunderstorm
-        default: self = reading.day ? .partlyCloudyDay : .cloudyNight
+        default:
+            // Unknown WMO code: keep a conservative fallback but make the gap visible.
+            if ProcessInfo.processInfo.environment["VERNIER_LOG_ATMOSPHERE"] != nil {
+                print("[SkyPalette] Unknown WMO code \(code), using day/night fallback")
+            }
+            self = reading.day ? .partlyCloudyDay : .cloudyNight
         }
     }
 }
@@ -101,6 +106,12 @@ struct OpticalSky: Equatable {
     }
 
     func gradient(toward next: Self, fraction: Double) -> LinearGradient {
+        // Guard: never trap on a short/degenerate stop array.
+        guard stops.count >= 6, next.stops.count >= 6 else {
+            let a = (stops.first ?? SkyRGB(0.29, 0.46, 0.64)).color
+            let b = (stops.last ?? a).color
+            return LinearGradient(colors: [a, b], startPoint: .top, endPoint: .bottom)
+        }
         let locations = [0.0, 0.22, 0.46, 0.68, 0.86, 1.0]
         let colors = locations.indices.map { i in
             Gradient.Stop(color: stops[i].mix(next.stops[i], fraction).color, location: locations[i])

@@ -39,7 +39,14 @@
 
 Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时间轴，就能在已过去的时段和未来预报之间切换。天空配色会随时间段变化，天气图案用点阵呈现，不堆砌图标。
 
-双端代码都在 `main`：Android 在根目录 `app/`，iOS（SwiftUI 原生移植）在 `ios/` 目录；`ios` 分支保留，代码已合入 `main`。
+双端代码都在 `main`：Android 在根目录 `app/`，iOS（SwiftUI 原生移植）在 `ios/` 目录；`ios` 分支已冻结保留（停在 1.1.0），请勿再基于 `ios` 开发，后续双端均在 `main`。
+
+### 双端能力差异（以当前 main 实际代码为准）
+
+- **城市搜索**：Android 使用内置城市目录（含 30+ 别名）+ Open-Meteo 地理编码，另经 `NativeLocationProvider` 用 Nominatim 反查 + BigDataCloud 兜底补区县； iOS 仅走 Open-Meteo 单入口（`CitiesPage` 需至少两个字，单字搜不到，见 `ios/Sources/CitiesPage.swift:212`）。
+- **地图/底图**：Android 与 iOS 雷达底图均用 Esri World Light / Dark Gray + OpenStreetMap 兜底（与 `RadarBasemapRepository` 一致），不使用高德地图；双端均无 POI 检索实现，请勿按高德 POI 预期使用。
+- **雷达离线能力**：两端均缓存天气与雷达时间线（内存 + 磁盘缓存，断网先展示缓存），实况来自 RainViewer、推演来自 Open-Meteo 5×5 模型网格；Android 另在 `WeatherCacheStore` 持久化 bundle，离线降级更完整，iOS 以内存 `radarCache`（300s TTL）为主。
+- **温度单位**：两端设置均可切摄氏/华氏（iOS 见 `VernierApp.swift` 温度单位 Picker 与 `WeatherPage.temperature`），此项已确认存在，双端行为一致。
 
 ---
 
@@ -100,7 +107,7 @@ CI：`.github/workflows/build-apk.yml`（`main` 分支）。
 需要 macOS、**Xcode 26 或更新版本**、XcodeGen 2.42 或更新版本。源码在 `main`（及 `ios` 分支）的 `ios/` 目录，入口为 `ios/project.yml`，最低 iOS 17。
 
 ```sh
-git switch ios
+git switch main
 cd ios
 xcodegen generate
 xcodebuild -list -project Vernier.xcodeproj

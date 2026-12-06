@@ -647,7 +647,7 @@ fun NowScreen(
                             ),
                             flowDir = state.flowDir,
                             motionEnabled = state.preferences.motionEnabled,
-                            pauseMotion = !animateBackdrop || (tapeHeld && !dialController.isEngaged),
+                            pauseMotion = !animateBackdrop || scrubbing,
                             isScrubbing = scrubbing
                         )
                     }
@@ -756,6 +756,7 @@ fun NowScreen(
                         nowSlotIndex = bundle.nowSlotIndex,
                         selectedIndex = selectedIdx,
                         accentColor = weatherAccent,
+                        isScrubbing = scrubbing,
                         onSelectSlot = { idx ->
                             scope.launch { dialController.animateToTarget(idx, state.preferences.motionEnabled) }
                         }
@@ -769,6 +770,7 @@ fun NowScreen(
                             selectedIndex = selectedIdx,
                             tempUnit = state.preferences.tempUnit,
                             accentColor = weatherAccent,
+                            isScrubbing = scrubbing,
                             onSelectSlot = { idx ->
                                 scope.launch { dialController.animateToTarget(idx, state.preferences.motionEnabled) }
                             }

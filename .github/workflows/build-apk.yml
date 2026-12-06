@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Concurrency: same branch+workflow cancels the older in-flight run.
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,6 +29,9 @@ jobs:
           ls -la "$SDK_ROOT/cmdline-tools/latest/bin/" || ls -la "$SDK_ROOT/cmdline-tools/" || true
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      # This CI is intentionally unsigned-only: it never invokes scripts/sign-release.sh.
+      # The release-unsigned APK must be re-signed with the original keystore
+      # (VERNIER_KEYSTORE / VERNIER_KEY_ALIAS / VERNIER_STORE_PASS) before distribution.
       - name: Build and run unit tests
         run: ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4

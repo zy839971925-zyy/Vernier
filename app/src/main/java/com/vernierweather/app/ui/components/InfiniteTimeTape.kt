@@ -281,19 +281,24 @@ fun MultiDayTimeTape(
                 .pointerInput(controller, slots.size, motionEnabled) {
                     var snapJob: Job? = null
                     val touchSlopPx = viewConfiguration.touchSlop
-                    val horizontalLockPx = (touchSlopPx * 0.55f).coerceAtLeast(4f)
                     val pitchPx = (size.width / 8.2f).coerceAtLeast(36f)
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // M3: new press immediately invalidates any in-flight snap,
+                        // so the needle never travels toward an old target first.
+                        snapJob?.cancel()
+                        snapJob = null
                         val startPos = down.position
                         var lockedHorizontal = false
                         var originVal = controller.visualVal
 
                         var pressRevision: Int? = null
                         var handedOff = false
-                        isPointerHeld = true
-                        pointerHeld(true)
+                        // M2: pointer ownership starts at horizontal lock, together with
+                        // beginPress, so color change and freeze stay in sync. A plain
+                        // press without horizontal intent does not mark held.
+                        var heldOwned = false
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -330,13 +335,20 @@ fun MultiDayTimeTape(
                                 val dx = change.position.x - startPos.x
                                 val dy = change.position.y - startPos.y
                                 if (!lockedHorizontal) {
-                                    if (abs(dx) > horizontalLockPx && abs(dx) >= abs(dy) * 0.85f) {
+                                    // M1: restore strict horizontal/vertical arbitration
+                                    // (matches long-press timeline verdict): horizontal
+                                    // must clearly dominate, otherwise vertical scroll
+                                    // keeps priority on diagonal drags.
+                                    if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 1.4f) {
                                         lockedHorizontal = true
                                         snapJob?.cancel()
                                         pressRevision = controller.beginPress()
+                                        heldOwned = true
+                                        isPointerHeld = true
+                                        pointerHeld(true)
                                         originVal = controller.visualVal
                                         change.consume()
-                                    } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx) * 1.25f) {
+                                    } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx) * 1.4f) {
                                         return@awaitEachGesture
                                     }
                                 }
@@ -351,8 +363,10 @@ fun MultiDayTimeTape(
                             }
                         } finally {
                             if (!handedOff) pressRevision?.let(controller::cancelPress)
-                            isPointerHeld = false
-                            pointerHeld(false)
+                            if (heldOwned) {
+                                isPointerHeld = false
+                                pointerHeld(false)
+                            }
                         }
                     }
                 }

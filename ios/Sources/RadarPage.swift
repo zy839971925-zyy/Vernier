@@ -65,14 +65,18 @@ struct RadarPage: View {
     // MARK: - Expanded iPadOS / iPhone Duo Landscape Layout (Zero Bottom Void!)
 
     private func expandedInstrumentLayout(pos: Double) -> some View {
-        let dialSize = min(metrics.size.height - 190, metrics.size.width * 0.44, 440)
-        return VStack(alignment: .leading, spacing: 18) {
+        // Short windows (landscape phone / short iPad split): shrink the dial
+        // and let content scroll instead of clipping.
+        let shortWindow = metrics.size.height < 550
+        let dialSize = min(metrics.size.height - (shortWindow ? 150 : 190), metrics.size.width * 0.44, 440)
+        let fittedDialSize = shortWindow ? min(dialSize, 240) : dialSize
+        let content = VStack(alignment: .leading, spacing: 18) {
             radarHeader
             Spacer(minLength: 0)
             HStack(alignment: .center, spacing: 34) {
                 VStack(spacing: 16) {
                     radarDial(pos: pos)
-                        .frame(width: max(280, dialSize), height: max(280, dialSize))
+                        .frame(width: min(280, fittedDialSize), height: min(280, fittedDialSize))
                     summaryPill
                 }
                 .frame(maxWidth: .infinity)
@@ -91,6 +95,11 @@ struct RadarPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, 8)
         .padding(.bottom, 20)
+        if shortWindow {
+            ScrollView { content }
+        } else {
+            content
+        }
     }
 
     // MARK: - Compact & Medium Vertical Layout (1:1 Android Rhythm)
