@@ -30,6 +30,18 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 
+/**
+ * 已废弃：25.dp 圆角浮动卡与图 2 平面仪器语言割裂。
+ * 天气主分区已改用 WeatherInstrumentSection；本组件仅保留给仍在使用的他页（如
+ * PrecipRhythmCard 内部），新代码不得调用，待他页迁移后移除。
+ */
+@Deprecated(
+    message = "Use WeatherInstrumentSection (flat hairline instrument) for Fig.2 unification.",
+    replaceWith = ReplaceWith(
+        "WeatherInstrumentSection(title = '...') { content() }",
+        "com.vernierweather.app.ui.components.WeatherInstrumentSection"
+    )
+)
 @Composable
 internal fun WeatherSectionCard(content: @Composable () -> Unit) {
     val ambient = KonghouTheme.colors

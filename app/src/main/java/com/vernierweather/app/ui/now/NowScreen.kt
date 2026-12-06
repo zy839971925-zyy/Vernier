@@ -95,6 +95,7 @@ import com.vernierweather.app.core.motion.instrumentPressScale
 import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
 import com.vernierweather.app.domain.model.AppTab
 import com.vernierweather.app.domain.model.WeatherGlyphType
+import com.vernierweather.app.domain.model.WindUnit
 import com.vernierweather.app.domain.model.WmoWeatherMapper
 import com.vernierweather.app.ui.KonghouUiState
 import com.vernierweather.app.ui.WeatherViewModel
@@ -105,7 +106,8 @@ import com.vernierweather.app.ui.components.KonghouDial
 import com.vernierweather.app.ui.components.LiveWeatherAtmosphereLayer
 import com.vernierweather.app.ui.components.MultiDayTimeTape
 import com.vernierweather.app.ui.components.OdometerTempText
-import com.vernierweather.app.ui.components.WeatherSectionCard
+import com.vernierweather.app.ui.components.WeatherInstrumentCell
+import com.vernierweather.app.ui.components.WeatherInstrumentSection
 import com.vernierweather.app.ui.components.navigationContentClearance
 import com.vernierweather.app.ui.theme.SkyBlend
 import com.vernierweather.app.ui.components.PrecipRhythmCard
@@ -115,6 +117,7 @@ import com.vernierweather.app.ui.theme.LocalKonghouColors
 import com.vernierweather.app.ui.theme.SkyOverlayChromeState
 import com.vernierweather.app.ui.theme.atmosphericKonghouColors
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -467,7 +470,7 @@ fun NowScreen(
                     start = 20.dp, end = 20.dp, top = 24.dp,
                     bottom = 22.dp + navigationContentClearance()
                 ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 item("overview") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -719,7 +722,7 @@ fun NowScreen(
                 }
 
                 item("timeline") {
-                    WeatherSectionCard {
+                    WeatherInstrumentSection {
                         MultiDayTimeTape(
                             slots = slots,
                             nowSlotIndex = bundle.nowSlotIndex,
@@ -734,19 +737,77 @@ fun NowScreen(
                     }
                 }
                 item("conditions") {
-                    WeatherSectionCard {
-                        Text("天气详情", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = KonghouTheme.colors.ink)
-                        Spacer(Modifier.height(12.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FactColumn("降水概率", "${activeSlot.precipProbPercent}%", Modifier.weight(1f))
-                            FactColumn("湿度", activeSlot.humidityPercent?.let { "$it%" } ?: "--", Modifier.weight(1f))
-                            FactColumn("风况", windDisplay, Modifier.weight(1.25f))
+                    WeatherInstrumentSection(title = "天气详情") {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            val probPct = activeSlot.precipProbPercent
+                            val humPct = activeSlot.humidityPercent
+                            val windKmh = activeSlot.windSpeedKmh
+                            WeatherInstrumentCell(
+                                title = "降水概率",
+                                subTag = "",
+                                value = "$probPct",
+                                unit = "%",
+                                note = when {
+                                    probPct >= 70 -> "高概率 · 备雨具"
+                                    probPct >= 40 -> "中概率 · 备雨具"
+                                    else -> "偏低 · 维持晴好"
+                                },
+                                fraction = (probPct / 100f).coerceIn(0f, 1f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            WeatherInstrumentCell(
+                                title = "湿度",
+                                subTag = "",
+                                value = humPct?.toString() ?: "--",
+                                unit = if (humPct != null) "%" else "",
+                                note = when {
+                                    humPct == null -> "待同步"
+                                    humPct >= 80 -> "闷热 · 体感潮湿"
+                                    humPct >= 60 -> "湿润 · 略感潮湿"
+                                    humPct >= 40 -> "舒适 · 体感温和"
+                                    else -> "干爽 · 体感偏干"
+                                },
+                                fraction = ((humPct ?: 0).toFloat() / 100f).coerceIn(0f, 1f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            // 风况拆分：方向作子标、数值作 26pt 主读数，避免“东北风 1 级”整句在窄格溢出；
+                            // 内容与 windDisplay 完全等价（方向 + 等级/速度 + 单位），未丢失方向信息
+                            val windDir = WmoWeatherMapper.windDirectionZh(activeSlot.windDirDeg)
+                            val windUnit = state.preferences.windUnit
+                            val windBeaufort = WmoWeatherMapper.toBeaufortScale(windKmh)
+                            val windSubTag = if (windBeaufort == 0 && windUnit == WindUnit.BEAUFORT) "" else "$windDir 风"
+                            val windValue = when (windUnit) {
+                                WindUnit.BEAUFORT -> "$windBeaufort"
+                                WindUnit.KMH -> "${windKmh.roundToInt()}"
+                                WindUnit.MS -> "%.1f".format(Locale.US, windKmh / 3.6)
+                            }
+                            val windUnitText = when (windUnit) {
+                                WindUnit.BEAUFORT -> "级"
+                                WindUnit.KMH -> "km/h"
+                                WindUnit.MS -> "m/s"
+                            }
+                            WeatherInstrumentCell(
+                                title = "风况",
+                                subTag = windSubTag,
+                                value = windValue,
+                                unit = windUnitText,
+                                note = when {
+                                    windKmh >= 40.0 -> "风力较强 · 注意出行"
+                                    windKmh >= 20.0 -> "风势温和 · 体感舒适"
+                                    else -> "风力微弱 · 体感平静"
+                                },
+                                fraction = (windKmh.toFloat() / 60f).coerceIn(0f, 1f),
+                                modifier = Modifier.weight(1.25f)
+                            )
                         }
                     }
                 }
                 if (hasWeatherData) item("advice") {
-                    WeatherSectionCard {
-                        Text("出行建议", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = KonghouTheme.colors.ink)
+                    WeatherInstrumentSection(title = "出行建议") {
                         DailyAdviceStrip(activeSlot, upcomingSlots, bundle.airQuality, weatherAccent)
                     }
                 }
@@ -763,7 +824,7 @@ fun NowScreen(
                     )
                 }
                 item("hourly") {
-                    WeatherSectionCard {
+                    WeatherInstrumentSection {
                         HourlyGlanceStrip(
                             slots = slots,
                             nowSlotIndex = bundle.nowSlotIndex,
@@ -778,7 +839,7 @@ fun NowScreen(
                     }
                 }
                 item("instruments") {
-                    WeatherSectionCard {
+                    WeatherInstrumentSection {
                         AtmosphericInstrumentSection(
                             activeSlot = activeSlot,
                             currentTempC = bundle.currentTempC,
@@ -869,26 +930,3 @@ private fun DrawScope.drawSettingsSlidersIcon(color: Color) {
     drawCircle(color, radius = 2.3f * u, center = Offset(11f * u, 15.5f * u), style = stroke)
 }
 
-@Composable
-private fun FactColumn(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = KonghouTheme.colors
-    Column(modifier = modifier) {
-        Text(text = label, fontSize = 12.sp, color = colors.sub, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = value,
-            style = KonghouTheme.tabularNumberStyle.copy(
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.ink
-            ),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
