@@ -70,6 +70,7 @@ struct RadarPage: View {
         // 横屏仪表占横向主宽（iPad 横屏雷达显著放大）：宽度预算取窗口宽 0.52、上限 620。
         // 高度预算连续线性（max(220, h − 190)），550pt 处无 260 上限的跳变；
         // 宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
+        let shortWindow = metrics.size.height < 550
         let heightBudget = max(220, metrics.size.height - 190)
         let dialSize = min(metrics.size.width * 0.52, 620, heightBudget)
         let fittedDialSize = dialSize
