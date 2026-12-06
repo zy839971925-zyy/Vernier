@@ -17,44 +17,91 @@ struct WeatherPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    @State private var expandedDayID: Date?
-
     private var animate: Bool { motion && !reduceMotion }
-    private var gap: CGFloat { metrics.usesSplitColumns ? 24 : 16 }
+    private var gap: CGFloat { metrics.usesSplitColumns ? 20 : 16 }
 
     var body: some View {
         Group {
             if metrics.usesSplitColumns, let forecast = store.forecast {
-                expandedSplitBody(forecast)
+                expandedCockpitBody(forecast)
             } else {
                 singleColumnScrollBody
             }
         }
     }
 
-    // MARK: - Expanded Golden Two-Column Layout (>880pt iPadOS / iPhone Duo Landscape)
+    // MARK: - Expanded Widescreen Cockpit (iPadOS 11"/13" & iPhone Duo Landscape)
 
-    private func expandedSplitBody(_ forecast: Forecast) -> some View {
+    private func expandedCockpitBody(_ forecast: Forecast) -> some View {
         let reading = forecast.hours.first { $0.time == store.selectedTime } ?? forecast.current
-        return VStack(alignment: .leading, spacing: 18) {
+        let isNow = store.selectedTime == nil
+        let selectedIdx = forecast.hours.firstIndex(where: { $0.time == reading.time })
+            ?? forecast.hours.lastIndex(where: { $0.time <= forecast.current.time }) ?? 0
+        let upcoming12 = Array(forecast.hours.dropFirst(min(forecast.hours.count, selectedIdx + 1)).prefix(12))
+
+        return VStack(alignment: .leading, spacing: 16) {
             header(forecast: forecast, reading: reading)
-            HStack(alignment: .top, spacing: 28) {
-                // Left Sticky Primary Instrument Column (~38% width): Dial + Temp + TimeTape Card
+            HStack(alignment: .top, spacing: 24) {
+                // Left Sticky Cockpit Column (clamped 344-420pt): Dial + Hero Temp + TimeTape + 2x2 Advice
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 14) {
                         instrument(forecast, reading)
-                        timelineCard(forecast, reading)
+                        timelineCard(forecast, reading, upcoming12: upcoming12)
+                        DailyAdviceCard(forecast: forecast, reading: reading, upcoming12: upcoming12)
                     }
                     .padding(.bottom, 24)
                 }
-                .frame(width: min(440, max(340, metrics.size.width * 0.38)))
+                .frame(width: metrics.leftCockpitWidth)
 
-                // Right Independent Data Cards Column (~62% width)
+                // Right Bento Instrument Deck (Full 1:1 Android Dot-Matrix & Physical Micro-Gauges)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 16) {
-                        detailsCard(forecast, reading)
+                        // Band 1: Side-by-side Weather Details + 180° Celestial Horizon on wide screens
+                        if metrics.topBandSideBySide {
+                            HStack(alignment: .top, spacing: 16) {
+                                detailsCard(forecast, reading)
+                                    .frame(maxWidth: .infinity)
+                                SolarHorizonCard(
+                                    forecast: forecast,
+                                    reading: reading,
+                                    isScrubbing: store.previewIndex != nil,
+                                    animate: animate
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            detailsCard(forecast, reading)
+                            SolarHorizonCard(
+                                forecast: forecast,
+                                reading: reading,
+                                isScrubbing: store.previewIndex != nil,
+                                animate: animate
+                            )
+                        }
+
+                        // Band 2: 24-Hour Strip + Conditional 12-Hour Precipitation Rhythm
                         hourlyCard(forecast)
-                        dailyCard(forecast, reading)
+                        PrecipRhythmCard(forecast: forecast, selectedTime: $store.selectedTime, feedback: feedback)
+
+                        // Band 3: 3x2 (Ultra-Wide) or 2x3 (Standard) Animated Dot-Matrix Sensor Array
+                        AtmosphericSensorsCard(
+                            forecast: forecast,
+                            reading: reading,
+                            unit: units,
+                            columns: metrics.sensorColumnsCount,
+                            isNow: isNow,
+                            isScrubbing: store.previewIndex != nil,
+                            animate: animate
+                        )
+
+                        // Band 4: 7-Day Precision Micro-Tick Range Forecast
+                        SevenDayForecastCard(
+                            forecast: forecast,
+                            reading: reading,
+                            unit: units,
+                            animate: animate,
+                            feedback: feedback
+                        )
                     }
                     .padding(.bottom, 28)
                 }
@@ -63,7 +110,7 @@ struct WeatherPage: View {
             }
         }
         .padding(.horizontal, metrics.horizontalPadding)
-        .frame(maxWidth: 1240)
+        .frame(maxWidth: 1360)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 8)
     }
@@ -75,12 +122,40 @@ struct WeatherPage: View {
             VStack(alignment: .leading, spacing: gap) {
                 if let forecast = store.forecast {
                     let reading = forecast.hours.first { $0.time == store.selectedTime } ?? forecast.current
+                    let isNow = store.selectedTime == nil
+                    let selectedIdx = forecast.hours.firstIndex(where: { $0.time == reading.time })
+                        ?? forecast.hours.lastIndex(where: { $0.time <= forecast.current.time }) ?? 0
+                    let upcoming12 = Array(forecast.hours.dropFirst(min(forecast.hours.count, selectedIdx + 1)).prefix(12))
+
                     header(forecast: forecast, reading: reading)
                     instrument(forecast, reading)
-                    timelineCard(forecast, reading)
+                    timelineCard(forecast, reading, upcoming12: upcoming12)
                     detailsCard(forecast, reading)
+                    DailyAdviceCard(forecast: forecast, reading: reading, upcoming12: upcoming12)
+                    PrecipRhythmCard(forecast: forecast, selectedTime: $store.selectedTime, feedback: feedback)
                     hourlyCard(forecast)
-                    dailyCard(forecast, reading)
+                    SolarHorizonCard(
+                        forecast: forecast,
+                        reading: reading,
+                        isScrubbing: store.previewIndex != nil,
+                        animate: animate
+                    )
+                    AtmosphericSensorsCard(
+                        forecast: forecast,
+                        reading: reading,
+                        unit: units,
+                        columns: metrics.sensorColumnsCount,
+                        isNow: isNow,
+                        isScrubbing: store.previewIndex != nil,
+                        animate: animate
+                    )
+                    SevenDayForecastCard(
+                        forecast: forecast,
+                        reading: reading,
+                        unit: units,
+                        animate: animate,
+                        feedback: feedback
+                    )
                 } else {
                     header(forecast: nil, reading: nil)
                     if store.refreshing {
@@ -108,7 +183,7 @@ struct WeatherPage: View {
         .refreshable { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
     }
 
-    // MARK: - Top Header (Clickable City, Status LED, Monochromatic Liquid Glass Actions, Updated Time)
+    // MARK: - Top Header
 
     private func header(forecast: Forecast?, reading: Reading?) -> some View {
         let isNow = store.selectedTime == nil
@@ -243,18 +318,17 @@ struct WeatherPage: View {
     // MARK: - Primary Dial & Hero Temperature
 
     private func instrument(_ forecast: Forecast, _ reading: Reading) -> some View {
-        let dialMax: CGFloat = metrics.isShortHeight ? 210 : (metrics.usesSplitColumns ? 340 : 296)
-        return VStack(spacing: metrics.isShortHeight ? 10 : 16) {
+        VStack(spacing: metrics.isShortHeight ? 8 : 14) {
             WeatherDial(reading: reading, forecast: forecast, selection: $store.selectedTime,
                         previewIndex: $store.previewIndex, animate: animate, feedback: feedback)
-                .frame(maxWidth: dialMax)
+                .frame(maxWidth: metrics.dialMaxDiameter)
                 .padding(.top, 2)
 
             HStack(alignment: .bottom, spacing: 12) {
                 Text(temperature(reading.temperature, unit: units))
                     .font(matrixType && reading.temperature != nil
-                        ? .custom("KonghouMatrix-Bold", fixedSize: metrics.isShortHeight ? temperatureSize * 0.68 : temperatureSize)
-                        : .system(size: metrics.isShortHeight ? temperatureSize * 0.68 : temperatureSize,
+                        ? .custom("KonghouMatrix-Bold", fixedSize: metrics.isShortHeight ? temperatureSize * 0.72 : temperatureSize)
+                        : .system(size: metrics.isShortHeight ? temperatureSize * 0.72 : temperatureSize,
                                   weight: .semibold, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.58)
@@ -294,15 +368,14 @@ struct WeatherPage: View {
         .padding(.horizontal, 4)
     }
 
-    // MARK: - Card 1: Timeline Card with 12-Level Advisory Header
+    // MARK: - Timeline Card
 
-    private func timelineCard(_ forecast: Forecast, _ reading: Reading) -> some View {
+    private func timelineCard(_ forecast: Forecast, _ reading: Reading, upcoming12: [Reading]) -> some View {
         let isCurrent = store.selectedTime == nil
         let selectedIdx = forecast.hours.firstIndex(where: { $0.time == reading.time })
             ?? forecast.hours.lastIndex(where: { $0.time <= forecast.current.time }) ?? 0
         let nowIdx = forecast.hours.lastIndex(where: { $0.time <= forecast.current.time }) ?? 0
-        let upcoming = Array(forecast.hours.dropFirst(min(forecast.hours.count, selectedIdx + 1)).prefix(12))
-        let note = forecast.instrumentNote(for: reading, upcoming: upcoming, isNow: isCurrent)
+        let note = forecast.instrumentNote(for: reading, upcoming: upcoming12, isNow: isCurrent)
         let orange = VernierPalette.signalOrange(for: scheme)
         let returnLabel = selectedIdx > nowIdx ? "← 此刻" : "此刻 →"
 
@@ -347,29 +420,29 @@ struct WeatherPage: View {
         .weatherPanel()
     }
 
-    // MARK: - Card 2: Balanced 3x2 / 2x3 Weather Details (Zero 5+1 Orphan!)
+    // MARK: - Core 3-Column Real-Time Details Card (Aligned with Android NowScreen)
 
     private func detailsCard(_ forecast: Forecast, _ reading: Reading) -> some View {
         let currentHour = forecast.hours.last { $0.time <= forecast.current.time }
         let supporting = store.selectedTime == nil ? currentHour : reading
-        let cols = Array(
-            repeating: GridItem(.flexible(), spacing: 14, alignment: .topLeading),
-            count: metrics.detailColumnsCount
-        )
-        let aqiValue: String? = forecast.aqi.map { val in
-            if let lvl = forecast.aqiLevelLabel() { return "\(val) \(lvl)" }
-            return "\(val)"
-        }
 
         return VStack(alignment: .leading, spacing: 13) {
-            Text("天气详情").font(.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: cols, alignment: .leading, spacing: 16) {
+            Text("天气详情")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary.opacity(0.80))
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 12) {
                 metric("降水概率", supporting?.rainChance.map { "\($0)%" })
                 metric("湿度", reading.humidity.map { "\($0)%" })
                 metric("风况", forecast.windDescription(for: reading))
-                metric("紫外线", supporting?.uv.map { $0.formatted(.number.precision(.fractionLength(1))) })
-                metric("空气质量", aqiValue)
-                metric("降水量", reading.rain.map { $0.formatted(.number.precision(.fractionLength(1))) + " mm" })
+            }
+            if metrics.topBandSideBySide {
+                Divider().opacity(0.20)
+                HStack(alignment: .top, spacing: 12) {
+                    metric("降水量", reading.rain.map { String(format: "%.1f mm", $0) })
+                    metric("紫外线", supporting?.uv.map { String(format: "%.1f", $0) })
+                    metric("空气质量", forecast.aqi.map { "\($0) \(forecast.aqiLevelLabel() ?? "")" })
+                }
             }
         }
         .weatherPanel()
@@ -386,130 +459,25 @@ struct WeatherPage: View {
                 .font(.subheadline.monospacedDigit().weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.80)
+                .minimumScaleFactor(0.78)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Card 3: 24-Hour Strip (Starts at "此刻", Zero Left Clipping)
+    // MARK: - 24-Hour Strip Card
 
     private func hourlyCard(_ forecast: Forecast) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text("24 小时逐时").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("24 小时逐时")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.80))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("轻点同步拨盘").font(.caption).foregroundStyle(.primary.opacity(0.62))
+                Text("轻点同步拨盘").font(.caption2).foregroundStyle(.primary.opacity(0.64))
             }
             HourlyStrip(forecast: forecast, selected: $store.selectedTime, unit: units, feedback: feedback)
-        }
-        .weatherPanel()
-    }
-
-    // MARK: - Card 4: 7-Day Forecast with Relative Labels, MicroTickRangeStrip & Tap-to-Expand
-
-    private func dailyCard(_ forecast: Forecast, _ reading: Reading) -> some View {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = forecast.zone
-        let today = cal.startOfDay(for: forecast.current.time)
-        let upcomingDays = Array(forecast.days.filter { ($0.sunrise ?? $0.time) >= today }.prefix(7))
-        let globalLow = upcomingDays.compactMap(\.low).min() ?? 0
-        let globalHigh = upcomingDays.compactMap(\.high).max() ?? 30
-        let orange = VernierPalette.signalOrange(for: scheme)
-
-        return VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Text("7 日预报").font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("\(temperature(globalLow, unit: units)) — \(temperature(globalHigh, unit: units))")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.68))
-            }
-
-            ForEach(upcomingDays) { day in
-                let isExpanded = expandedDayID == day.id
-                let isToday = cal.isDate(day.sunrise ?? day.time, inSameDayAs: forecast.current.time)
-                let kind = WeatherKind(wmo: day.code, day: true)
-
-                VStack(spacing: 8) {
-                    Button {
-                        withAnimation(animate ? .spring(response: 0.28, dampingFraction: 0.86) : nil) {
-                            expandedDayID = isExpanded ? nil : day.id
-                        }
-                        if feedback { VernierHaptics.shared.tick() }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(forecast.relativeDayLabel(for: day.sunrise ?? day.time))
-                                .font(.subheadline.weight(isToday ? .semibold : .regular))
-                                .frame(width: 38, alignment: .leading)
-
-                            HStack(spacing: 4) {
-                                VernierIcon(VernierIconKind(weather: kind), size: 17)
-                                if let p = day.rainChanceMax, p >= 20 {
-                                    Text("\(p)%")
-                                        .font(.caption2.monospacedDigit().weight(.medium))
-                                        .foregroundStyle(.primary.opacity(0.72))
-                                }
-                            }
-                            .frame(width: 54, alignment: .leading)
-
-                            Text(temperature(day.low, unit: units))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.primary.opacity(0.68))
-                                .frame(width: 34, alignment: .trailing)
-
-                            MicroTickRangeStrip(
-                                globalMin: globalLow,
-                                globalMax: globalHigh,
-                                dayMin: day.low ?? globalLow,
-                                dayMax: day.high ?? globalHigh,
-                                currentTemp: isToday ? reading.temperature : nil,
-                                accentColor: orange
-                            )
-                            .frame(height: 18)
-
-                            Text(temperature(day.high, unit: units))
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-
-                    if isExpanded {
-                        HStack(spacing: 14) {
-                            if let p = day.rainChanceMax {
-                                Label("降水 \(p)%", systemImage: "drop").font(.caption.monospacedDigit())
-                            }
-                            if let w = day.windMax {
-                                Label("最大风 \(Int(w.rounded())) km/h", systemImage: "wind").font(.caption.monospacedDigit())
-                            }
-                            if let uv = day.uvMax {
-                                Label("UV \(Int(uv.rounded()))", systemImage: "sun.max").font(.caption.monospacedDigit())
-                            }
-                            Spacer()
-                            if let sr = day.sunrise, let ss = day.sunset {
-                                Text("\(forecast.clock(sr))–\(forecast.clock(ss))")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.primary.opacity(0.72))
-                            }
-                        }
-                        .foregroundStyle(.primary.opacity(0.82))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-            }
-
-            Link("天气与空气质量数据 · Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.72))
-                .underline()
-                .padding(.top, 4)
         }
         .weatherPanel()
     }
@@ -519,51 +487,6 @@ func temperature(_ value: Double?, unit: String) -> String {
     guard let value, value.isFinite else { return "—" }
     return "\(Int((unit == "f" ? value * 9 / 5 + 32 : value).rounded()))°"
 }
-
-// MARK: - Android-Parity Vertical Micro-Tick Temperature Range Bar
-
-private struct MicroTickRangeStrip: View {
-    let globalMin: Double
-    let globalMax: Double
-    let dayMin: Double
-    let dayMax: Double
-    let currentTemp: Double?
-    let accentColor: Color
-
-    var body: some View {
-        Canvas { context, size in
-            let span = max(1.0, globalMax - globalMin)
-            let startFrac = max(0, min(1, (dayMin - globalMin) / span))
-            let endFrac = max(startFrac, min(1, (dayMax - globalMin) / span))
-            let step: CGFloat = 4.0
-            let count = max(4, Int(floor(size.width / step)))
-            let midY = size.height * 0.5
-
-            for i in 0...count {
-                let frac = Double(i) / Double(count)
-                let x = CGFloat(frac) * size.width
-                let inside = frac >= startFrac - 0.01 && frac <= endFrac + 0.01
-                let h: CGFloat = inside ? 11.0 : 5.5
-                var p = Path()
-                p.move(to: CGPoint(x: x, y: midY - h * 0.5))
-                p.addLine(to: CGPoint(x: x, y: midY + h * 0.5))
-                context.stroke(p, with: .color(.primary.opacity(inside ? 0.85 : 0.20)),
-                               style: StrokeStyle(lineWidth: inside ? 1.5 : 1.0, lineCap: .round))
-            }
-
-            if let currentTemp {
-                let curFrac = max(0, min(1, (currentTemp - globalMin) / span))
-                let cx = CGFloat(curFrac) * size.width
-                var pin = Path()
-                pin.move(to: CGPoint(x: cx, y: 1))
-                pin.addLine(to: CGPoint(x: cx, y: size.height - 1))
-                context.stroke(pin, with: .color(accentColor), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-            }
-        }
-    }
-}
-
-// MARK: - 24-Hour Strip (Starts at "此刻", No Left Edge Clipping)
 
 private struct HourlyStrip: View {
     let forecast: Forecast
