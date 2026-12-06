@@ -1,13 +1,7 @@
+import Observation
 import SwiftUI
 
-@main
-struct VernierApp: App {
-    var body: some Scene {
-        WindowGroup { VernierRoot() }
-    }
-}
-
-enum VernierTab: Int, CaseIterable, Identifiable {
+enum VernierTab: Int, CaseIterable, Identifiable, Hashable {
     case weather, radar, cities
     var id: Int { rawValue }
     var title: String {
@@ -17,23 +11,67 @@ enum VernierTab: Int, CaseIterable, Identifiable {
         case .cities: "城市"
         }
     }
-    var icon: String {
+    var iconKind: VernierIconKind {
         switch self {
-        case .weather: "sun.max"
-        case .radar: "drop"
-        case .cities: "location"
+        case .weather: .tabNow
+        case .radar: .tabRadar
+        case .cities: .tabCities
+        }
+    }
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .weather: "1"
+        case .radar: "2"
+        case .cities: "3"
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AppCommandRouter {
+    var selectedTab: VernierTab = .weather
+    var refreshRevision: Int = 0
+
+    func select(_ tab: VernierTab) { selectedTab = tab }
+    func requestRefresh() { refreshRevision &+= 1 }
+}
+
+@main
+struct VernierApp: App {
+    @State private var store = WeatherStore()
+    @State private var router = AppCommandRouter()
+
+    var body: some Scene {
+        WindowGroup {
+            VernierRoot(store: store, router: router)
+        }
+        .commands {
+            CommandMenu("导航") {
+                ForEach(VernierTab.allCases) { tab in
+                    Button(tab.title) { router.select(tab) }
+                        .keyboardShortcut(tab.shortcutKey, modifiers: .command)
+                }
+                Divider()
+                Button("刷新当前页面") { router.requestRefresh() }
+                    .keyboardShortcut("r", modifiers: .command)
+            }
         }
     }
 }
 
 struct VernierRoot: View {
-    @State private var store = WeatherStore()
-    @State private var tab = VernierTab.weather
+    @Bindable var store: WeatherStore
+    @Bindable var router: AppCommandRouter
+
     @State private var settings = false
-    @State private var direction = Edge.trailing
     @State private var skyDark = true
+    @State private var hasResolvedSkyDark = false
     @State private var ambientReading: Reading?
     @State private var ambientSky: OpticalSky?
+    @State private var viewportSize: CGSize = UIScreen.main.bounds.size
+    @State private var radarWarmupTask: Task<Void, Never>?
+
     @AppStorage("vernier.motion") private var motion = true
     @AppStorage("vernier.feedback") private var feedback = true
     @AppStorage("vernier.glass") private var glass = true
@@ -41,16 +79,36 @@ struct VernierRoot: View {
     @AppStorage("vernier.ambientMotion") private var ambientMotion = true
     @AppStorage("vernier.sky") private var physicalSky = true
     @AppStorage("vernier.theme") private var theme = "system"
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var systemScheme
 
     private var animate: Bool { motion && !reduceMotion }
     private var chosenScheme: ColorScheme? { theme == "light" ? .light : theme == "dark" ? .dark : nil }
+
+    private var layoutMetrics: VernierLayoutMetrics {
+        VernierLayoutMetrics.resolve(
+            size: viewportSize,
+            hSizeClass: horizontalSizeClass,
+            dynamicType: dynamicTypeSize
+        )
+    }
+
     private var currentReading: Reading? {
         guard let forecast = store.forecast else { return nil }
         return forecast.hours.first { $0.time == store.selectedTime } ?? forecast.current
     }
 
     private var activeSky: OpticalSky? {
+        if let preview = store.previewIndex, !store.skyFrames.isEmpty {
+            let clamped = min(Double(store.skyFrames.count - 1), max(0, preview))
+            let lower = Int(clamped)
+            let next = min(lower + 1, store.skyFrames.count - 1)
+            return store.skyFrames[lower].interpolated(toward: store.skyFrames[next], fraction: clamped - Double(lower))
+        }
         if let selected = store.selectedTime,
            let index = store.forecast?.hours.firstIndex(where: { $0.time == selected }) {
             return store.skyFrames.value(at: index)
@@ -58,90 +116,231 @@ struct VernierRoot: View {
         return store.currentSky
     }
 
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                sky.ignoresSafeArea()
-                if physicalSky, tab == .weather, let reading = ambientReading, let frame = ambientSky {
-                    WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
-                                      paused: store.previewIndex != nil)
-                        .ignoresSafeArea()
-                }
-                ZStack {
-                    switch tab {
-                    case .weather:
-                        WeatherPage(store: store, width: proxy.size.width, height: proxy.size.height,
-                                    selectCities: { select(.cities) }, openSettings: { settings = true }, swipe: swipe)
-                    case .radar:
-                        RadarPage(city: store.city, forecast: store.forecast, width: proxy.size.width, height: proxy.size.height,
-                                  animate: animate, feedback: feedback, swipe: swipe)
-                    case .cities:
-                        CitiesPage(store: store, width: proxy.size.width,
-                                   didChoose: { select(.weather) }, swipe: swipe)
-                    }
-                }
-                .id(tab)
-                .transition(animate ? .asymmetric(
-                    insertion: .offset(x: direction == .trailing ? 20 : -20).combined(with: .opacity),
-                    removal: .opacity
-                ) : .identity)
-                .clipped()
-            }
-            .overlay(alignment: .bottomLeading) {
-                FloatingNavigation(selection: tab, animate: animate, glass: glass, clear: glassLevel == "clear", feedback: feedback,
-                                   onSelect: select)
-                    .padding(.leading, proxy.size.width > 650 ? 24 : 16)
-                    .padding(.bottom, 7)
-            }
-        }
-        .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
-        .tint(physicalSky ? activeSky?.accent : nil)
-        .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
-        .task(id: store.city) { await store.reload() }
-        .onChange(of: store.forecast?.fetched, initial: true) { _, _ in updateSkyAppearance() }
-        .onChange(of: store.selectedTime) { _, _ in
-            if store.previewIndex == nil { updateSkyAppearance() }
-        }
-        .onChange(of: store.previewIndex == nil) { _, idle in
-            if idle { updateSkyAppearance() }
-        }
+    private var effectiveDark: Bool {
+        if physicalSky, activeSky != nil { return skyDark }
+        return (chosenScheme ?? systemScheme) == .dark
     }
 
-    @ViewBuilder private var sky: some View {
-        if physicalSky, let active = activeSky {
-            if let preview = store.previewIndex, !store.skyFrames.isEmpty {
-                let clamped = min(Double(store.skyFrames.count - 1), max(0, preview))
-                let lower = Int(clamped)
-                let next = min(lower + 1, store.skyFrames.count - 1)
-                store.skyFrames[lower].gradient(toward: store.skyFrames[next], fraction: clamped - Double(lower))
+    private var topScrimActive: Bool {
+        guard physicalSky, let sky = activeSky else { return false }
+        return sky.topNeedsLightInk && sky.topLuminance >= 0.14
+    }
+
+    var body: some View {
+        ZStack {
+            // Layer 1: Full-screen Metal physical sky backdrop
+            if physicalSky, let sky = activeSky {
+                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil)
             } else {
-                active.gradient(toward: active, fraction: 0)
+                LinearGradient(
+                    colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(.all)
             }
-        } else {
-            LinearGradient(colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
-                           startPoint: .top, endPoint: .bottom)
+
+            // Layer 2: Live weather particles (weather page only)
+            if physicalSky, router.selectedTab == .weather, let reading = ambientReading, let frame = ambientSky {
+                WeatherAtmosphere(reading: reading, frame: frame, animate: animate && ambientMotion,
+                                  paused: store.previewIndex != nil)
+            }
+
+            // Layer 3: Mid-luminance sky top scrim for high-contrast header & status bar
+            TopSkyScrim(active: topScrimActive)
+
+            // Layer 4: Persistent pages (no destructive .id(tab) recreation!)
+            ZStack {
+                WeatherPage(
+                    store: store,
+                    selectCities: { select(.cities) },
+                    openSettings: { settings = true },
+                    swipe: swipe
+                )
+                .opacity(router.selectedTab == .weather ? 1 : 0)
+                .allowsHitTesting(router.selectedTab == .weather)
+                .accessibilityHidden(router.selectedTab != .weather)
+
+                RadarPage(
+                    store: store,
+                    animate: animate && router.selectedTab == .radar,
+                    feedback: feedback,
+                    swipe: swipe
+                )
+                .opacity(router.selectedTab == .radar ? 1 : 0)
+                .allowsHitTesting(router.selectedTab == .radar)
+                .accessibilityHidden(router.selectedTab != .radar)
+
+                CitiesPage(
+                    store: store,
+                    didChoose: { select(.weather) },
+                    swipe: swipe
+                )
+                .opacity(router.selectedTab == .cities ? 1 : 0)
+                .allowsHitTesting(router.selectedTab == .cities)
+                .accessibilityHidden(router.selectedTab != .cities)
+            }
+            .padding(.top, layoutMetrics.usesTopNavigation ? 58 : 0)
+
+            // Layer 5: Adaptive Liquid Glass Navigation Chrome
+            if layoutMetrics.usesTopNavigation {
+                VStack {
+                    TopSegmentedGlassNav(selection: router.selectedTab, animate: animate, feedback: feedback, onSelect: select)
+                        .padding(.top, 8)
+                    Spacer()
+                }
+            } else {
+                VStack {
+                    Spacer()
+                    HStack {
+                        FloatingNavigation(selection: router.selectedTab, animate: animate, glass: glass,
+                                           clear: glassLevel == "clear", feedback: feedback, onSelect: select)
+                        Spacer()
+                    }
+                    .padding(.leading, 16)
+                    .padding(.bottom, 8)
+                }
+            }
+
+            // Layer 6: Non-blocking toast banner
+            if let message = store.toastMessage {
+                VStack {
+                    Spacer()
+                    Text(message)
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .vernierGlassChrome(in: Capsule(), interactive: false)
+                        .padding(.bottom, layoutMetrics.usesTopNavigation ? 24 : 76)
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .environment(\.layoutMetrics, layoutMetrics)
+        .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+            if newSize.width > 0, newSize.height > 0 { viewportSize = newSize }
+        }
+        .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
+        .task(id: store.city) {
+            await store.reload()
+            updateSkyAppearance()
+            scheduleRadarWarmup()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background:
+                radarWarmupTask?.cancel()
+                store.handleSceneDidEnterBackground()
+            case .active:
+                Task {
+                    await store.handleSceneDidBecomeActive(isDark: effectiveDark)
+                    updateSkyAppearance()
+                }
+            default: break
+            }
+        }
+        .onChange(of: router.refreshRevision) { _, _ in
+            Task {
+                switch router.selectedTab {
+                case .weather: await store.manualRefresh(includeRadar: false, isDark: effectiveDark)
+                case .radar: await store.manualRefresh(includeRadar: true, isDark: effectiveDark)
+                case .cities: await store.refreshCitySummaries()
+                }
+                updateSkyAppearance()
+            }
+        }
+        .onChange(of: store.forecast?.fetched, initial: true) { _, _ in updateSkyAppearance() }
+        .onChange(of: store.selectedTime) { _, _ in if store.previewIndex == nil { updateSkyAppearance() } }
+        .onChange(of: store.previewIndex == nil) { _, idle in if idle { updateSkyAppearance() } }
     }
 
     private func updateSkyAppearance() {
         ambientReading = currentReading
         ambientSky = activeSky
-        guard let activeSky else { return }
-        skyDark = skyDark ? activeSky.luminance <= 0.30 : activeSky.luminance < 0.24
+        guard let sky = activeSky else { return }
+        // Dual-luminance dead-zone guard around topLuminance == 0.48 with +/-0.03 hysteresis
+        let nextDark: Bool
+        if sky.topLuminance < 0.45 { nextDark = true }
+        else if sky.topLuminance > 0.51 { nextDark = false }
+        else if !hasResolvedSkyDark { nextDark = sky.topNeedsLightInk }
+        else { nextDark = skyDark }
+        hasResolvedSkyDark = true
+        skyDark = nextDark
+    }
+
+    private func scheduleRadarWarmup() {
+        radarWarmupTask?.cancel()
+        radarWarmupTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await store.reloadRadar(force: false, isDark: effectiveDark)
+        }
     }
 
     private func select(_ next: VernierTab) {
-        guard next != tab else { return }
+        guard next != router.selectedTab else { return }
         store.previewIndex = nil
-        direction = next.rawValue > tab.rawValue ? .trailing : .leading
-        withAnimation(animate ? .smooth(duration: 0.25) : nil) { tab = next }
+        withAnimation(animate ? .smooth(duration: 0.24) : nil) { router.select(next) }
         if feedback { VernierHaptics.shared.confirm() }
     }
 
     private func swipe(_ step: Int) {
-        if let next = VernierTab(rawValue: tab.rawValue + step) { select(next) }
+        if let next = VernierTab(rawValue: router.selectedTab.rawValue + step) { select(next) }
     }
 }
+
+// MARK: - Top-Centered Persistent Liquid Glass Pill for iPadOS & iPhone Duo
+
+struct TopSegmentedGlassNav: View {
+    let selection: VernierTab
+    let animate: Bool
+    let feedback: Bool
+    let onSelect: (VernierTab) -> Void
+
+    @Namespace private var navSpace
+
+    var body: some View {
+        let pills = HStack(spacing: 4) {
+            ForEach(VernierTab.allCases) { tab in
+                let active = tab == selection
+                Button {
+                    if active && feedback { VernierHaptics.shared.confirm() }
+                    onSelect(tab)
+                } label: {
+                    HStack(spacing: 6) {
+                        VernierIcon(tab.iconKind, size: 16)
+                        Text(tab.title).font(.subheadline.weight(active ? .semibold : .medium))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background {
+                        if active {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .matchedGeometryEffect(id: "topNavPill", in: navSpace)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressScale(animate: animate))
+                .hoverEffect(.lift)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .vernierGlassChrome(in: Capsule(), interactive: true)
+
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { pills }
+        } else {
+            pills
+        }
+    }
+}
+
+// MARK: - Compact Bottom-Left Expandable Liquid Glass Capsule
 
 struct FloatingNavigation: View {
     let selection: VernierTab
@@ -150,26 +349,19 @@ struct FloatingNavigation: View {
     let clear: Bool
     let feedback: Bool
     let onSelect: (VernierTab) -> Void
+
     @State private var expanded = false
     @State private var collapseTask: Task<Void, Never>?
     @Namespace private var selectionSpace
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Group {
-            if #available(iOS 26.0, *), glass, !reduceTransparency {
-                GlassEffectContainer(spacing: 8) {
-                    controls.glassEffect((clear ? Glass.clear : Glass.regular).interactive(), in: Capsule())
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) {
+                    controls.vernierGlassChrome(in: Capsule(), interactive: true)
                 }
             } else {
-                controls.background {
-                    if reduceTransparency || !glass {
-                        Capsule().fill(Color(uiColor: .secondarySystemBackground))
-                    } else {
-                        Capsule().fill(clear ? Material.ultraThinMaterial : Material.regularMaterial)
-                    }
-                }
-                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
+                controls.vernierGlassChrome(in: Capsule(), interactive: true)
             }
         }
         .accessibilityElement(children: .contain)
@@ -178,7 +370,7 @@ struct FloatingNavigation: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             if expanded {
                 ForEach(VernierTab.allCases) { tab in
                     Button {
@@ -186,9 +378,8 @@ struct FloatingNavigation: View {
                         onSelect(tab)
                         scheduleCollapse()
                     } label: {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 48, height: 48)
+                        VernierIcon(tab.iconKind, size: 20)
+                            .frame(width: 46, height: 46)
                             .background {
                                 if tab == selection {
                                     Circle().fill(Color.primary.opacity(0.15))
@@ -206,9 +397,8 @@ struct FloatingNavigation: View {
                     if feedback { VernierHaptics.shared.confirm() }
                     setExpanded(true)
                 } label: {
-                    Image(systemName: selection.icon)
-                        .font(.system(size: 20, weight: .medium))
-                        .frame(width: 48, height: 48)
+                    VernierIcon(selection.iconKind, size: 20)
+                        .frame(width: 46, height: 46)
                         .contentShape(Circle())
                 }
                 .buttonStyle(PressScale(animate: animate))
@@ -217,8 +407,6 @@ struct FloatingNavigation: View {
         }
         .padding(4)
         .foregroundStyle(.primary)
-        .accessibilityAction(named: Text("收起导航")) { setExpanded(false) }
-        .onChange(of: animate) { _, enabled in if !enabled && collapseTask != nil { setExpanded(false) } }
     }
 
     private func scheduleCollapse() {
@@ -248,56 +436,20 @@ struct PressScale: ButtonStyle {
     }
 }
 
-struct NativeWeatherButton: ViewModifier {
-    @AppStorage("vernier.glass") private var glass = true
-    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
-    @Environment(\.accessibilityReduceTransparency) private var reducedTransparency
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), glass, !reducedTransparency {
-            content.buttonStyle(.glass(glassLevel == "clear" ? .clear : .regular))
-        } else {
-            content.buttonStyle(.bordered)
-        }
-    }
-}
-
-struct WeatherPanel: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var scheme
-    @AppStorage("vernier.sky") private var physicalSky = true
-    @AppStorage("vernier.glass") private var glass = true
-    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if reduceTransparency || !glass {
-                    shape.fill(Color(uiColor: .secondarySystemBackground))
-                } else if physicalSky {
-                    shape.fill(scheme == .dark ? Color(red: 0.05, green: 0.07, blue: 0.12).opacity(glassLevel == "clear" ? 0.27 : 0.39)
-                                               : Color.white.opacity(glassLevel == "clear" ? 0.23 : 0.32))
-                } else {
-                    shape.fill(.thinMaterial)
-                }
-            }
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1).allowsHitTesting(false) }
-    }
-}
-
-extension View {
-    func weatherPanel() -> some View { modifier(WeatherPanel()) }
-    func nativeWeatherButton() -> some View { modifier(NativeWeatherButton()) }
-}
-
 struct SectionHeader: View {
     let title: String
     let subtitle: String
     let swipe: (Int) -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            Text(title)
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary.opacity(0.78))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -320,6 +472,7 @@ struct VernierSettings: View {
     @AppStorage("vernier.sky") private var sky = true
     @AppStorage("vernier.theme") private var theme = "system"
     @AppStorage("vernier.units") private var units = "c"
+
     var body: some View {
         NavigationStack {
             Form {

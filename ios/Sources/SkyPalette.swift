@@ -25,7 +25,7 @@ enum AtmosphericKind: String {
     }
 }
 
-struct SkyRGB {
+struct SkyRGB: Equatable, Sendable {
     var r: Double
     var g: Double
     var b: Double
@@ -48,9 +48,7 @@ struct SkyRGB {
     }
 
     func map(_ transform: (Double) -> Double) -> Self { .init(transform(r), transform(g), transform(b)) }
-    func mix(_ other: Self, _ t: Double) -> Self {
-        self * (1 - t) + other * t
-    }
+    func mix(_ other: Self, _ t: Double) -> Self { self * (1 - t) + other * t }
 
     static func + (a: Self, b: Self) -> Self { .init(a.r + b.r, a.g + b.g, a.b + b.b) }
     static func * (a: Self, weight: Double) -> Self { a.map { $0 * weight } }
@@ -76,12 +74,31 @@ private struct SkyWeather {
     }
 }
 
-struct OpticalSky {
+struct OpticalSky: Equatable {
     let stops: [SkyRGB]
     let luminance: Double
+    let topLuminance: Double
+    let bottomLuminance: Double
+    let sunElevation: Double
+    let sunAnchor: CGPoint
+    let cloudCover: Double
+    let rainIntensity: Double
+    let snowIntensity: Double
+    let hazeIntensity: Double
+    let isThunderstorm: Bool
     let accent: Color
     let twilight: Bool
     let phase: String
+
+    /// Mid-tone dead zone protection: top sky below 0.48 luminance uses light ink + top scrim.
+    var topNeedsLightInk: Bool { topLuminance < 0.48 }
+
+    var zenithRGB: SkyRGB { stops.first ?? SkyRGB(0.29, 0.46, 0.64) }
+    var midRGB: SkyRGB { stops.count > 2 ? stops[2] : zenithRGB }
+    var horizonRGB: SkyRGB { stops.count > 4 ? stops[4] : midRGB }
+    var sunGlowRGB: SkyRGB {
+        twilight ? SkyRGB(1.0, 0.78, 0.56) : SkyRGB(1.0, 0.93, 0.80)
+    }
 
     func gradient(toward next: Self, fraction: Double) -> LinearGradient {
         let locations = [0.0, 0.22, 0.46, 0.68, 0.86, 1.0]
@@ -90,9 +107,34 @@ struct OpticalSky {
         }
         return LinearGradient(stops: colors, startPoint: .top, endPoint: .bottom)
     }
+
+    func interpolated(toward next: Self, fraction: Double) -> OpticalSky {
+        let t = min(1, max(0, fraction))
+        guard t > 0.0001 else { return self }
+        guard t < 0.9999 else { return next }
+        let mixedStops = zip(stops, next.stops).map { $0.mix($1, t) }
+        return OpticalSky(
+            stops: mixedStops,
+            luminance: luminance + (next.luminance - luminance) * t,
+            topLuminance: topLuminance + (next.topLuminance - topLuminance) * t,
+            bottomLuminance: bottomLuminance + (next.bottomLuminance - bottomLuminance) * t,
+            sunElevation: sunElevation + (next.sunElevation - sunElevation) * t,
+            sunAnchor: CGPoint(
+                x: sunAnchor.x + (next.sunAnchor.x - sunAnchor.x) * t,
+                y: sunAnchor.y + (next.sunAnchor.y - sunAnchor.y) * t
+            ),
+            cloudCover: cloudCover + (next.cloudCover - cloudCover) * t,
+            rainIntensity: rainIntensity + (next.rainIntensity - rainIntensity) * t,
+            snowIntensity: snowIntensity + (next.snowIntensity - snowIntensity) * t,
+            hazeIntensity: hazeIntensity + (next.hazeIntensity - hazeIntensity) * t,
+            isThunderstorm: t < 0.5 ? isThunderstorm : next.isThunderstorm,
+            accent: t < 0.5 ? accent : next.accent,
+            twilight: t < 0.5 ? twilight : next.twilight,
+            phase: t < 0.5 ? phase : next.phase
+        )
+    }
 }
 
-// Solar angle, five sky stops, exposure, saturation, and the floor fade follow Android's optics engine.
 enum SkyPalette {
     private static let day: [SkyRGB] = [
         SkyRGB(0.29, 0.46, 0.64),
@@ -139,13 +181,15 @@ enum SkyPalette {
 
     static func frame(for city: City, reading: Reading) -> OpticalSky {
         let sun = solarElevation(date: reading.time, city: city)
-        let model = mods[AtmosphericKind(reading)]!
+        let kind = AtmosphericKind(reading)
+        let model = mods[kind]!
         var wn = 1 - smooth(-10.5, -3.5, sun)
         var wb = smooth(-11, -4.5, sun) * (1 - smooth(-3, 3.5, sun))
         var wg = smooth(-3.5, 2.5, sun) * (1 - smooth(4.5, 14.5, sun))
         var wd = smooth(5, 15, sun)
         let total = max(0.00001, wn + wb + wg + wd)
         wn /= total; wb /= total; wg /= total; wd /= total
+
         var stops = (0..<5).map { i -> SkyRGB in
             let base = night[i] * wn + blue[i] * wb + gold[i] * wg + day[i] * wd
             let target = model.target * (0.72 + 0.38 * Double(i) / 4)
@@ -163,13 +207,43 @@ enum SkyPalette {
             if saturation > 0.40 { rgb = SkyRGB(mid, mid, mid).mix(rgb, 0.40 / saturation) }
             return rgb.map { ($0 * 255).rounded() / 255 }
         }
+
         let top = (stops[0].luminance + stops[1].luminance) / 2
         let bottom = (stops[3].luminance + stops[4].luminance) / 2
         let illumination = 0.28 * top + 0.44 * stops[2].luminance + 0.28 * bottom
         stops.append(stops[4] * (bottom < 0.24 ? 0.80 : 0.92))
         let phase = sun < -7.8 ? "星夜" : sun <= -1 ? "蓝调时刻" : sun <= 8.5 ? "黄金时刻" : "白昼"
-        return OpticalSky(stops: stops, luminance: illumination, accent: model.accent.color,
-                          twilight: (-7.8...8.5).contains(sun), phase: phase)
+        let twilight = (-7.8...8.5).contains(sun)
+
+        let sunNormY = max(0.12, min(0.76, 0.74 - max(0, sun) / 72.0 * 0.58))
+        let sunAnchor = CGPoint(x: twilight ? 0.76 : 0.72, y: sunNormY)
+        let rainIntensity: Double = {
+            switch kind {
+            case .lightRain: return 0.42
+            case .heavyRain, .sleet: return 0.78
+            case .thunderstorm: return 0.95
+            default: return 0.0
+            }
+        }()
+        let snowIntensity: Double = (kind == .snow) ? 0.75 : (kind == .sleet ? 0.35 : 0.0)
+        let hazeIntensity: Double = (kind == .fogHaze) ? 0.75 : (kind == .windyDust ? 0.48 : 0.0)
+
+        return OpticalSky(
+            stops: stops,
+            luminance: illumination,
+            topLuminance: top,
+            bottomLuminance: bottom,
+            sunElevation: sun,
+            sunAnchor: sunAnchor,
+            cloudCover: model.cloud,
+            rainIntensity: rainIntensity,
+            snowIntensity: snowIntensity,
+            hazeIntensity: hazeIntensity,
+            isThunderstorm: kind == .thunderstorm,
+            accent: model.accent.color,
+            twilight: twilight,
+            phase: phase
+        )
     }
 
     private static func solarElevation(date: Date, city: City) -> Double {

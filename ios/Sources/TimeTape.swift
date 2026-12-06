@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The center index drives both the ruler and the interpolated sky. Only detents select weather.
+/// 1:1 Android-parity time tape: normalized interpolated bars, rain peak dots, orange "此刻" anchor, midnight day labels, drag + tap.
 struct TimeTape: View {
     let forecast: Forecast
     @Binding var selected: Date?
     @Binding var preview: Double?
     let feedback: Bool
+
+    @Environment(\.colorScheme) private var scheme
     @State private var start: Double?
     @GestureState private var dragging = false
 
@@ -22,66 +24,136 @@ struct TimeTape: View {
         GeometryReader { proxy in
             let pitch = max(38, proxy.size.width / 8.2)
             let position = preview ?? Double(selectedIndex)
+            let temps = forecast.hours.compactMap(\.temperature)
+            let minT = temps.min() ?? 10.0
+            let maxT = temps.max() ?? 25.0
+            let spanT = max(1.0, maxT - minT)
+            let orange = VernierPalette.signalOrange(for: scheme)
+            let activeDrag = dragging || start != nil
+
             Canvas { context, size in
                 guard !forecast.hours.isEmpty else { return }
-                let middle = size.width / 2
+                let middle = size.width * 0.5
                 let count = forecast.hours.count
-                let half = Double(size.width / pitch) * 0.55
+                let half = Double(size.width / pitch) * 0.58
                 let first = max(0, Int(floor((position - half) * 4)))
                 let last = min((count - 1) * 4, Int(ceil((position + half) * 4)))
                 guard first <= last else { return }
+
+                let barBottom: CGFloat = 44
+                let minBarH: CGFloat = 7
+                let maxBarH: CGFloat = 29
+
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = forecast.zone
+                let todayStart = cal.startOfDay(for: forecast.current.time)
+
                 for step in first...last {
-                    let index = Double(step) / 4
+                    let index = Double(step) / 4.0
                     let major = step.isMultiple(of: 4)
                     let x = middle + (index - position) * pitch
-                    let fade = max(0, min(1, (1 - abs(x - middle) / max(1, middle)) * 5))
-                    let temperature = forecast.hours[Int(index)].temperature ?? 16
-                    let bar = 16 + min(14, max(0, (temperature + 5) * 0.46))
+                    if x < -10 || x > size.width + 10 { continue }
+
+                    let fade = max(0, min(1, (1 - abs(x - middle) / max(1, middle)) * 4.5))
+                    let k = min(count - 1, max(0, Int(floor(index))))
+                    let kNext = min(count - 1, k + 1)
+                    let frac = index - Double(k)
+                    let t0 = forecast.hours[k].temperature ?? minT
+                    let t1 = forecast.hours[kNext].temperature ?? t0
+                    let interpT = t0 + (t1 - t0) * frac
+                    let norm = min(1, max(0, (interpT - minT) / spanT))
+                    let h = minBarH + maxBarH * CGFloat(norm)
+
+                    let slot = forecast.hours[k]
+                    let isMidnight = major && cal.component(.hour, from: slot.time) == 0
+                    let hasRain = major && (slot.rainChance ?? 0) >= 30
+
+                    let alpha = fade * (isMidnight ? 0.90 : hasRain ? 0.84 : major ? 0.56 : 0.34)
+                    let lineW: CGFloat = isMidnight ? 2.1 : (hasRain ? 1.9 : 1.35)
+
                     var path = Path()
-                    path.move(to: CGPoint(x: x, y: 40))
-                    path.addLine(to: CGPoint(x: x, y: max(2, 40 - bar - (major ? 5 : 0))))
-                    context.stroke(path, with: .color(.primary.opacity(fade * (major ? 0.76 : 0.42))),
-                                   style: StrokeStyle(lineWidth: major ? 1.6 : 1.1, lineCap: .round))
-                    if major && Int(index).isMultiple(of: 2) {
-                        let time = forecast.clock(forecast.hours[Int(index)].time)
-                        let label = Text(time).font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundColor(Color.primary.opacity(fade))
-                        context.draw(label, at: CGPoint(x: x, y: 55))
+                    path.move(to: CGPoint(x: x, y: barBottom))
+                    path.addLine(to: CGPoint(x: x, y: max(4, barBottom - h)))
+                    context.stroke(path, with: .color(.primary.opacity(alpha)),
+                                   style: StrokeStyle(lineWidth: lineW, lineCap: .round))
+
+                    // Peak rain probability dot (>= 30%)
+                    if hasRain {
+                        let dotY = max(2.5, barBottom - h - 4.5)
+                        let r: CGFloat = 2.0
+                        context.fill(Path(ellipseIn: CGRect(x: x - r, y: dotY - r, width: r * 2, height: r * 2)),
+                                     with: .color(.primary.opacity(fade * 0.90)))
+                    }
+
+                    // Signal orange "此刻" anchor triangle
+                    if major && k == nowIndex {
+                        var tri = Path()
+                        tri.move(to: CGPoint(x: x, y: barBottom + 2.5))
+                        tri.addLine(to: CGPoint(x: x - 3, y: barBottom + 7))
+                        tri.addLine(to: CGPoint(x: x + 3, y: barBottom + 7))
+                        tri.closeSubpath()
+                        context.fill(tri, with: .color(orange.opacity(fade * 0.92)))
+                    }
+
+                    // Time & midnight day labels
+                    if major && (isMidnight || cal.component(.hour, from: slot.time).isMultiple(of: 2)) {
+                        let dayDiff = cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: slot.time)).day ?? 0
+                        let text: String
+                        if isMidnight && dayDiff == 1 { text = "明日" }
+                        else if isMidnight && dayDiff >= 2 { text = "后日" }
+                        else { text = forecast.clock(slot.time) }
+                        let weight: Font.Weight = isMidnight ? .bold : .medium
+                        let label = Text(text).font(.system(size: 10.5, weight: weight, design: .monospaced))
+                            .foregroundColor(Color.primary.opacity(fade * (isMidnight ? 0.95 : 0.78)))
+                        context.draw(label, at: CGPoint(x: x, y: barBottom + 14))
                     }
                 }
-                let pin = CGRect(x: middle - 1.5, y: 3, width: 3, height: 38)
-                context.fill(Path(roundedRect: pin, cornerRadius: 1.5), with: .color(.accentColor))
+
+                // Center needle: .primary at rest, signal orange & thicker while dragging
+                let needleW: CGFloat = activeDrag ? 2.8 : 2.1
+                let pin = CGRect(x: middle - needleW * 0.5, y: 4, width: needleW, height: barBottom - 2)
+                context.fill(Path(roundedRect: pin, cornerRadius: needleW * 0.5),
+                             with: .color(activeDrag ? orange : .primary))
             }
             .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: 9)
-                .updating($dragging) { value, active, _ in
-                    if abs(value.translation.width) > abs(value.translation.height) * 1.3 { active = true }
-                }
-                .onChanged { value in
-                    guard !forecast.hours.isEmpty else { return }
-                    if start == nil {
-                        guard abs(value.translation.width) > abs(value.translation.height) * 1.3 else { return }
-                        start = Double(selectedIndex)
-                        if feedback { VernierHaptics.shared.prepare() }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 9)
+                    .updating($dragging) { value, active, _ in
+                        if abs(value.translation.width) > abs(value.translation.height) * 1.25 { active = true }
                     }
-                    guard let start else { return }
-                    let continuous = min(Double(forecast.hours.count - 1),
-                                         max(0, start - Double(value.translation.width / pitch)))
-                    preview = continuous
-                    let detent = selectedIndex
-                    if continuous > Double(detent) + 0.56 || continuous < Double(detent) - 0.56 {
-                        commit(Int(continuous.rounded()))
+                    .onChanged { value in
+                        guard !forecast.hours.isEmpty else { return }
+                        if start == nil {
+                            guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                            start = Double(selectedIndex)
+                            if feedback { VernierHaptics.shared.prepare() }
+                        }
+                        guard let start else { return }
+                        let continuous = min(Double(forecast.hours.count - 1),
+                                             max(0, start - Double(value.translation.width / pitch)))
+                        preview = continuous
+                        let detent = selectedIndex
+                        if continuous > Double(detent) + 0.56 || continuous < Double(detent) - 0.56 {
+                            commit(Int(continuous.rounded()))
+                        }
                     }
-                }
-                .onEnded { _ in
-                    if start != nil, let preview { commit(Int(preview.rounded())) }
-                    finish()
-                })
-            .onChange(of: dragging) { _, active in
-                if !active { finish() }
-            }
+                    .onEnded { _ in
+                        if start != nil, let preview { commit(Int(preview.rounded())) }
+                        finish()
+                    }
+            )
+            .simultaneousGesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        guard !forecast.hours.isEmpty, start == nil else { return }
+                        let delta = Double((value.location.x - proxy.size.width * 0.5) / pitch)
+                        let target = min(forecast.hours.count - 1, max(0, Int((position + delta).rounded())))
+                        commit(target)
+                    }
+            )
+            .onChange(of: dragging) { _, active in if !active { finish() } }
         }
-        .frame(height: 62)
+        .frame(height: 68)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("天气时间轴")
         .accessibilityValue(forecast.hours.value(at: selectedIndex).map { forecast.clock($0.time) } ?? "—")
