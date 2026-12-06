@@ -95,7 +95,7 @@ struct RadarPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, 8)
         .padding(.bottom, 20)
-        Group {
+        return Group {
             if shortWindow {
                 ScrollView { content }
             } else {
