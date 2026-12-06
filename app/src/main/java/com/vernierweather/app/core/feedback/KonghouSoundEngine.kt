@@ -37,6 +37,8 @@ private class Mulberry32(seed: Int) {
  * - Half-Hann C1 起止淡入淡出 + 窗加权去直流（0 DC Pop）
  * - 速度调制精密擒纵棘轮（角速度驱动 playbackRate 0.92..1.18 与动态增益）
  * - 新增 4 种情境声学微音：晨昏玻璃五度泛音 / 陶瓷雨滴上滑微鸣 / 低气压雷声脉冲 / 刷新完成机械复位音
+ * - 受静音与音量键约束：非 NORMAL 铃声模式（含勿扰）或系统流音量为 0 时不发声；
+ *   普通刻度节流约 30Hz 上限；release() 释放 SoundPool 杜绝声音泄漏。
  */
 class KonghouSoundEngine(private val context: Context) {
 
@@ -58,7 +60,7 @@ class KonghouSoundEngine(private val context: Context) {
     private var isReady = false
 
     suspend fun warmUp() = withContext(Dispatchers.IO) {
-        if (isReady) return@withContext
+        if (isReady || released) return@withContext
         runCatching {
             val dir = File(context.cacheDir, "konghou_sfx_v4").apply { mkdirs() }
             val tickFile = ensureWav(dir, "tick.wav") { synthesizeTickRatchet() }
@@ -89,8 +91,20 @@ class KonghouSoundEngine(private val context: Context) {
         }
     }
 
+    @Volatile
+    private var released = false
+
+    fun release() {
+        released = true
+        isReady = false
+        runCatching {
+            soundIds.clear()
+            soundPool.release()
+        }
+    }
+
     fun play(event: DialFeedbackEvent, appSoundEnabled: Boolean, velocity: Float = 0f) {
-        if (!isReady || !appSoundEnabled || event == DialFeedbackEvent.RELEASE_LOCK) return
+        if (released || !isReady || !appSoundEnabled || event == DialFeedbackEvent.RELEASE_LOCK) return
         val am = audioManager ?: return
         if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
         if (am.getStreamVolume(AudioManager.STREAM_SYSTEM) <= 0) return
@@ -98,8 +112,7 @@ class KonghouSoundEngine(private val context: Context) {
         val vNorm = (abs(velocity) / 14f).coerceIn(0f, 1f)
         val now = SystemClock.uptimeMillis()
         if (event == DialFeedbackEvent.TICK_NORMAL) {
-            val minGap = (25L - (vNorm * 7f).toLong()).coerceAtLeast(18L)
-            if (now - lastTickSoundMs < minGap) return
+            if (now - lastTickSoundMs < 33L) return
             lastTickSoundMs = now
         }
 

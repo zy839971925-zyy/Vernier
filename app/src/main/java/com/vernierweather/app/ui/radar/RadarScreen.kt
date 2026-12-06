@@ -134,7 +134,7 @@ fun RadarScreen(
                 viewModel.stopRadarPlayback()
                 viewModel.selectRadarFrame(idx)
             },
-            onFeedback = { ev -> viewModel.dispatchFeedback(ev, view) }
+            onFeedback = { ev, vel -> viewModel.dispatchFeedback(ev, view, vel) }
         )
     }
 

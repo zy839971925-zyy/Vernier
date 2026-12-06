@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class DialFeedbackEvent {
     TICK_NORMAL,
@@ -40,6 +41,8 @@ interface DialFeedbackDispatcher {
  * - 天文与气象触觉：晨昏日界线（QUICK_RISE+TICK）、雨滴双连微点、雷阵雨低频 THUD 闷震
  * - 系统交互触觉：下拉刷新吸附、刷新完成轻确认、切城/切模式清脆机械拨档
  * - API 31+ 原语组合 / API 29-30 预定义 / API 26-28 波形平滑降级，零崩溃
+ * - 遵守系统触觉总开关：全 API 级别都读 HAPTIC_FEEDBACK_ENABLED（API33 起不再绕过），
+ *   API33+ 另读强度键并缩放拨盘锚点双拍/普通刻度振幅；普通刻度节流约 30Hz 上限。
  */
 class KonghouHapticEngine(private val context: Context) {
 
@@ -90,17 +93,18 @@ class KonghouHapticEngine(private val context: Context) {
             event == DialFeedbackEvent.PULL_REFRESH_DONE
 
         if (now < anchorProtectedUntilMs) return
-        val minTickGap = if (speed >= 5f) 16L else 24L
+        val minTickGap = 33L
         if (event == DialFeedbackEvent.TICK_NORMAL && now - lastNormalTickMs < minTickGap) return
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            val sysEnabled = runCatching {
-                Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 1
-            }.getOrDefault(true)
-            if (!sysEnabled) return
-        }
+        // 系统触觉总开关：全 API 级别统一读取，API33+ 不再旁路。
+        val sysEnabled = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 1
+        }.getOrDefault(true)
+        if (!sysEnabled) return
+        val ampScale = systemIntensityScale()
+        if (ampScale <= 0f) return
 
-        val effect = buildEffect(event, speed)
+        val effect = buildEffect(event, speed, ampScale)
         val motor = vibrator?.takeIf { it.hasVibrator() }
         val played = effect != null && motor != null && runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -138,26 +142,34 @@ class KonghouHapticEngine(private val context: Context) {
         if (isMultiBeat) anchorProtectedUntilMs = now + 95L
     }
 
-    private fun buildEffect(event: DialFeedbackEvent, speed: Float): VibrationEffect? {
+    private fun systemIntensityScale(): Float {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return 1f
+        val intensity = runCatching {
+            Settings.System.getInt(context.contentResolver, "haptic_feedback_intensity", 100)
+        }.getOrDefault(100).coerceIn(0, 100)
+        return intensity / 100f
+    }
+
+    private fun buildEffect(event: DialFeedbackEvent, speed: Float, ampScale: Float = 1f): VibrationEffect? {
         if (event == DialFeedbackEvent.NOW_ANCHOR || event == DialFeedbackEvent.MIDNIGHT_CROSS) {
-            return buildDoubleBeat(event == DialFeedbackEvent.MIDNIGHT_CROSS)
+            return buildDoubleBeat(event == DialFeedbackEvent.MIDNIGHT_CROSS, ampScale)
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return when (event) {
             DialFeedbackEvent.TICK_NORMAL -> when {
                 // 速度感知棘轮：慢速沉稳 LOW_TICK，高速轻脆 TICK
                 speed < 5f && supportsLowTick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                    val amp = (0.46f - speed * 0.03f).coerceIn(0.26f, 0.48f)
+                    val amp = (0.46f - speed * 0.03f).coerceIn(0.26f, 0.48f) * ampScale
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, amp)
                         .compose()
                 }
                 supportsTick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                    val amp = if (speed >= 5f) {
+                    val amp = (if (speed >= 5f) {
                         (0.28f - (speed - 5f) * 0.006f).coerceIn(0.14f, 0.28f)
                     } else {
                         0.36f
-                    }
+                    }) * ampScale
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, amp)
                         .compose()
@@ -272,18 +284,19 @@ class KonghouHapticEngine(private val context: Context) {
             VibrationEffect.createWaveform(timings, -1)
         }
 
-    private fun buildDoubleBeat(midnight: Boolean): VibrationEffect {
+    private fun buildDoubleBeat(midnight: Boolean, ampScale: Float = 1f): VibrationEffect {
         val gap = if (midnight) 34 else 26
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && supportsTick && supportsClick) {
             return VibrationEffect.startComposition()
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, if (midnight) 0.64f else 0.42f)
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, if (midnight) 0.44f else 0.72f, gap)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (if (midnight) 0.64f else 0.42f) * ampScale)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, (if (midnight) 0.44f else 0.72f) * ampScale, gap)
                 .compose()
         }
         val timings = longArrayOf(0, 12, gap.toLong(), 16)
+        val base = if (midnight) intArrayOf(0, 154, 0, 94) else intArrayOf(0, 85, 0, 165)
         return buildWaveformFallback(
             timings,
-            if (midnight) intArrayOf(0, 154, 0, 94) else intArrayOf(0, 85, 0, 165)
+            IntArray(base.size) { i -> (base[i] * ampScale).roundToInt() }
         )
     }
 }

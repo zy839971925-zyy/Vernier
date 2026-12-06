@@ -191,7 +191,7 @@ fun NowScreen(
             nowAnchorIndex = { bundle.nowSlotIndex },
             dayOffsetOf = { idx -> slots.getOrNull(idx)?.dayOffset ?: 0 },
             onDetentCommit = { idx, dir -> viewModel.onSlotSelected(idx, dir) },
-            onFeedback = { ev -> viewModel.dispatchFeedback(ev, view) },
+            onFeedback = { ev, vel -> viewModel.dispatchFeedback(ev, view, vel) },
             initialIndex = selectedIdx
         )
     }

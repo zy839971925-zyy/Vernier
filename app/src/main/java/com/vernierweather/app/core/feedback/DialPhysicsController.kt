@@ -10,6 +10,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -18,6 +19,9 @@ import kotlin.math.roundToInt
  * - 迟滞防抖：±0.44 施密特触发门限，杜绝整点中缝颤抖连击
  * - 真实有界多日轴：支持从今日跨午夜平滑进入明日，并在端点施加机械橡胶带阻尼（c = 0.32）
  * - 临界阻尼无过冲吸附：f(t) = 1 - (1 + (6.6 - v)t) * exp(-6.6t)，任意时刻可打断重接
+ * - 触觉/声音反馈带真实角速度：onFeedback 以格/秒携带 EMA 速度，引擎据此做快慢棘轮；
+ *   每 5° 微棘轮（1/3 格）补一次轻触，整点/午夜/此刻仍由 detent 主事件发出；
+ *   反馈节流上限约 30Hz，不叠音不卡帧。
  */
 @Stable
 class DialPhysicsController(
@@ -26,7 +30,7 @@ class DialPhysicsController(
     private val nowAnchorIndex: () -> Int,
     private val dayOffsetOf: (Int) -> Int,
     private val onDetentCommit: (index: Int, flowDir: Int) -> Unit,
-    private val onFeedback: (DialFeedbackEvent) -> Unit,
+    private val onFeedback: (DialFeedbackEvent, Float) -> Unit,
     initialIndex: Int = 0
 ) {
     var visualVal by mutableFloatStateOf(0f)
@@ -47,11 +51,17 @@ class DialPhysicsController(
     val hasActivePulse: Boolean
         get() = midnightPulse > 0f || nowAnchorPulse > 0f
 
+    /** 最近一次拖动 EMA 角速度（格/秒）；反馈回调携带的即此值。 */
+    val currentVelocity: Float
+        get() = velocity
+
     private var velocity = 0f
     private var lastStrokeNanos = 0L
     private var lastDayOffset = 0
     private var hitBoundaryOnce = false
     private var animationRevision = 0
+    private var lastMicroIndex = 0
+    private var lastMicroFeedbackNanos = 0L
 
     init {
         syncTo(initialIndex)
@@ -70,6 +80,8 @@ class DialPhysicsController(
         detent = clamped
         lastDayOffset = dayOffsetOf(clamped)
         hitBoundaryOnce = false
+        lastMicroIndex = microIndexOf(visualVal)
+        lastMicroFeedbackNanos = 0L
     }
 
     fun beginPress(): Int {
@@ -78,7 +90,9 @@ class DialPhysicsController(
         velocity = 0f
         lastStrokeNanos = 0L
         hitBoundaryOnce = false
-        onFeedback(DialFeedbackEvent.PRESS_DOWN)
+        lastMicroIndex = microIndexOf(visualVal)
+        lastMicroFeedbackNanos = 0L
+        onFeedback(DialFeedbackEvent.PRESS_DOWN, 0f)
         return animationRevision
     }
 
@@ -95,7 +109,7 @@ class DialPhysicsController(
             rawValue < minF -> {
                 if (!hitBoundaryOnce) {
                     hitBoundaryOnce = true
-                    onFeedback(DialFeedbackEvent.BOUNDARY_STOP)
+                    onFeedback(DialFeedbackEvent.BOUNDARY_STOP, velocity)
                 }
                 val over = minF - rawValue
                 minF - (1f - 1f / (over * 0.32f / 0.45f + 1f)) * 0.45f
@@ -103,7 +117,7 @@ class DialPhysicsController(
             rawValue > maxF -> {
                 if (!hitBoundaryOnce) {
                     hitBoundaryOnce = true
-                    onFeedback(DialFeedbackEvent.BOUNDARY_STOP)
+                    onFeedback(DialFeedbackEvent.BOUNDARY_STOP, velocity)
                 }
                 val over = rawValue - maxF
                 maxF + (1f - 1f / (over * 0.32f / 0.45f + 1f)) * 0.45f
@@ -121,10 +135,24 @@ class DialPhysicsController(
         }
         lastStrokeNanos = nowNanos
         visualVal = bounded
-        commitDetentWithHysteresis(bounded, force = false)
+        val detentChanged = commitDetentWithHysteresis(bounded, force = false)
+        // 5° 微棘轮：每过 1/3 格补一次轻触；整点/午夜/此刻由 detent 主事件发，不重复。
+        val micro = microIndexOf(bounded)
+        val crossedMicro = micro != lastMicroIndex
+        lastMicroIndex = micro
+        if (crossedMicro && !detentChanged) {
+            val gapOk = lastMicroFeedbackNanos == 0L ||
+                nowNanos - lastMicroFeedbackNanos >= DIAL_FEEDBACK_MIN_GAP_NS
+            if (gapOk) {
+                lastMicroFeedbackNanos = nowNanos
+                onFeedback(DialFeedbackEvent.TICK_NORMAL, velocity)
+            }
+        }
     }
 
-    private fun commitDetentWithHysteresis(v: Float, force: Boolean) {
+    private fun microIndexOf(v: Float): Int = floor(v / DIAL_MICRO_DETENT_STEP).toInt()
+
+    private fun commitDetentWithHysteresis(v: Float, force: Boolean): Boolean {
         val clampedForRound = v.coerceIn(minIndex().toFloat(), maxIndex().toFloat())
         var candidate = clampedForRound.roundToInt()
         if (!force) {
@@ -132,13 +160,14 @@ class DialPhysicsController(
             else if (candidate < detent && clampedForRound > candidate + 0.44f) candidate++
         }
         candidate = candidate.coerceIn(minIndex(), maxIndex())
-        if (candidate == detent) return
+        if (candidate == detent) return false
 
         val dir = if (candidate > detent) 1 else -1
         detent = candidate
         onDetentCommit(candidate, dir)
 
         dispatchDetentFeedback(candidate)
+        return true
     }
 
     // 帧内连续位置与业务选中的小时分开更新。反馈跟随离散小时。
@@ -149,14 +178,14 @@ class DialPhysicsController(
         when {
             candidate == nowAnchorIndex() -> {
                 nowAnchorPulse = 1f
-                onFeedback(DialFeedbackEvent.NOW_ANCHOR)
+                onFeedback(DialFeedbackEvent.NOW_ANCHOR, velocity)
             }
             crossedMidnight -> {
                 midnightPulse = 1f
-                onFeedback(DialFeedbackEvent.MIDNIGHT_CROSS)
+                onFeedback(DialFeedbackEvent.MIDNIGHT_CROSS, velocity)
             }
             else -> {
-                onFeedback(DialFeedbackEvent.TICK_NORMAL)
+                onFeedback(DialFeedbackEvent.TICK_NORMAL, velocity)
             }
         }
     }
@@ -185,7 +214,7 @@ class DialPhysicsController(
         val dist = abs(to - from)
         if (!motionEnabled || dist <= 0.002f) {
             visualVal = to
-            if (carryReleaseVelocity) onFeedback(DialFeedbackEvent.RELEASE_LOCK)
+            if (carryReleaseVelocity) onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             return
         }
 
@@ -212,7 +241,7 @@ class DialPhysicsController(
                 if (t >= 1f) break
             }
             if (carryReleaseVelocity) {
-                onFeedback(DialFeedbackEvent.RELEASE_LOCK)
+                onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             }
         } catch (e: CancellationException) {
             // 新触摸随时无缝打断，保留当前屏上视觉角度
@@ -233,6 +262,9 @@ class DialPhysicsController(
         }
     }
 }
+
+internal const val DIAL_MICRO_DETENT_STEP = 1f / 3f
+internal const val DIAL_FEEDBACK_MIN_GAP_NS = 33_000_000L
 
 fun shortestDelta(delta: Float, period: Float): Float {
     val wrapped = ((delta + period * 0.5f) % period + period) % period

@@ -220,7 +220,7 @@ class WeatherViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
+        soundEngine.release()
         networkCallback?.let { cb ->
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             runCatching { cm?.unregisterNetworkCallback(cb) }

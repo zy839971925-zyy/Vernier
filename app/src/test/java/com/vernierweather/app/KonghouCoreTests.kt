@@ -43,7 +43,7 @@ class KonghouCoreTests {
             nowAnchorIndex = { 6 },
             dayOffsetOf = { idx -> if (idx >= 24) 1 else 0 },
             onDetentCommit = { _, _ -> },
-            onFeedback = { events.add(it) }
+            onFeedback = { ev, _ -> events.add(ev) }
         )
         controller.syncTo(23)
         controller.beginPress()
