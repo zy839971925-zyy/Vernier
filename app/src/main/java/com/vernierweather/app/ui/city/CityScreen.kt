@@ -97,8 +97,7 @@ fun CityScreen(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, colors.hairline, RoundedCornerShape(10.dp))
+                    .border(0.5.dp, colors.hairline)
                     .instrumentClickable(motion, enabled = !state.isLocating, onClick = onRequestLocate)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
@@ -113,12 +112,11 @@ fun CityScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        // 图 2 口径：搜索框去圆角卡，0.5dp 方角描边、无填充
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.stripWell)
-                .border(0.5.dp, searchBorder, RoundedCornerShape(12.dp))
+                .border(0.5.dp, searchBorder)
                 .height(44.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -255,8 +253,7 @@ private fun SearchResultRow(
         }
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, colors.hairline, RoundedCornerShape(8.dp))
+                .border(0.5.dp, colors.hairline)
                 .instrumentClickable(motion, enabled = !isSaved, onClick = onSave)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
@@ -300,7 +297,6 @@ private fun SavedCityHairlineRow(
                 modifier = Modifier
                     .width(2.5.dp)
                     .height(30.dp)
-                    .clip(RoundedCornerShape(2.dp))
                     .graphicsLayer {
                         alpha = selection.value
                         scaleY = 0.6f + 0.4f * selection.value
@@ -324,8 +320,7 @@ private fun SavedCityHairlineRow(
                     if (city.isCurrentLocation) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .border(0.75.dp, colors.hairline, RoundedCornerShape(4.dp))
+                                .border(0.5.dp, colors.hairline)
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         ) {
                             Text(
@@ -363,7 +358,6 @@ private fun SavedCityHairlineRow(
                     fontSize = 16.sp,
                     color = colors.sub.copy(alpha = 0.72f),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
                         .instrumentClickable(motion, onClick = onRemove)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )

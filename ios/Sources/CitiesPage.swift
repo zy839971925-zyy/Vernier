@@ -18,11 +18,6 @@ struct CitiesPage: View {
     private var key: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let cols = Array(
-            repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
-            count: metrics.cityGridColumnsCount
-        )
-
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top) {
@@ -65,16 +60,20 @@ struct CitiesPage: View {
                         .accessibilityLabel("清除搜索")
                     }
                 }
-                .weatherPanel(cornerRadius: 18)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .overlay(RoundedRectangle(cornerRadius: 0).strokeBorder(Color.primary.opacity(0.35), lineWidth: 0.5))
                 .frame(maxWidth: metrics.usesSplitColumns ? 560 : .infinity)
 
                 if key.count < 2 {
                     if !key.isEmpty {
                         Text("请输入至少两个字符").font(.footnote).foregroundStyle(.primary.opacity(0.68))
                     }
-                    LazyVGrid(columns: cols, spacing: 14) {
+                    // 图 2 口径：扁平仪表表——行间 0.5pt 发丝线，无圆角卡（与 Android 发丝行一致）
+                    LazyVStack(spacing: 0) {
                         ForEach(store.saved) { city in
                             savedCityCard(city)
+                            CitiesInstrumentRule()
                         }
                     }
                 } else if searching {
@@ -89,6 +88,7 @@ struct CitiesPage: View {
                     LazyVStack(spacing: 10) {
                         ForEach(results) { city in
                             searchResultRow(city)
+                            CitiesInstrumentRule()
                         }
                     }
                     .frame(maxWidth: metrics.usesSplitColumns ? 680 : .infinity)
@@ -111,7 +111,7 @@ struct CitiesPage: View {
         let orange = VernierPalette.signalOrange(for: scheme)
 
         return HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 2)
+            Rectangle()
                 .fill(active ? orange : Color.clear)
                 .frame(width: 3, height: 42)
 
@@ -125,7 +125,8 @@ struct CitiesPage: View {
                                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.12), in: Capsule())
+                                    .background(Color.primary.opacity(0.12))
+                                    .overlay(RoundedRectangle(cornerRadius: 0).strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
                             }
                         }
                         if !city.detail.isEmpty {
@@ -139,7 +140,7 @@ struct CitiesPage: View {
                     if let summary {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(temperature(summary.tempC, unit: units))
-                                .font(.title2.monospacedDigit().weight(.bold))
+                                .font(.custom("KonghouMatrix-Bold", fixedSize: 25))
                             HStack(spacing: 4) {
                                 let kind = WeatherKind(wmo: summary.weatherCode, day: summary.isDay)
                                 Text(kind.label)
@@ -147,6 +148,7 @@ struct CitiesPage: View {
                             }
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.primary.opacity(0.68))
+                            CitiesTickStrip()
                         }
                     }
                 }
@@ -165,7 +167,7 @@ struct CitiesPage: View {
                 .accessibilityLabel("移除\(city.name)")
             }
         }
-        .weatherPanel(cornerRadius: 20)
+        .padding(.vertical, 14)
     }
 
     private func searchResultRow(_ city: City) -> some View {
@@ -195,12 +197,13 @@ struct CitiesPage: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.primary.opacity(saved ? 0.08 : 0.14), in: Capsule())
+                    .background(Color.primary.opacity(saved ? 0.08 : 0.14))
+                    .overlay(RoundedRectangle(cornerRadius: 0).strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .hoverEffect(.lift)
         }
-        .weatherPanel(cornerRadius: 18)
+        .padding(.vertical, 13)
     }
 
     private func choose(_ city: City) {
@@ -225,5 +228,28 @@ struct CitiesPage: View {
             searching = false
             searchFailed = true
         }
+    }
+}
+
+
+// MARK: - 图 2 仪表语言：行间发丝线与刻度条（城市页内私有）
+private struct CitiesInstrumentRule: View {
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(0.22)).frame(height: 0.5)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct CitiesTickStrip: View {
+    private static let heights: [CGFloat] = [4, 7, 10, 13, 10, 7, 4, 7, 10, 13, 7, 4]
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(0..<Self.heights.count, id: \.self) { i in
+                Rectangle()
+                    .fill(Color.primary.opacity(i % 3 == 0 ? 0.55 : 0.3))
+                    .frame(width: 1.5, height: Self.heights[i])
+            }
+        }
+        .frame(height: 13, alignment: .bottom)
     }
 }

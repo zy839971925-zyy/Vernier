@@ -68,6 +68,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -276,8 +278,7 @@ fun RadarScreen(
                     Box(
                         modifier = Modifier
                             .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, colors.hairline, RoundedCornerShape(8.dp))
+                            .border(0.5.dp, colors.hairline)
                             .instrumentClickable(motion) { viewModel.refreshRadar() }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
@@ -288,11 +289,19 @@ fun RadarScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            val radarConfiguration = LocalConfiguration.current
+            val radarIsLandscape = radarConfiguration.orientation == Configuration.ORIENTATION_LANDSCAPE
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                val safeDialSize = min(maxWidth - 16.dp, 296.dp)
+                // 雷达仪表放大：竖屏全宽（上限 420dp）、宽屏/平板全宽（上限 560dp）、横屏占横向 0.46（上限 560dp）。
+                // 尺寸仅随窗口宽连续变化，不另设断点，避免台前调度/分屏 resize 时跳变。
+                val safeDialSize = when {
+                    radarIsLandscape -> min(maxWidth * 0.46f, 560.dp)
+                    maxWidth > 600.dp -> min(maxWidth - 16.dp, 560.dp)
+                    else -> min(maxWidth - 16.dp, 420.dp)
+                }
                 KonghouDial(
                     controller = dialController,
                     periodSteps = 12f,
@@ -358,10 +367,8 @@ fun RadarScreen(
                 Row(
                     modifier = Modifier
                         .selectableGroup()
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
-                        .background(colors.stripWell)
-                        .padding(3.dp)
+                        .border(0.5.dp, colors.hairline)
+                        .padding(4.dp)
                 ) {
                     SegmentButton(
                         text = "此刻",
@@ -379,14 +386,14 @@ fun RadarScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             // 精密仪器级触控波形时间轴（带「此刻」分隔锚点与 120fps 锁相游标针）
+            // 图 2 口径：去圆角卡，上下 0.5dp 发丝线裸露仪表
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.stripWell)
-                    .border(0.5.dp, colors.hairline, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(vertical = 12.dp)
             ) {
+                Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -415,8 +422,7 @@ fun RadarScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.ink.copy(alpha = 0.09f))
+                            .border(0.5.dp, colors.hairline)
                             .instrumentClickable(motion) { viewModel.toggleRadarPlayback(view) }
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
@@ -490,12 +496,21 @@ fun RadarScreen(
                             style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = colors.sub)
                         )
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            // 覆盖半径 / 峰值强度 / 最强方位：图 2 口径三列裸露仪表（发丝线分隔 + 刻度条）
+            RadarInstrumentMetrics(currentFrame = currentFrame)
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             // 4 阶雨量图例（暴雨方点内嵌博朗信号橙核，与雷达盘 1:1 严格一致）
+            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -503,6 +518,9 @@ fun RadarScreen(
             ) {
                 val labels = listOf("小雨", "中雨", "大雨", "暴雨")
                 labels.forEachIndexed { idx, label ->
+                    if (idx > 0) {
+                        Box(modifier = Modifier.width(0.5.dp).height(18.dp).background(colors.hairline))
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -680,15 +698,120 @@ private fun SegmentButton(
         modifier = Modifier
             .selectable(selected, interaction, null, role = Role.Tab, onClick = onClick)
             .instrumentPressScale(interaction, enabled = motion)
-            .clip(RoundedCornerShape(9.dp))
             .drawBehind { drawRect(fill.value) }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) colors.ink else colors.sub
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) colors.ink else colors.sub
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Box(
+                modifier = Modifier
+                    .width(16.dp)
+                    .height(2.dp)
+                    .background(if (selected) colors.signalAccent else colors.ink.copy(alpha = 0f))
+            )
+        }
     }
+}
+
+
+// MARK: - 图 2 口径三列裸露仪表（覆盖半径 / 峰值强度 / 最强方位；阈值与 iOS RadarSummaryEngine 对齐）
+@Composable
+private fun RadarInstrumentMetrics(currentFrame: RadarFrameSample?) {
+    val colors = KonghouTheme.colors
+    val metrics = remember(currentFrame) { radarFrameMetrics(currentFrame) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            RadarMetricColumn(title = "覆盖半径", value = metrics.radiusText, modifier = Modifier.weight(1f))
+            Box(modifier = Modifier.width(0.5.dp).height(46.dp).background(colors.hairline))
+            Spacer(modifier = Modifier.width(12.dp))
+            RadarMetricColumn(title = "峰值强度", value = metrics.tierText, modifier = Modifier.weight(1f))
+            Box(modifier = Modifier.width(0.5.dp).height(46.dp).background(colors.hairline))
+            Spacer(modifier = Modifier.width(12.dp))
+            RadarMetricColumn(title = "最强方位", value = metrics.directionText, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun RadarMetricColumn(title: String, value: String, modifier: Modifier = Modifier) {
+    val colors = KonghouTheme.colors
+    val tickHeights = remember { listOf(4f, 7f, 10f, 13f, 10f, 7f, 4f, 7f, 10f, 13f, 7f, 4f) }
+    Column(modifier = modifier) {
+        Text(text = title, fontSize = 11.sp, color = colors.sub)
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = value,
+            style = KonghouTheme.typography.sensorValueStyle.copy(fontSize = 20.sp, color = colors.ink),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(5.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+            tickHeights.forEachIndexed { i, h ->
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .height(h.dp)
+                        .background(colors.ink.copy(alpha = if (i % 3 == 0) 0.5f else 0.28f))
+                )
+            }
+        }
+    }
+}
+
+private data class RadarMetricValues(val radiusText: String, val tierText: String, val directionText: String)
+
+private fun radarFrameMetrics(frame: RadarFrameSample?): RadarMetricValues {
+    if (frame == null) return RadarMetricValues("—", "—", "—")
+    val radiusText = "${frame.maxRadiusKm.roundToInt()} km"
+    val grid = frame.intensities
+    if (grid.size < 900) return RadarMetricValues(radiusText, "—", "—")
+    var peak = 0f
+    var sumW = 0.0
+    var sumU = 0.0
+    var sumV = 0.0
+    for (gy in 0 until 30) {
+        val v = (gy + 0.5f - 15f) / 15f
+        for (gx in 0 until 30) {
+            val u = (gx + 0.5f - 15f) / 15f
+            if (hypot(u, v) > 0.98f) continue
+            val value = grid[gy * 30 + gx]
+            if (value < 0.11f) continue
+            if (value > peak) peak = value
+            val w = value * value
+            sumW += w
+            sumU += u * w
+            sumV += v * w
+        }
+    }
+    val tierText = when {
+        peak < 0.11f -> "无回波"
+        peak < 0.30f -> "小雨"
+        peak < 0.52f -> "中雨"
+        peak < 0.72f -> "大雨"
+        else -> "暴雨"
+    }
+    if (sumW <= 0.0) return RadarMetricValues(radiusText, tierText, "晴空")
+    val cx = sumU / sumW
+    val cy = sumV / sumW
+    val distKm = hypot(cx, cy) * frame.maxRadiusKm
+    val directionText = if (distKm <= 14.0) {
+        "城区上空"
+    } else {
+        val bearing = ((atan2(cx, -cy) * 180.0 / PI) + 360.0) % 360.0
+        val sectors = listOf("正北", "东北", "正东", "东南", "正南", "西南", "正西", "西北")
+        val sector = (((bearing + 22.5) % 360.0) / 45.0).toInt() % 8
+        val steppedKm = maxOf(5, ((distKm / 5.0).roundToInt() * 5))
+        "${sectors[sector]} ${steppedKm}km"
+    }
+    return RadarMetricValues(radiusText, tierText, directionText)
 }

@@ -68,15 +68,19 @@ struct RadarPage: View {
         // Short windows (landscape phone / short iPad split): shrink the dial
         // and let content scroll instead of clipping.
         let shortWindow = metrics.size.height < 550
-        let dialSize = min(metrics.size.height - (shortWindow ? 150 : 190), metrics.size.width * 0.44, 440)
-        let fittedDialSize = shortWindow ? min(dialSize, 240) : dialSize
+        // 横屏仪表占横向主宽（iPad 横屏雷达显著放大）：宽度预算取窗口宽 0.52、上限 620；
+        // 短高窗仍受高度预算与 260 上限约束。宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
+        let dialSize = min(metrics.size.height - (shortWindow ? 150 : 190), metrics.size.width * 0.52, 620)
+        let fittedDialSize = shortWindow ? min(dialSize, 260) : dialSize
+        let rightDeckTarget = min(metrics.rightDeckWidth, 520,
+                                  max(320, metrics.size.width - fittedDialSize - metrics.horizontalPadding * 2 - 34))
         let content = VStack(alignment: .leading, spacing: 18) {
             radarHeader
             Spacer(minLength: 0)
             HStack(alignment: .center, spacing: 34) {
                 VStack(spacing: 16) {
                     radarDial(pos: pos)
-                        .frame(width: min(metrics.leftCockpitWidth - 72, fittedDialSize, 520), height: min(metrics.leftCockpitWidth - 72, fittedDialSize, 520))
+                        .frame(width: fittedDialSize, height: fittedDialSize)
                     summaryPill
                 }
                 .frame(maxWidth: .infinity)
@@ -86,7 +90,7 @@ struct RadarPage: View {
                     waveformCard(pos: pos)
                     metricsAndLegendCard
                 }
-                .frame(width: min(metrics.rightDeckWidth, 520))
+                .frame(width: rightDeckTarget)
             }
             Spacer(minLength: 0)
         }
@@ -111,7 +115,7 @@ struct RadarPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 radarHeader
                 radarDial(pos: pos)
-                    .frame(maxWidth: min(metrics.size.width - 40, 316))
+                    .frame(maxWidth: min(metrics.size.width - metrics.horizontalPadding * 2, 560))
                     .frame(maxWidth: .infinity)
                 summaryPill.frame(maxWidth: .infinity)
                 clockAndModeRow
@@ -208,15 +212,20 @@ struct RadarPage: View {
         }
     }
 
+    // 图 2 口径：裸露研判行，上下 0.5pt 发丝线，无胶囊填充
     private var summaryPill: some View {
-        Text(summaryText)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary.opacity(0.88))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.07), in: Capsule())
+        VStack(spacing: 0) {
+            RadarInstrumentRule()
+            Text(summaryText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary.opacity(0.88))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .center)
+            RadarInstrumentRule()
+        }
     }
 
     private var clockAndModeRow: some View {
@@ -244,8 +253,7 @@ struct RadarPage: View {
                 }
             }
             .padding(4)
-            .background(Color.primary.opacity(0.09), in: Capsule())
-            .overlay(Capsule().strokeBorder(orange.opacity(0.18), lineWidth: 0.6))
+            .overlay(RoundedRectangle(cornerRadius: 0).strokeBorder(orange.opacity(0.35), lineWidth: 0.5))
         }
     }
 
@@ -256,7 +264,12 @@ struct RadarPage: View {
                 .foregroundStyle(.primary.opacity(active ? 1.0 : 0.68))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(active ? Color.primary.opacity(0.14) : Color.clear, in: Capsule())
+                .background(active ? Color.primary.opacity(0.14) : Color.clear)
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 16, height: 2)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -286,7 +299,7 @@ struct RadarPage: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.primary.opacity(0.10), in: Capsule())
+                    .overlay(RoundedRectangle(cornerRadius: 0).strokeBorder(Color.primary.opacity(0.35), lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
                 .disabled(frames.count < 2)
@@ -321,46 +334,68 @@ struct RadarPage: View {
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.primary.opacity(0.68))
         }
-        .weatherPanel()
+        // 图 2 口径：波形轴去圆角卡，上下 0.5pt 发丝线裸露仪表
+        .padding(.top, 14)
+        .overlay(alignment: .top) { RadarInstrumentRule() }
+        .overlay(alignment: .bottom) { RadarInstrumentRule() }
     }
 
+    // 图 2 口径：三列裸露仪表（发丝线竖分隔）+ 发丝线分割的图例行，去圆角卡
     private var metricsAndLegendCard: some View {
         let metricsInfo = currentFrame.map { RadarSummaryEngine.analyze(frame: $0) }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 radarMetric("覆盖半径", currentFrame.map { "\(Int($0.maxRadiusKm.rounded())) km" } ?? "—")
+                RadarInstrumentVRule()
                 radarMetric("峰值强度", metricsInfo?.tierLabel ?? "—")
+                RadarInstrumentVRule()
                 radarMetric("最强方位", metricsInfo?.hasEcho == true
                             ? (metricsInfo!.compassDirection == "城区" ? "城区上空" : "\(metricsInfo!.compassDirection) \(metricsInfo!.strongestDistanceKm)km")
                             : "晴空")
             }
-            Divider().opacity(0.25)
+            RadarInstrumentRule()
             legendRow
             Text("实况 · RainViewer · 推演 · Open-Meteo · 底图 · ArcGIS")
                 .font(.caption2)
                 .foregroundStyle(.primary.opacity(0.58))
         }
-        .weatherPanel()
+        .padding(.top, 14)
+        .overlay(alignment: .top) { RadarInstrumentRule() }
     }
 
     private func radarMetric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption2).foregroundStyle(.primary.opacity(0.65))
-            Text(value).font(.subheadline.monospacedDigit().weight(.semibold)).lineLimit(1)
+            Text(value)
+                .font(.custom("KonghouMatrix-Bold", fixedSize: 22))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            RadarTickStrip()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var legendRow: some View {
         let orange = VernierPalette.signalOrange(for: scheme)
-        return HStack {
-            legendItem("小雨", size: 5, opacity: 0.45, storm: false, orange: orange)
-            Spacer()
-            legendItem("中雨", size: 7, opacity: 0.72, storm: false, orange: orange)
-            Spacer()
-            legendItem("大雨", size: 9, opacity: 0.94, storm: false, orange: orange)
-            Spacer()
-            legendItem("暴雨", size: 9, opacity: 0.96, storm: true, orange: orange)
+        return VStack(spacing: 10) {
+            RadarInstrumentRule()
+            HStack {
+                legendItem("小雨", size: 5, opacity: 0.45, storm: false, orange: orange)
+                Spacer()
+                RadarInstrumentVRule(height: 20)
+                Spacer()
+                legendItem("中雨", size: 7, opacity: 0.72, storm: false, orange: orange)
+                Spacer()
+                RadarInstrumentVRule(height: 20)
+                Spacer()
+                legendItem("大雨", size: 9, opacity: 0.94, storm: false, orange: orange)
+                Spacer()
+                RadarInstrumentVRule(height: 20)
+                Spacer()
+                legendItem("暴雨", size: 9, opacity: 0.96, storm: true, orange: orange)
+            }
+            RadarInstrumentRule()
         }
     }
 
@@ -423,5 +458,36 @@ struct RadarPage: View {
 
     private func syncVisualPosToNow() {
         visualPos = Double(nowIndex)
+    }
+}
+
+
+// MARK: - 图 2 仪表语言：发丝线分割与刻度条（雷达页内私有，不触碰共享拨盘）
+private struct RadarInstrumentRule: View {
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(0.22)).frame(height: 0.5)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct RadarInstrumentVRule: View {
+    let height: CGFloat
+    init(height: CGFloat = 44) { self.height = height }
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(0.18)).frame(width: 0.5, height: height)
+    }
+}
+
+private struct RadarTickStrip: View {
+    private static let heights: [CGFloat] = [4, 7, 10, 13, 10, 7, 4, 7, 10, 13, 7, 4]
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(0..<Self.heights.count, id: \.self) { i in
+                Rectangle()
+                    .fill(Color.primary.opacity(i % 3 == 0 ? 0.55 : 0.3))
+                    .frame(width: 1.5, height: Self.heights[i])
+            }
+        }
+        .frame(height: 13, alignment: .bottom)
     }
 }
