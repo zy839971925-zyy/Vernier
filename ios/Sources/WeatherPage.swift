@@ -5,6 +5,7 @@ struct WeatherPage: View {
     let selectCities: () -> Void
     let openSettings: () -> Void
     let swipe: (Int) -> Void
+    var isActive: Bool = true
 
     @AppStorage("vernier.units") private var units = "c"
     @AppStorage("vernier.matrixType") private var matrixType = true
@@ -17,7 +18,7 @@ struct WeatherPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    private var animate: Bool { motion && !reduceMotion }
+    private var animate: Bool { isActive && motion && !reduceMotion }
     private var gap: CGFloat { metrics.usesSplitColumns ? 20 : 16 }
 
     var body: some View {

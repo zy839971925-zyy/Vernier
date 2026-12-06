@@ -92,23 +92,45 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     static func resolve(
         size: CGSize,
         hSizeClass: UserInterfaceSizeClass?,
-        dynamicType: DynamicTypeSize
+        dynamicType: DynamicTypeSize,
+        previousTier: VernierLayoutTier? = nil
     ) -> VernierLayoutMetrics {
         let width = max(0, size.width)
         let height = max(0, size.height)
         let isShortHeight = height > 0 && height < 700
 
         let tier: VernierLayoutTier
-        // Only a truly narrow window is compact. iPad wide windows with large
-        // Dynamic Type keep their expanded tier and scale text inside it.
-        if width < 560 {
-            tier = .compact
-        } else if width <= 880 {
-            tier = .medium
-        } else if width <= 1120 {
-            tier = .expandedStandard
+        // P1 hysteresis: enter compact <540 / exit >600; medium/standard <860/>900; standard/ultra <1100/>1140.
+        // Prevents tier flapping during Stage Manager animated resize.
+        if let prev = previousTier {
+            switch prev {
+            case .compact:
+                if width < 600 { tier = .compact }
+                else if width <= 880 { tier = .medium }
+                else if width <= 1120 { tier = .expandedStandard } else { tier = .expandedUltra }
+            case .medium:
+                if width < 540 { tier = .compact }
+                else if width <= 900 { tier = .medium }
+                else if width <= 1120 { tier = .expandedStandard } else { tier = .expandedUltra }
+            case .expandedStandard:
+                if width < 540 { tier = .compact }
+                else if width <= 860 { tier = .medium }
+                else if width <= 1140 { tier = .expandedStandard } else { tier = .expandedUltra }
+            case .expandedUltra:
+                if width < 540 { tier = .compact }
+                else if width <= 860 { tier = .medium }
+                else if width <= 1100 { tier = .expandedStandard } else { tier = .expandedUltra }
+            }
         } else {
-            tier = .expandedUltra
+            if width < 560 {
+                tier = .compact
+            } else if width <= 880 {
+                tier = .medium
+            } else if width <= 1120 {
+                tier = .expandedStandard
+            } else {
+                tier = .expandedUltra
+            }
         }
 
         return VernierLayoutMetrics(size: size, tier: tier, isShortHeight: isShortHeight)

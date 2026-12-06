@@ -16,7 +16,7 @@ struct RadarDotCanvas: View {
 
     var body: some View {
         let shouldSweep = animate && !reduceMotion && (isLoading || !hasActiveEcho())
-        TimelineView(.animation(minimumInterval: nil, paused: !shouldSweep)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldSweep)) { timeline in
             Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                 drawRadar(in: &context, size: size, date: timeline.date, isDark: colorScheme == .dark)
             }

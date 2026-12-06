@@ -434,11 +434,11 @@ fun NowScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
+                        .height(220.dp)
                         .background(
                             Brush.verticalGradient(
-                                0.0f to Color(0xFF0B1320).copy(alpha = 0.32f),
-                                0.48f to Color(0xFF0B1320).copy(alpha = 0.14f),
+                                0.0f to Color(0xFF0B1320).copy(alpha = 0.62f),
+                                0.48f to Color(0xFF0B1320).copy(alpha = 0.32f),
                                 1.0f to Color.Transparent
                             )
                         )
@@ -464,14 +464,14 @@ fun NowScreen(
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 ),
                 contentPadding = PaddingValues(
-                    start = 20.dp, end = 20.dp, top = 18.dp,
+                    start = 20.dp, end = 20.dp, top = 24.dp,
                     bottom = 22.dp + navigationContentClearance()
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item("overview") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // 1. 顶栏：可点击城市名 + 微过渡天气状态 + 40dp 精简三按钮
                 Row(
@@ -739,7 +739,7 @@ fun NowScreen(
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FactColumn("降水概率", "${activeSlot.precipProbPercent}%", Modifier.weight(1f))
-                            FactColumn("湿度", "${activeSlot.humidityPercent}%", Modifier.weight(1f))
+                            FactColumn("湿度", activeSlot.humidityPercent?.let { "$it%" } ?: "--", Modifier.weight(1f))
                             FactColumn("风况", windDisplay, Modifier.weight(1.25f))
                         }
                     }

@@ -1,5 +1,16 @@
 # 更新记录
 
+## 6.1.2（Android 6.1.2 + iOS 1.2.0 build 5）
+
+- 撤回 v6.1.1（Release 与 tag 已删，v6.1.0 不动），本版为十路 Ultra 复核后的完整修复版，main 双端同源：Android `app/`，iOS `ios/`。
+- iPad 台前调度压缩卡死（必修）：`onGeometryChange` 150ms 去抖 + 8pt 抖动忽略；`LayoutMetrics` 四档滞回（compact 进<540/出>600、medium <860/>900、standard/ultra <1100/>1140）；天幕 shader 固定 30Hz 上限、`proxy.size max(1,)` 防竖纹；天气页动画加 `isActive` 门控非当前页停跑；雷达点阵 30Hz；小窗宽<360 天幕静态帧。
+- Android 拨盘顶部掐断：顶部罩 180→220dp、alpha 0.32→0.62/0.14→0.32，顶内边距 18→24dp，滚动时不被弱罩透出平切。
+- 湿度：双端改为可空，删伪默认值 54/55（Android DTO/模型 `Int?`，UI 无数据显 `--`，湿热判断空值按 0）；iOS 原有 `nil → —` 保留。气象网格仍 9–11km，不宣称路级气象；路名显示保持零 key 逆地理链路。
+- Android 长按时间轴 M1：横锁支配比 1.4→2.0，斜向滑动垂直优先；M2/M3 既有修复保留。
+- iOS 城市搜索：最短 2 字→1 字，与 Android 对齐。
+- 发版口径：仅一个正式签名 release APK（versionCode 22，沿用新证书 21:5B…，需先卸载旧版覆盖）；IPA 为 unsigned 构建，仍需 Apple secrets 重签。
+
+
 ## 6.1.1（Android 6.1.1 + iOS 1.2.0 build 4）
 
 - Android 6.1.1（versionCode 21）与 iOS 1.2.0 build 4 同步修复，`main` 双端同源：Android 在 `app/`，iOS 在 `ios/`。

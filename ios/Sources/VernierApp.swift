@@ -70,6 +70,8 @@ struct VernierRoot: View {
     @State private var ambientReading: Reading?
     @State private var ambientSky: OpticalSky?
     @State private var viewportSize: CGSize = CGSize(width: 393, height: 852)  // safe first-frame size; onGeometryChange updates it
+    @State private var lastTier: VernierLayoutTier = .compact
+    @State private var geometryTask: Task<Void, Never>? = nil
     @State private var radarWarmupTask: Task<Void, Never>?
 
     @AppStorage("vernier.motion") private var motion = true
@@ -93,7 +95,8 @@ struct VernierRoot: View {
         VernierLayoutMetrics.resolve(
             size: viewportSize,
             hSizeClass: horizontalSizeClass,
-            dynamicType: dynamicTypeSize
+            dynamicType: dynamicTypeSize,
+            previousTier: lastTier
         )
     }
 
@@ -130,7 +133,7 @@ struct VernierRoot: View {
         ZStack {
             // Layer 1: Full-screen Metal physical sky backdrop
             if physicalSky, let sky = activeSky {
-                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil)
+                VernierSkyBackdrop(sky: sky, animate: animate && ambientMotion, paused: store.previewIndex != nil || viewportSize.width < 360)
             } else {
                 LinearGradient(
                     colors: [Color(uiColor: .systemBackground), Color(uiColor: .secondarySystemBackground)],
@@ -155,7 +158,8 @@ struct VernierRoot: View {
                     store: store,
                     selectCities: { select(.cities) },
                     openSettings: { settings = true },
-                    swipe: swipe
+                    swipe: swipe,
+                    isActive: router.selectedTab == .weather
                 )
                 .opacity(router.selectedTab == .weather ? 1 : 0)
                 .allowsHitTesting(router.selectedTab == .weather)
@@ -220,7 +224,16 @@ struct VernierRoot: View {
         .environment(\.layoutMetrics, layoutMetrics)
         .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-            if newSize.width > 0, newSize.height > 0 { viewportSize = newSize }
+            // P0 Stage Manager fix: debounce geometry storm, ignore jitter.
+            guard newSize.width > 0, newSize.height > 0,
+                  abs(newSize.width - viewportSize.width) > 8 || abs(newSize.height - viewportSize.height) > 8 else { return }
+            geometryTask?.cancel()
+            geometryTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                viewportSize = newSize
+                lastTier = layoutMetrics.tier
+            }
         }
         .sheet(isPresented: $settings) { VernierSettings().preferredColorScheme(chosenScheme) }
         .task(id: store.city) {

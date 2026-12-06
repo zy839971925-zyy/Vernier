@@ -212,7 +212,7 @@ struct CitiesPage: View {
     @MainActor private func search(for term: String) async {
         results = []
         searchFailed = false
-        searching = term.count >= 2
+        searching = term.count >= 1
         guard searching else { return }
         do {
             try await Task.sleep(for: .milliseconds(320))

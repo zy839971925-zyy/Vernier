@@ -6,9 +6,9 @@
 
 机械拨盘 · 点阵天气图案 · 随时间变化的天空
 
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.1">下载 v6.1.1</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.2">下载 v6.1.2</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.1/Vernier-6.1.1-release.apk">直接下载 Android 正式签名 APK</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.2/Vernier-6.1.2-release.apk">直接下载 Android 正式签名 APK</a>
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa">IPA（v6.1.0，unsigned，如需新版请用源码构建）</a>
 ·
@@ -58,9 +58,9 @@ Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时
 | **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
 | **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
 | **源码分支** | `main` | `main`（`ios/`） |
-| **安装包** | 本 Release：[Vernier-6.1.1-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.1/Vernier-6.1.1-release.apk)（正式签名，可安装；**必须先卸载旧版再装**，新证书与 v6.0.7 老证书不同无法覆盖）；上版 [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0) 含 debug + unsigned IPA（仅参考），更上版 [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | 本次未重复上传 IPA（unsigned），沿用 [v6.1.0 IPA](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa)；新版 IPA 需按下面「iOS 源码构建」补 secrets 重跑 workflow |
+| **安装包** | 本 Release：[Vernier-6.1.1-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.2/Vernier-6.1.2-release.apk)（正式签名，可安装；**必须先卸载旧版再装**，新证书与 v6.0.7 老证书不同无法覆盖）；上版 [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0) 含 debug + unsigned IPA（仅参考），更上版 [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | 本次未重复上传 IPA（unsigned），沿用 [v6.1.0 IPA](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa)；新版 IPA 需按下面「iOS 源码构建」补 secrets 重跑 workflow |
 | **签名状态** | **正式签名**（新证书 SHA-256 21:5B:CB:41…:3E:83，v2/v3 验签通过）；卸载旧版后可装 | **unsigned，不能直接真机安装** |
-| **Release 页** | [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.1) | [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.1)（代码已含 iPad/定位修复，IPA 未重复发布） |
+| **Release 页** | [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.2) | [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.2)（代码已含 iPad/定位修复，IPA 未重复发布） |
 
 **Android**：下载后用 Android 文件管理器打开 APK，按系统提示允许当前来源安装。安装前请先卸载已装的 Vernier 旧版（新证书无法覆盖旧证书）。安装后可手动搜索城市，也可使用系统定位。
 
@@ -153,6 +153,6 @@ GitHub Actions：`.github/workflows/build-ios.yml`（`main` / `ios` 分支），
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.1) &nbsp;|&nbsp; Android 正式签名 APK · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.1/Vernier-6.1.1-release.apk) &nbsp;|&nbsp; IPA（沿用 v6.1.0，unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa) &nbsp;|&nbsp; 老证书签名 APK · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.1.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.2) &nbsp;|&nbsp; Android 正式签名 APK · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.2/Vernier-6.1.2-release.apk) &nbsp;|&nbsp; IPA（沿用 v6.1.0，unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa) &nbsp;|&nbsp; 老证书签名 APK · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
 
 </div>

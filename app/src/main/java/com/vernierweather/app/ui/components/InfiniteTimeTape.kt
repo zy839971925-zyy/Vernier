@@ -339,7 +339,7 @@ fun MultiDayTimeTape(
                                     // (matches long-press timeline verdict): horizontal
                                     // must clearly dominate, otherwise vertical scroll
                                     // keeps priority on diagonal drags.
-                                    if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 1.4f) {
+                                    if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 2.0f) {
                                         lockedHorizontal = true
                                         snapJob?.cancel()
                                         pressRevision = controller.beginPress()

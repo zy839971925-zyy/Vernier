@@ -190,7 +190,7 @@ object WmoWeatherMapper {
         if (slot.tempC <= 12.0 && beaufort >= 4) {
             return "${windDirectionZh(slot.windDirDeg)}风 ${beaufort} 级，外出注意防风" to false
         }
-        if (slot.tempC >= 28.0 && slot.humidityPercent >= 70) {
+        if (slot.tempC >= 28.0 && (slot.humidityPercent ?: 0) >= 70) {
             return "湿热明显，外出注意防暑补水" to false
         }
         if (slot.uvIndex >= 7.0 && slot.isDay) return "紫外线较强，午间注意防晒" to false

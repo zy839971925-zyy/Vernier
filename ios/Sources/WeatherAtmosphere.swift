@@ -15,7 +15,7 @@ struct VernierSkyBackdrop: View {
     }
 
     private var interval: Double? {
-        isLowPower ? (1.0 / 30.0) : nil
+        1.0 / 30.0  // P0: cap at 30Hz always; 120Hz FBM stripes on Stage Manager resize
     }
 
     var body: some View {
@@ -31,7 +31,7 @@ struct VernierSkyBackdrop: View {
                 .visualEffect { content, proxy in
                     content.colorEffect(
                         ShaderLibrary.vernierPhysicalSky(
-                            .float2(proxy.size),
+                            .float2(CGSize(width: max(1, proxy.size.width), height: max(1, proxy.size.height))),
                             .float(elapsed),
                             .float2(Float(sky.sunAnchor.x), Float(sky.sunAnchor.y)),
                             .float3(Float(sky.zenithRGB.r), Float(sky.zenithRGB.g), Float(sky.zenithRGB.b)),
@@ -72,7 +72,7 @@ struct WeatherAtmosphere: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: isLowPower ? (1.0 / 30.0) : nil, paused: isPaused)) { clock in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { clock in
             Canvas { context, size in
                 let kind = AtmosphericKind(reading)
                 let elapsed = animate && !reduceMotion ? (pauseDate ?? clock.date).timeIntervalSinceReferenceDate : 2.4

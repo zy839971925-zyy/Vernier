@@ -187,7 +187,7 @@ class WeatherRepository(
                 tempC = t,
                 apparentTempC = t - 1.0,
                 dewPointC = t - 6.5,
-                humidityPercent = if (wmo == 61) 76 else 54,
+                humidityPercent = if (wmo == 61) 76 else null,
                 precipProbPercent = if (wmo == 61) 68 else 12,
                 precipMm = if (wmo == 61) 1.4 else 0.0,
                 weatherCode = wmo,
