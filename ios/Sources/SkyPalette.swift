@@ -108,8 +108,9 @@ struct OpticalSky: Equatable {
     func gradient(toward next: Self, fraction: Double) -> LinearGradient {
         // Guard: never trap on a short/degenerate stop array.
         guard stops.count >= 6, next.stops.count >= 6 else {
-            let a = (stops.first ?? SkyRGB(0.29, 0.46, 0.64)).color
-            let b = (stops.last ?? a).color
+            let fallback = SkyRGB(0.29, 0.46, 0.64)
+            let a: Color = (stops.first ?? fallback).color
+            let b: Color = (stops.last ?? fallback).color
             return LinearGradient(colors: [a, b], startPoint: .top, endPoint: .bottom)
         }
         let locations = [0.0, 0.22, 0.46, 0.68, 0.86, 1.0]
