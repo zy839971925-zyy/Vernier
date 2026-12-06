@@ -205,7 +205,7 @@ struct VernierRoot: View {
             } else {
                 VStack(spacing: 0) {
                     Spacer()
-                    FloatingNavigation(selection: router.selectedTab, animate: animate, glass: glass,
+                    CompactSegmentedNav(selection: router.selectedTab, animate: animate, glass: glass,
                                        clear: glassLevel == "clear", feedback: feedback, onSelect: select)
                 }
             }
@@ -384,7 +384,7 @@ struct TopSegmentedGlassNav: View {
 
 // MARK: - Compact Full-Width Instrument Segment Bar (图2发丝线三段)
 
-struct FloatingNavigation: View {
+struct CompactSegmentedNav: View {
     let selection: VernierTab
     let animate: Bool
     let glass: Bool
