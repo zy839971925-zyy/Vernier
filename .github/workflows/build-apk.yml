@@ -10,6 +10,22 @@ permissions:
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# Signing (release distribution only):
+# Canonical secrets are VERNIER_*: VERNIER_KEYSTORE_BASE64 (base64 of the .jks/.keystore),
+# VERNIER_KEY_ALIAS, VERNIER_STORE_PASS, optional VERNIER_KEY_PASS.
+# KEYSTORE_FILE is kept as an alias for the keystore path/secret for compatibility:
+# if a maintainer uses KEYSTORE_FILE instead of VERNIER_KEYSTORE*, the step below still
+# honours VERNIER_KEY_ALIAS/VERNIER_STORE_PASS and treats the base64 secret under either
+# VERNIER_KEYSTORE_BASE64 or KEYSTORE_FILE_BASE64. The keystore is decoded only into
+# $RUNNER_TEMP and deleted afterwards; it is never committed (.gitignore excludes
+# *.jks/*.keystore). When secrets are absent, this job stays on the old unsigned-only
+# behaviour and merely warns, so existing CI does not break.
+env:
+  VERNIER_KEYSTORE_BASE64: ${{ secrets.VERNIER_KEYSTORE_BASE64 }}
+  KEYSTORE_FILE_BASE64: ${{ secrets.KEYSTORE_FILE_BASE64 }}
+  VERNIER_KEY_ALIAS: ${{ secrets.VERNIER_KEY_ALIAS }}
+  VERNIER_STORE_PASS: ${{ secrets.VERNIER_STORE_PASS }}
+  VERNIER_KEY_PASS: ${{ secrets.VERNIER_KEY_PASS }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,11 +45,45 @@ jobs:
           ls -la "$SDK_ROOT/cmdline-tools/latest/bin/" || ls -la "$SDK_ROOT/cmdline-tools/" || true
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      # This CI is intentionally unsigned-only: it never invokes scripts/sign-release.sh.
-      # The release-unsigned APK must be re-signed with the original keystore
-      # (VERNIER_KEYSTORE / VERNIER_KEY_ALIAS / VERNIER_STORE_PASS) before distribution.
+      # This CI's baseline is unsigned-only: it never invokes scripts/sign-release.sh
+      # unless the keystore secrets below are present. The release-unsigned APK must be
+      # re-signed with the original keystore before distribution.
       - name: Build and run unit tests
         run: ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
+      - name: Sign release APK when keystore secrets are present
+        id: sign
+        run: |
+          set -euo pipefail
+          # Accept either canonical or KEYSTORE_FILE-based secret naming.
+          KS_B64="${VERNIER_KEYSTORE_BASE64:-}"
+          if [ -z "$KS_B64" ] && [ -n "${KEYSTORE_FILE_BASE64:-}" ]; then
+            KS_B64="$KEYSTORE_FILE_BASE64"
+          fi
+          if [ -z "$KS_B64" ] || [ -z "${VERNIER_KEY_ALIAS:-}" ] || [ -z "${VERNIER_STORE_PASS:-}" ]; then
+            echo "::warning::Android signing secrets not fully configured (need VERNIER_KEYSTORE_BASE64-or-KEYSTORE_FILE_BASE64 + VERNIER_KEY_ALIAS + VERNIER_STORE_PASS). Keeping unsigned artifacts only; installable Release signing is skipped."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Decode keystore to a temp file that lives only on this runner; never commit it.
+          KS_PATH="$RUNNER_TEMP/vernier-release.jks"
+          echo "$KS_B64" | base64 -d > "$KS_PATH"
+          if [ ! -s "$KS_PATH" ]; then
+            echo "::error::Decoded keystore is empty. Check the base64 secret encoding."
+            rm -f "$KS_PATH"
+            exit 1
+          fi
+          export VERNIER_KEYSTORE="$KS_PATH"
+          export VERNIER_KEY_ALIAS="$VERNIER_KEY_ALIAS"
+          export VERNIER_STORE_PASS="$VERNIER_STORE_PASS"
+          export VERNIER_KEY_PASS="${VERNIER_KEY_PASS:-$VERNIER_STORE_PASS}"
+          echo "Signing release APK with key alias: $VERNIER_KEY_ALIAS"
+          bash scripts/sign-release.sh
+          # Verify immediately: fail loudly if the signature is invalid.
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release-signed.apk || exit 1
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          # Clean up the decoded keystore as soon as signing is done.
+          rm -f "$KS_PATH"
       - uses: actions/upload-artifact@v4
         with:
           name: vernier-debug-apk
@@ -43,4 +93,10 @@ jobs:
         with:
           name: vernier-release-apk
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: vernier-signed-release-apk
+          path: app/build/outputs/apk/release/app-release-signed.apk
           if-no-files-found: error

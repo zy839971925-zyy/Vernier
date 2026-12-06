@@ -1,6 +1,23 @@
 # 更新记录
 
-## 6.1.2（Android 6.1.2 + iOS 1.2.0 build 5）
+## 未发布（待发版，双端设计统一轮 — 版本号待本轮构建后确定）
+
+> 本节汇总 `main` 当前代码相对 v6.1.0 的修复与优化，尚未发布新 Release。v6.1.1 / v6.1.2 的 Release 已撤回，不再提供下载；请以本轮构建后维护者填入的版本号与链接为准。
+
+- **设计语言统一（对标图 2 扁平仪表语言）**：天气页上半区（图 1 的圆角卡片群）与下半区「环境传感」面板割裂，统一为图 2 的平面仪表语言——去掉大圆角嵌套卡与投影，改为无填充、发丝分隔、点阵数字与刻度尺；分区命名沿用图 2 词汇（`环境传感 · 实时传感`、`体感温度`、`紫外线`、`空气质量`、`海平面气压`、`能见度`、`露点温度`、`7 日预报`）。`天气详情`、`出行建议`、`24 小时逐时` 等模块只改容器与字号层级，业务顺序与阈值不变。
+- **拨盘触觉与声音**：拨盘转动跨刻度时给分档触觉与短音反馈（press/边界/此刻锚点/午夜/普通刻度分级），尊重系统触觉与静音开关；双端对齐触发阈值。
+- **湿度与海平面气压可见**：湿度在天气详情中展示，无数据时显示占位（`--` / `—`），不再用伪默认值 54/55 顶着空数据；海平面气压在天气详情与「环境传感」面板中可见（单位 `hPa`）。气象网格仍为 Open-Meteo 约 9–11 km 插值，不宣称路级气象。
+- **iPad 雷达放大**：iPad 横屏雷达圆盘去掉 280pt 死钳，按可用高度与左列宽度等比放大（11″ 横屏约 440pt），与右侧工具卡片形成约 44:47 平衡；短窗（Stage Manager / 键盘遮挡）仍保留滚动兜底，不裁切。
+- **Android 拨盘顶部修复**：顶部罩与安全余白加大（罩高 180→220dp、alpha 提升、顶内边距 18→24dp），拨盘不再贴状态栏边缘被矩形视口平切，滚动时不被弱罩透出平切。
+- **iPad 台前调度修复（必修）**：窗口尺寸变化加 150ms 去抖 + 8pt 抖动忽略，四档布局滞回（compact 进 <540/出 >600 等），天幕 shader 固定 30Hz 上限并防竖纹（`proxy.size max(1,)`），天气页动画加 `isActive` 门控非当前页停跑，雷达点阵 30Hz，小窗宽 <360 时天幕静态帧；压缩到小窗后翻转、展开回全屏均应恢复可用，不再卡死。
+- **路级精度说明（诚实口径）**：位置地名可精确到附近路段——Android 沿用系统 Geocoder + Nominatim + BigDataCloud 链路显示「区 · 路」，iOS 用 `CLGeocoder` 反查 `subLocality + thoroughfare` 并精定位（10m 级）；但天气数值本身仍来自 Open-Meteo 网格插值（约 9–11 km），App 不提供路级气象，界面只做地名级精确。
+- **发版口径（本轮目标）**：仅推一个可安装的**正式签名** release APK（新证书 `21:5B:CB:41…:3E:83`，与 v6.0.7 老证书不同，**必须先卸载旧版**，不发送 debug/unsigned 包）；iOS 仍构建 **unsigned IPA**（无 `_CodeSignature`），需用 Apple secrets 自签后真机安装；新版 Release 需经 CI、签名、`SHA256SUMS` 与远端重下校验后才填入 README。
+
+---
+
+## 6.1.2（Android 6.1.2 + iOS 1.2.0 build 5）【未发布，Release 已撤回】
+
+> 注：本节为十路 Ultra 复核后的修复底稿，Release 与 tag 已撤回（Latest 已回 v6.1.0），内容已并入上方「未发布」待发版汇总，请勿按本节版本号下载。
 
 - 撤回 v6.1.1（Release 与 tag 已删，v6.1.0 不动），本版为十路 Ultra 复核后的完整修复版，main 双端同源：Android `app/`，iOS `ios/`。
 - iPad 台前调度压缩卡死（必修）：`onGeometryChange` 150ms 去抖 + 8pt 抖动忽略；`LayoutMetrics` 四档滞回（compact 进<540/出>600、medium <860/>900、standard/ultra <1100/>1140）；天幕 shader 固定 30Hz 上限、`proxy.size max(1,)` 防竖纹；天气页动画加 `isActive` 门控非当前页停跑；雷达点阵 30Hz；小窗宽<360 天幕静态帧。
@@ -8,16 +25,18 @@
 - 湿度：双端改为可空，删伪默认值 54/55（Android DTO/模型 `Int?`，UI 无数据显 `--`，湿热判断空值按 0）；iOS 原有 `nil → —` 保留。气象网格仍 9–11km，不宣称路级气象；路名显示保持零 key 逆地理链路。
 - Android 长按时间轴 M1：横锁支配比 1.4→2.0，斜向滑动垂直优先；M2/M3 既有修复保留。
 - iOS 城市搜索：最短 2 字→1 字，与 Android 对齐。
-- 发版口径：仅一个正式签名 release APK（versionCode 22，沿用新证书 21:5B…，需先卸载旧版覆盖）；IPA 为 unsigned 构建，仍需 Apple secrets 重签。
+- 发版口径（已作废）：仅一个正式签名 release APK（versionCode 22，沿用新证书 21:5B…，需先卸载旧版覆盖）；IPA 为 unsigned 构建，仍需 Apple secrets 重签。本节**未实际发布**，以待发版节为准。
 
 
-## 6.1.1（Android 6.1.1 + iOS 1.2.0 build 4）
+## 6.1.1（Android 6.1.1 + iOS 1.2.0 build 4）【未发布，Release 已撤回】
+
+> 注：本节为单点签名修复的底稿，Release 已撤回，相关修复已并入「未发布」待发版汇总。
 
 - Android 6.1.1（versionCode 21）与 iOS 1.2.0 build 4 同步修复，`main` 双端同源：Android 在 `app/`，iOS 在 `ios/`。
 - Android 拨盘顶部掐断：`NowScreen` 顶部安全余白从 8dp 增至 18dp，`safeDialSize` 高度扣减从 420dp 增至 460dp，上限 268dp→264dp，拨盘不再贴状态栏边缘被矩形视口平切；列表底部沿用 `navigationContentClearance` 防半切误以为 bug。
 - iPad 雷达过小：`RadarPage.expandedInstrumentLayout` 去掉 280pt 死钳，改用 `metrics.leftCockpitWidth - 72` 且上限 520pt，右侧改用 `metrics.rightDeckWidth`（上限 520），`maxWidth` 1180→1240，原生玻璃/点阵/天光不变。
 - 路级天气（零 key 默认）：Android 沿用系统 Geocoder + Nominatim + BigDataCloud 四级链路与 `fineLocationLabel = 区 · 路` 显示； iOS `LocationLookup` 精度从 `kCLLocationAccuracyKilometer` 改为 `kCLLocationAccuracyNearestTenMeters`，坐标从 2 位小数（≈1.1km）改为 4 位小数，新增系统 `CLGeocoder` 反查 `subLocality + thoroughfare`，≤200m 显示“附近”；Open-Meteo 天气仍为 9–11km 网格插值，不宣称路级气象。
-- 发版口径：仅推一个可安装的 release APK（无 debug 包）；IPA 构建方式不变，仍 unsigned，需 Apple secrets 重签。
+- 发版口径（已作废）：仅推一个可安装的 release APK（无 debug 包）；IPA 构建方式不变，仍 unsigned，需 Apple secrets 重签。本节**未实际发布**，以待发版节为准。
 
 
 ## 6.1.0（含 iOS 1.2.0）

@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# Apple signing secrets (Settings -> Secrets): APPLE_TEAM_ID,
+# APPLE_CERTIFICATE_P12_BASE64, APPLE_CERTIFICATE_PASSWORD,
+# PROVISIONING_PROFILE_BASE64, PROVISIONING_PROFILE_NAME.
+# Missing secrets produce an unsigned IPA (no _CodeSignature, cannot install
+# directly on device). If certificate/profile secrets are present but the
+# P12 password is empty or wrong, the job fails loudly instead of silently
+# falling back to unsigned.
+
 # Concurrency: same branch+workflow cancels the older in-flight run.
 concurrency:
   group: ios-${{ github.workflow }}-${{ github.ref }}
@@ -87,13 +95,24 @@ jobs:
           ARCHIVE_PATH="$RUNNER_TEMP/Vernier.xcarchive"
           EXPORT_PATH="$RUNNER_TEMP/VernierExport"
 
+          # Password preflight: never silently fall back when the P12 password
+          # is missing but certificate material is present.
+          if { [ -n "${APPLE_TEAM_ID:-}" ] || [ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ] || [ -n "${PROVISIONING_PROFILE_BASE64:-}" ]; }; then
+            if [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+              echo '::error::APPLE_CERTIFICATE_PASSWORD is empty/missing, but certificate/profile secrets are present. Signed export cannot proceed; fix the secret value (no output expansion) instead of falling back to unsigned.'
+              exit 1
+            fi
+          fi
+
           if [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ] && [ -n "${PROVISIONING_PROFILE_BASE64:-}" ]; then
             echo 'Signed export: importing certificate and provisioning profile'
             KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
             CERT_PATH="$RUNNER_TEMP/ios-distribution.p12"
             PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
-            echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$CERT_PATH"
-            echo "$PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+            echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$CERT_PATH" || { echo '::error::Failed to decode APPLE_CERTIFICATE_P12_BASE64; check the secret is valid base64 (no newlines/quotes).'; exit 1; }
+            echo "$PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH" || { echo '::error::Failed to decode PROVISIONING_PROFILE_BASE64; check the secret is valid base64.'; exit 1; }
+            if [ ! -s "$CERT_PATH" ]; then echo '::error::Decoded .p12 certificate is empty.'; exit 1; fi
+            if [ ! -s "$PROFILE_PATH" ]; then echo '::error::Decoded provisioning profile is empty.'; exit 1; fi
 
             PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")
             if [ -z "$PROFILE_UUID" ]; then
@@ -106,7 +125,10 @@ jobs:
             security create-keychain -p actions "$KEYCHAIN_PATH"
             security default-keychain -s "$KEYCHAIN_PATH"
             security unlock-keychain -p actions "$KEYCHAIN_PATH"
-            security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            if ! security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"; then
+              echo '::error::P12 import failed. This usually means APPLE_CERTIFICATE_PASSWORD is wrong, the P12 was re-exported without a password, or the certificate expired. Check the secret and certificate expiry.'
+              exit 1
+            fi
             security set-key-identity trusted-app $KEYCHAIN_PATH >/dev/null 2>&1 || true
             security set-keychain-settings -t 0 -l "$KEYCHAIN_PATH"
             security list-keychains -s "$KEYCHAIN_PATH"
@@ -155,10 +177,14 @@ jobs:
             cp "$EXPORT_PATH"/*.ipa "$RUNNER_TEMP/Vernier-signed.ipa"
             echo 'EXPORT_MODE=signed' >> "$GITHUB_ENV"
           else
-            echo 'Unsigned build: repository signing secrets are not all configured.'
+            echo '::warning::Unsigned build: Apple signing secrets are not fully configured. This IPA has no _CodeSignature and cannot be installed directly on a device.'
+            echo 'Missing secrets (need all five for a signed IPA):'
             if [ -z "${APPLE_TEAM_ID:-}" ]; then echo '- Missing secret: APPLE_TEAM_ID'; fi
             if [ -z "${APPLE_CERTIFICATE_P12_BASE64:-}" ]; then echo '- Missing secret: APPLE_CERTIFICATE_P12_BASE64'; fi
+            if [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then echo '- Missing secret: APPLE_CERTIFICATE_PASSWORD (empty/missing; P12 import will fail if cert material is present)'; fi
             if [ -z "${PROVISIONING_PROFILE_BASE64:-}" ]; then echo '- Missing secret: PROVISIONING_PROFILE_BASE64'; fi
+            if [ -z "${PROVISIONING_PROFILE_NAME:-}" ]; then echo '- Missing/optional secret: PROVISIONING_PROFILE_NAME (defaults to "Vernier Distribution" when signed)'; fi
+            echo 'Unsigned IPA is for provenance/smoke checks only. To distribute, configure all secrets and re-run this workflow.'
 
             xcodebuild \
               -project Vernier.xcodeproj \
@@ -183,6 +209,7 @@ jobs:
               zip -qry "Vernier-unsigned.ipa" Payload
             )
             cp "$RUNNER_TEMP/Vernier-unsigned.ipa" "$RUNNER_TEMP/Vernier.ipa"
+            echo '::warning::Uploaded artifact will be unsigned (EXPORT_MODE=unsigned). Self-signing is required before device installation.'
             echo 'EXPORT_MODE=unsigned' >> "$GITHUB_ENV"
           fi
 
