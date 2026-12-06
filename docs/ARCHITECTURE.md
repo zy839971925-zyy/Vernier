@@ -39,7 +39,7 @@ flowchart LR
 | 定位 | `LocationManager`（FUSED/GPS/NETWORK），Geocoder | `CLLocationManager`（`kCLLocationAccuracyNearestTenMeters`）+ `CLGeocoder` |
 | 天空与粒子 | Compose Canvas 环境光学帧 | Metal 物理天光 shader + SwiftUI Canvas 粒子 |
 | 玻璃 | Haze 1.6.10 模糊 + 自绘玻璃材质 | `GlassEffectContainer`（iOS 26 Liquid Glass），旧系统材质回退 |
-| 小组件 | Glance 桌面小组件 + WorkManager 后台刷新 | 暂无桌面小组件（平台差异，非未完成项） |
+| 小组件 | Glance 桌面小组件（读本地缓存，随选城刷新） | 暂无桌面小组件（平台差异，非未完成项） |
 
 ## Android 结构
 
@@ -56,7 +56,7 @@ flowchart LR
 | `domain/` | 领域模型、天气码映射、雷达研判 |
 | `core/feedback/`、`core/optics/`、`core/matrix/` | 拨盘物理与声触反馈、物理天光、天气点阵 |
 | `ui/components/`、`ui/theme/` | 拨盘/时间带/雷达 Canvas、玻璃与仪表组件 |
-| `widget/` | Glance 小组件与后台刷新 |
+| `widget/` | Glance 小组件（读本地缓存，随选城刷新） |
 
 ### 状态与缓存流程
 
@@ -100,5 +100,5 @@ flowchart LR
 
 - iOS 签名 IPA：需要补齐 Apple secrets 才能导出可真机安装的包；当前产物为 unsigned。
 - 定位精度门：代码已加新鲜度与精度门控，但「静安区误标」场景尚未完成真机复现验证。
-- 路级气象：地名可到路段，气象仍是 Open-Meteo 约 9–11 km 网格插值，不提供路级气象。
+- 路级气象：地名可到路段，气象仍是 Open-Meteo 网格插值，不提供路级气象。
 - Dynamic Type 大字号与无障碍语义：设计文档记录了约束，部分细节尚未在当前版本完整落地，见 [设计](DESIGN.md) 与 [验收](QA.md)。
