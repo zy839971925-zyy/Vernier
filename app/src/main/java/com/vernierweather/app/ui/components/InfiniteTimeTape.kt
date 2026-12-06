@@ -28,14 +28,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -69,12 +71,6 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/**
- * 有界多日滑动时间带（v3.1 一体化眉栏 + 120Hz 连续滑动刻度文字 + 信号橙按压游标针）：
- * - 出行趋势研判内嵌为卡片顶部眉栏（发丝线隔开），消除悬浮孤行
- * - 底部时间刻度文字直接由 Canvas 按 controller.visualVal 连续绘制，与温度柱 120Hz 同步丝滑位移
- * - 中央游标针接入 tapeNeedleColor（拖动时平滑转博朗信号橙）与按压加粗
- */
 @Composable
 fun MultiDayTimeTape(
     slots: List<HourlyWeatherSlot>,
@@ -92,13 +88,16 @@ fun MultiDayTimeTape(
     val colors = KonghouTheme.colors
     val textMeasurer = rememberTextMeasurer()
 
+    var isPointerHeld by remember(controller) { mutableStateOf(false) }
+    val engagedOrHeld = controller.isEngaged || isPointerHeld
+
     val tapePressP by animateFloatAsState(
-        targetValue = if (controller.isEngaged) 1f else 0f,
+        targetValue = if (engagedOrHeld) 1f else 0f,
         animationSpec = if (motionEnabled) KonghouMotionTokens.DialPressSpatial else snap(),
         label = "TapePressP"
     )
     val tapeNeedleColor by animateColorAsState(
-        targetValue = if (controller.isEngaged) colors.signalAccent else colors.ink,
+        targetValue = if (engagedOrHeld) colors.signalAccent else colors.ink,
         animationSpec = if (motionEnabled) KonghouMotionTokens.ColorEffects else snap(),
         label = "TapeNeedleColor"
     )
@@ -106,7 +105,7 @@ fun MultiDayTimeTape(
     val pointerHeld by rememberUpdatedState(onPointerHeld)
     val currentSlot = slots.getOrElse(selectedIndex) { slots.first() }
     val isNow = selectedIndex == nowSlotIndex
-    val animateLabels = motionEnabled && !controller.isEngaged
+    val animateLabels = motionEnabled && !engagedOrHeld
     val returnAlpha by animateFloatAsState(
         targetValue = if (isNow) 0f else 1f,
         animationSpec = if (motionEnabled) KonghouMotionTokens.FastEffects else snap(),
@@ -157,51 +156,52 @@ fun MultiDayTimeTape(
     ) {
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 1. 内嵌式一行趋势研判眉栏（与温度区浑然一体，零悬浮割裂）
-        if (instrumentNote.isNotEmpty()) {
-            val dotColor by animateColorAsState(
-                targetValue = if (isAlertNote) colors.signalAccent else colors.sub.copy(alpha = 0.55f),
-                animationSpec = if (animateLabels) KonghouMotionTokens.ColorEffects else snap(),
-                label = "NoteDotColor"
-            )
-            Row(
+        // 固定 18dp 占位行，彻底消除 instrumentNote 显隐切换造成的布局高度跳变
+        val hasNote = instrumentNote.isNotEmpty()
+        val dotColor by animateColorAsState(
+            targetValue = if (isAlertNote) colors.signalAccent else colors.sub.copy(alpha = 0.55f),
+            animationSpec = if (animateLabels) KonghouMotionTokens.ColorEffects else snap(),
+            label = "NoteDotColor"
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(18.dp)
+                .graphicsLayer { alpha = if (hasNote) 1f else 0f }
+                .then(if (!hasNote) Modifier.clearAndSetSemantics {} else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(4.5.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            AnimatedContent(
+                targetState = instrumentNote,
+                transitionSpec = {
+                    if (animateLabels) {
+                        (fadeIn(tween(120)) + slideInVertically(tween(120)) { it / 5 })
+                            .togetherWith(fadeOut(tween(85)))
+                    } else {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                },
+                label = "NoteTextMorph",
+                modifier = Modifier.weight(1f)
+            ) { note ->
+                Text(
+                    text = note,
+                    fontSize = 11.5.sp,
+                    color = colors.sub,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
-                AnimatedContent(
-                    targetState = instrumentNote,
-                    transitionSpec = {
-                        if (animateLabels) {
-                            (fadeIn(tween(120)) + slideInVertically(tween(120)) { it / 5 })
-                                .togetherWith(fadeOut(tween(85)))
-                        } else {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        }
-                    },
-                    label = "NoteTextMorph",
-                    modifier = Modifier.weight(1f)
-                ) { note ->
-                    Text(
-                        text = note,
-                        fontSize = 11.5.sp,
-                        color = colors.sub,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Spacer(modifier = Modifier.height(9.dp))
         }
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 2. 时刻读数 + 模式标签 + 渐隐复位胶囊
         Row(
@@ -219,7 +219,9 @@ fun MultiDayTimeTape(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.ink
-                    )
+                    ),
+                    maxLines = 1,
+                    softWrap = false
                 )
                 AnimatedContent(
                     targetState = modeLabel,
@@ -237,7 +239,9 @@ fun MultiDayTimeTape(
                         text = lbl,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = colors.sub
+                        color = colors.sub,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -260,7 +264,9 @@ fun MultiDayTimeTape(
                     text = returnLabel,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.ink
+                    color = colors.ink,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -275,6 +281,7 @@ fun MultiDayTimeTape(
                 .pointerInput(controller, slots.size, motionEnabled) {
                     var snapJob: Job? = null
                     val touchSlopPx = viewConfiguration.touchSlop
+                    val horizontalLockPx = (touchSlopPx * 0.55f).coerceAtLeast(4f)
                     val pitchPx = (size.width / 8.2f).coerceAtLeast(36f)
 
                     awaitEachGesture {
@@ -285,6 +292,7 @@ fun MultiDayTimeTape(
 
                         var pressRevision: Int? = null
                         var handedOff = false
+                        isPointerHeld = true
                         pointerHeld(true)
                         try {
                             while (true) {
@@ -322,12 +330,13 @@ fun MultiDayTimeTape(
                                 val dx = change.position.x - startPos.x
                                 val dy = change.position.y - startPos.y
                                 if (!lockedHorizontal) {
-                                    if (abs(dx) > touchSlopPx && abs(dx) > abs(dy) * 1.4f) {
+                                    if (abs(dx) > horizontalLockPx && abs(dx) >= abs(dy) * 0.85f) {
                                         lockedHorizontal = true
                                         snapJob?.cancel()
                                         pressRevision = controller.beginPress()
                                         originVal = controller.visualVal
-                                    } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx)) {
+                                        change.consume()
+                                    } else if (abs(dy) > touchSlopPx && abs(dy) > abs(dx) * 1.25f) {
                                         return@awaitEachGesture
                                     }
                                 }
@@ -342,6 +351,7 @@ fun MultiDayTimeTape(
                             }
                         } finally {
                             if (!handedOff) pressRevision?.let(controller::cancelPress)
+                            isPointerHeld = false
                             pointerHeld(false)
                         }
                     }
@@ -422,7 +432,6 @@ fun MultiDayTimeTape(
                     }
                 }
 
-                // 连续滑动的底部时间刻度文字（随 visualVal 120Hz 同步位移，绝不离散跳字）
                 val startIdx = floor(vPos - visibleHalf).toInt().coerceAtLeast(0)
                 val endIdx = ceil(vPos + visibleHalf).toInt().coerceAtMost(slots.lastIndex)
                 val labelTopY = barBottom + 8.dp.toPx()
@@ -450,7 +459,6 @@ fun MultiDayTimeTape(
                     )
                 }
 
-                // 中央游标针（按压/拖动平滑变博朗信号橙并微增粗）
                 val needleW = (2.1f + 0.7f * tapePressP).dp.toPx()
                 drawLine(
                     color = tapeNeedleColor,

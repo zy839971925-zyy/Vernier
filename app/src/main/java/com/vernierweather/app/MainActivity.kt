@@ -1,8 +1,10 @@
 package com.vernierweather.app
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,44 +32,48 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.core.view.WindowCompat
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vernierweather.app.core.feedback.DialFeedbackEvent
 import com.vernierweather.app.data.location.NativeLocationProvider
 import com.vernierweather.app.domain.model.AppTab
-import androidx.compose.runtime.CompositionLocalProvider
 import com.vernierweather.app.domain.model.ColorMode
 import com.vernierweather.app.domain.model.ThemePreference
-import com.vernierweather.app.ui.theme.LocalKonghouColors
-import com.vernierweather.app.ui.theme.LocalVernierEffects
-import com.vernierweather.app.ui.theme.VernierEffects
-import com.vernierweather.app.ui.theme.SkyOverlayChromeState
 import com.vernierweather.app.ui.WeatherViewModel
 import com.vernierweather.app.ui.city.CityScreen
 import com.vernierweather.app.ui.components.MinimalBottomBar
 import com.vernierweather.app.ui.components.VernierNavigationHeight
 import com.vernierweather.app.ui.components.swipeVernierTabs
-import com.vernierweather.app.ui.theme.vernierBackdrop
-import com.vernierweather.app.ui.theme.atmosphericKonghouColors
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.draw.clipToBounds
 import com.vernierweather.app.ui.now.NowScreen
 import com.vernierweather.app.ui.radar.RadarScreen
 import com.vernierweather.app.ui.settings.SettingsSheet
 import com.vernierweather.app.ui.theme.KonghouTheme
+import com.vernierweather.app.ui.theme.LocalContentHazeState
+import com.vernierweather.app.ui.theme.LocalKonghouColors
+import com.vernierweather.app.ui.theme.LocalSkyHazeState
+import com.vernierweather.app.ui.theme.LocalVernierEffects
+import com.vernierweather.app.ui.theme.SkyOverlayChromeState
+import com.vernierweather.app.ui.theme.VernierEffects
+import com.vernierweather.app.ui.theme.atmosphericKonghouColors
+import com.vernierweather.app.ui.theme.vernierBackdrop
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
 
@@ -103,8 +109,10 @@ class MainActivity : ComponentActivity() {
                 ThemePreference.LIGHT -> false
                 ThemePreference.DARK -> true
             }
+            val powerSaveMode = remember(context) {
+                (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+            }
 
-            // 首次启动运行时定位权限申请流（ACCESS_COARSE_LOCATION + ACCESS_FINE_LOCATION）
             var pendingIsFirstLaunch by remember { mutableStateOf(false) }
             val locationPermLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -117,7 +125,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 冷启动等待 DataStore 首帧就绪后，仅首次启动自动触发一次真实定位权限申请
             LaunchedEffect(state.isPrefsLoaded, state.preferences.hasPromptedLocationOnce) {
                 if (!state.isPrefsLoaded) return@LaunchedEffect
                 if (!state.preferences.hasPromptedLocationOnce) {
@@ -131,7 +138,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 启动即在后台静默预热地理底图与统一雷达时间轴，无需等待用户点击雷达 Tab
             LaunchedEffect(state.isPrefsLoaded, state.activeCity.id, isDark) {
                 if (state.isPrefsLoaded) {
                     viewModel.onThemeOrCityReady(isDark)
@@ -148,6 +154,8 @@ class MainActivity : ComponentActivity() {
             }
 
             val skyChrome = remember { SkyOverlayChromeState() }
+            val skyHazeState = rememberHazeState()
+            val contentHazeState = rememberHazeState()
             val isPhysicalNow = state.preferences.colorMode == ColorMode.PHYSICAL_SKY &&
                 skyChrome.activeFrame != null
 
@@ -168,117 +176,132 @@ class MainActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(
                     LocalVernierEffects provides VernierEffects(
-                        state.preferences.glassLevel,
-                        state.preferences.motionEnabled
-                    )
+                        glassLevel = state.preferences.glassLevel,
+                        motionEnabled = state.preferences.motionEnabled,
+                        powerSaveMode = powerSaveMode
+                    ),
+                    LocalSkyHazeState provides skyHazeState,
+                    LocalContentHazeState provides contentHazeState
                 ) {
-                val view = LocalView.current
-                val baseColors = KonghouTheme.colors
-                val tabColors = atmosphericKonghouColors(baseColors, skyChrome.activeFrame, skyChrome.isDarkSky)
-                val activeTabNow by rememberUpdatedState(state.activeTab)
-                val swipeAction = remember(view, viewModel) {
-                    { direction: Int ->
-                        AppTab.entries.getOrNull(activeTabNow.ordinal + direction)?.let {
-                            viewModel.selectTab(it, view)
-                        }
-                        Unit
-                    }
-                }
-                Box(Modifier.fillMaxSize().vernierBackdrop(
-                    enabled = state.preferences.colorMode == ColorMode.PHYSICAL_SKY,
-                    fallback = baseColors.surface,
-                    sky = skyChrome
-                )) {
-                    val stateHolder = rememberSaveableStateHolder()
-                    // The sky and the floating navigation stay outside the page transition.
-                    AnimatedContent(
-                        targetState = state.activeTab,
-                        modifier = Modifier.fillMaxSize().clipToBounds(),
-                        transitionSpec = {
-                            if (!state.preferences.motionEnabled) {
-                                EnterTransition.None togetherWith ExitTransition.None
-                            } else {
-                                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                                val enter = slideInHorizontally(tween(235, easing = FastOutSlowInEasing)) {
-                                    direction * (it / 13)
-                                } + fadeIn(tween(180), initialAlpha = 0.20f)
-                                val exit = slideOutHorizontally(tween(185, easing = FastOutSlowInEasing)) {
-                                    -direction * (it / 20)
-                                } + fadeOut(tween(115, delayMillis = 30))
-                                enter togetherWith exit
+                    val view = LocalView.current
+                    val baseColors = KonghouTheme.colors
+                    val tabColors = atmosphericKonghouColors(baseColors, skyChrome.activeFrame, skyChrome.isDarkSky)
+                    val activeTabNow by rememberUpdatedState(state.activeTab)
+                    val swipeAction = remember(view, viewModel) {
+                        { direction: Int ->
+                            AppTab.entries.getOrNull(activeTabNow.ordinal + direction)?.let {
+                                viewModel.selectTab(it, view)
                             }
-                        },
-                        label = "VernierPageChange"
-                    ) { tab ->
-                        val foreground = tab == state.activeTab
-                        stateHolder.SaveableStateProvider(tab.name) {
-                            Box(Modifier.fillMaxSize().swipeVernierTabs(foreground && !state.showSettings, swipeAction)) {
-                                when (tab) {
-                                    AppTab.NOW -> NowScreen(
-                                        state = state,
-                                        viewModel = viewModel,
-                                        skyChrome = skyChrome,
-                                        onRequestLocate = requestLocateAction,
-                                        isForeground = foreground
-                                    )
-                                    AppTab.RADAR -> CompositionLocalProvider(LocalKonghouColors provides tabColors) {
-                                        RadarScreen(state = state, viewModel = viewModel)
-                                    }
-                                    AppTab.CITIES -> CompositionLocalProvider(LocalKonghouColors provides tabColors) {
-                                        CityScreen(
+                            Unit
+                        }
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        // Layer 1: Dedicated physical sky backdrop source for WeatherSectionCard (zero scroll re-recording)
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = skyHazeState)
+                                .vernierBackdrop(
+                                    enabled = state.preferences.colorMode == ColorMode.PHYSICAL_SKY,
+                                    fallback = baseColors.surface,
+                                    sky = skyChrome
+                                )
+                        )
+
+                        val stateHolder = rememberSaveableStateHolder()
+                        // Layer 2: Interactive page content (source for floating MinimalBottomBar)
+                        AnimatedContent(
+                            targetState = state.activeTab,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .hazeSource(state = contentHazeState),
+                            transitionSpec = {
+                                if (!state.preferences.motionEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    val enter = slideInHorizontally(tween(235, easing = FastOutSlowInEasing)) {
+                                        direction * (it / 13)
+                                    } + fadeIn(tween(180), initialAlpha = 0.20f)
+                                    val exit = slideOutHorizontally(tween(185, easing = FastOutSlowInEasing)) {
+                                        -direction * (it / 20)
+                                    } + fadeOut(tween(115, delayMillis = 30))
+                                    enter togetherWith exit
+                                }
+                            },
+                            label = "VernierPageChange"
+                        ) { tab ->
+                            val foreground = tab == state.activeTab
+                            stateHolder.SaveableStateProvider(tab.name) {
+                                Box(Modifier.fillMaxSize().swipeVernierTabs(foreground && !state.showSettings, swipeAction)) {
+                                    when (tab) {
+                                        AppTab.NOW -> NowScreen(
                                             state = state,
                                             viewModel = viewModel,
-                                            onRequestLocate = requestLocateAction
+                                            skyChrome = skyChrome,
+                                            onRequestLocate = requestLocateAction,
+                                            isForeground = foreground
                                         )
+                                        AppTab.RADAR -> CompositionLocalProvider(LocalKonghouColors provides tabColors) {
+                                            RadarScreen(state = state, viewModel = viewModel)
+                                        }
+                                        AppTab.CITIES -> CompositionLocalProvider(LocalKonghouColors provides tabColors) {
+                                            CityScreen(
+                                                state = state,
+                                                viewModel = viewModel,
+                                                onRequestLocate = requestLocateAction
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    CompositionLocalProvider(LocalKonghouColors provides baseColors) {
-                        MinimalBottomBar(
-                            activeTab = state.activeTab,
-                            darkBackdrop = effectiveNavBarDark,
-                            motionEnabled = state.preferences.motionEnabled,
-                            onToggleFeedback = { viewModel.dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, view) },
-                            onSelect = { viewModel.selectTab(it, view) },
-                            modifier = Modifier.align(Alignment.BottomStart)
-                        )
+                        // Layer 3: Floating translucent navigation capsule & toast
+                        CompositionLocalProvider(LocalKonghouColors provides baseColors) {
+                            MinimalBottomBar(
+                                activeTab = state.activeTab,
+                                darkBackdrop = effectiveNavBarDark,
+                                motionEnabled = state.preferences.motionEnabled,
+                                onToggleFeedback = { viewModel.dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, view) },
+                                onSelect = { viewModel.selectTab(it, view) },
+                                modifier = Modifier.align(Alignment.BottomStart)
+                            )
 
-                        AnimatedVisibility(
-                            visible = state.errorHint != null,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(180)),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(bottom = VernierNavigationHeight + 20.dp, start = 24.dp, end = 24.dp)
-                        ) {
-                            Box(
+                            AnimatedVisibility(
+                                visible = state.errorHint != null,
+                                enter = fadeIn(tween(150)),
+                                exit = fadeOut(tween(180)),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(baseColors.stripWell)
-                                    .border(1.dp, baseColors.hairline, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(bottom = VernierNavigationHeight + 20.dp, start = 24.dp, end = 24.dp)
                             ) {
-                                Text(
-                                    text = state.errorHint.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = baseColors.ink
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(baseColors.stripWell)
+                                        .border(1.dp, baseColors.hairline, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = state.errorHint.orEmpty(),
+                                        fontSize = 12.sp,
+                                        color = baseColors.ink
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (state.showSettings) {
-                        SettingsSheet(
-                            prefs = state.preferences,
-                            viewModel = viewModel,
-                            onDismiss = { viewModel.setShowSettings(false) }
-                        )
+                        if (state.showSettings) {
+                            SettingsSheet(
+                                prefs = state.preferences,
+                                viewModel = viewModel,
+                                onDismiss = { viewModel.setShowSettings(false) }
+                            )
+                        }
                     }
-                }
                 }
             }
         }

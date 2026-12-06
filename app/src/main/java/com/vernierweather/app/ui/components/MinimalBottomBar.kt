@@ -1,60 +1,66 @@
 package com.vernierweather.app.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.drawBehind
-import com.vernierweather.app.ui.theme.LocalVernierEffects
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.vernierweather.app.core.motion.instrumentPressScale
 import com.vernierweather.app.domain.model.AppTab
+import com.vernierweather.app.ui.theme.KonghouTheme
+import com.vernierweather.app.ui.theme.LocalContentHazeState
+import com.vernierweather.app.ui.theme.LocalVernierEffects
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.delay
 
 internal val VernierNavigationHeight = 64.dp
@@ -85,7 +91,6 @@ fun MinimalBottomBar(
         val tabChanged = previousTab != activeTab
         previousTab = activeTab
         if (closingTab == activeTab) {
-            // Leave time for the glass indicator to reach the newly selected icon.
             if (motionEnabled) delay(160)
             expanded = false
             closingTab = null
@@ -98,9 +103,15 @@ fun MinimalBottomBar(
         expanded = false
         closingTab = null
     }
-    val glass = LocalVernierEffects.current.glassLevel.amount
-    val ink = if (darkBackdrop) Color(0xFFF4F7FA) else Color(0xFF18212B)
-    val surface = if (darkBackdrop) Color(0xFF222A36) else Color(0xFFF6F7F7)
+
+    val effects = LocalVernierEffects.current
+    val contentHaze = LocalContentHazeState.current
+    val isPhysicalSky = KonghouTheme.colors.isPhysicalSky
+    val spec = effects.resolveNavSpec(isDark = darkBackdrop, isPhysicalSky = isPhysicalSky)
+    val useBackdropBlur = spec.enableBackdropBlur && contentHaze != null
+    val glass = effects.glassLevel.amount
+
+    val ink = if (darkBackdrop) Color(0xFFF8FAFC) else Color(0xFF0F172A)
     val transition = animateFloatAsState(
         if (expanded) 1f else 0f,
         if (motionEnabled) spring(dampingRatio = 0.95f, stiffness = 565f) else snap(),
@@ -114,6 +125,22 @@ fun MinimalBottomBar(
     val handleInteraction = remember { MutableInteractionSource() }
     val ready by remember { derivedStateOf { expanded && transition.value >= 0.86f } }
     val showOptions by remember { derivedStateOf { transition.value > 0.53f } }
+
+    val blurModifier = if (useBackdropBlur && contentHaze != null) {
+        Modifier.hazeEffect(
+            state = contentHaze,
+            style = HazeStyle(
+                backgroundColor = spec.backgroundColor,
+                tint = HazeTint(spec.tintColor.copy(alpha = spec.tintAlpha)),
+                blurRadius = spec.blurRadius,
+                noiseFactor = spec.noiseFactor
+            )
+        )
+    } else {
+        Modifier
+    }
+
+    val shadowColor = if (darkBackdrop) Color.Black.copy(alpha = 0.36f) else Color(0xFF0F172A).copy(alpha = 0.14f)
 
     BoxWithConstraints(
         modifier.navigationBarsPadding().fillMaxWidth().height(VernierNavigationHeight)
@@ -131,28 +158,54 @@ fun MinimalBottomBar(
                     .roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
                 val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
                 layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-            }.height(ballDiameter).clip(CircleShape)
+            }
+                .height(ballDiameter)
+                .shadow(
+                    elevation = spec.shadowElevation,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = shadowColor,
+                    spotColor = shadowColor
+                )
+                .clip(CircleShape)
+                .then(blurModifier)
                 .drawWithCache {
                     val diameter = size.height.coerceAtLeast(1f)
+                    val inset = 0.5.dp.toPx()
+                    val strokeW = 1f.coerceAtLeast(0.8.dp.toPx())
                     val light = Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = glass * if (darkBackdrop) 0.28f else 0.74f), Color.Transparent),
+                        listOf(Color.White.copy(alpha = glass * if (darkBackdrop) 0.24f else 0.62f), Color.Transparent),
                         center = Offset(diameter * 0.29f, diameter * 0.13f),
                         radius = diameter * 0.94f
                     )
-                    val rim = Brush.verticalGradient(listOf(
-                        Color.White.copy(alpha = if (darkBackdrop) 0.29f else 0.67f),
-                        ink.copy(alpha = 0.10f)
-                    ))
-                    val corner = CornerRadius(diameter / 2f)
-                    onDrawBehind {
-                        drawRect(surface.copy(alpha = 1f - glass * if (darkBackdrop) 0.36f else 0.44f))
+                    val rim = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = spec.topHighlightAlpha),
+                            ink.copy(alpha = spec.bottomBorderAlpha)
+                        )
+                    )
+                    val corner = CornerRadius((diameter / 2f - inset).coerceAtLeast(0f))
+                    val rectSize = Size(
+                        (size.width - inset * 2f).coerceAtLeast(0f),
+                        (size.height - inset * 2f).coerceAtLeast(0f)
+                    )
+                    onDrawWithContent {
+                        if (!useBackdropBlur) {
+                            drawRect(spec.tintColor.copy(alpha = spec.tintAlpha))
+                        }
                         if (glass > 0f) drawRect(light)
-                        drawRoundRect(rim, cornerRadius = corner, style = Stroke(1.dp.toPx()))
+                        drawContent()
+                        drawRoundRect(
+                            brush = rim,
+                            topLeft = Offset(inset, inset),
+                            size = rectSize,
+                            cornerRadius = corner,
+                            style = Stroke(strokeW)
+                        )
                     }
                 },
             contentAlignment = Alignment.CenterStart
         ) {
-            // The ball and first option have the same centre. Only the far edge moves.
             if (!ready) {
                 Box(
                     Modifier.size(ballDiameter).graphicsLayer {

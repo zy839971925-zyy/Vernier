@@ -520,7 +520,7 @@ fun NowScreen(
                                 color = headerSub
                             )
                             Text(text = "·", fontSize = 12.5.sp, color = headerSub.copy(alpha = 0.6f))
-                            val animateWeatherName = state.preferences.motionEnabled && !dialController.isEngaged
+                            val animateWeatherName = state.preferences.motionEnabled && !scrubbing
                             AnimatedContent(
                                 targetState = weatherName,
                                 transitionSpec = {
@@ -632,7 +632,7 @@ fun NowScreen(
                             flowDir = state.flowDir,
                             motionEnabled = state.preferences.motionEnabled,
                             pauseMotion = !animateBackdrop || (tapeHeld && !dialController.isEngaged),
-                            isScrubbing = dialController.isEngaged
+                            isScrubbing = scrubbing
                         )
                     }
                 }
@@ -649,7 +649,7 @@ fun NowScreen(
                         value = tempDisplay,
                         suffix = "°",
                         style = KonghouTheme.typography.heroTempStyle.copy(color = colors.ink),
-                        animateRoll = state.preferences.motionEnabled && !dialController.isEngaged,
+                        animateRoll = state.preferences.motionEnabled && !scrubbing,
                         modifier = Modifier.graphicsLayer { alpha = heroTempAlpha }
                     )
 
@@ -770,7 +770,7 @@ fun NowScreen(
                             tempUnit = state.preferences.tempUnit,
                             isNow = isNow,
                             stepOffset = selectedIdx - bundle.nowSlotIndex,
-                            isScrubbing = dialController.isEngaged,
+                            isScrubbing = scrubbing,
                             accentColor = weatherAccent
                         )
                     }
@@ -859,7 +859,7 @@ private fun FactColumn(
 ) {
     val colors = KonghouTheme.colors
     Column(modifier = modifier) {
-        Text(text = label, fontSize = 12.sp, color = colors.sub)
+        Text(text = label, fontSize = 12.sp, color = colors.sub, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value,
@@ -868,7 +868,9 @@ private fun FactColumn(
                 fontWeight = FontWeight.SemiBold,
                 color = colors.ink
             ),
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

@@ -3,6 +3,7 @@ package com.vernierweather.app.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,12 +26,6 @@ import androidx.compose.ui.unit.sp
 
 private class PreviousIntHolder(var value: Int)
 
-/**
- * 仪器级里程表数字滚动组件（v3.0 零裁切、零重影版）：
- * - 完整行高位移（±fullHeight）+ 错相淡入淡出（fadeOut 65ms / fadeIn 100ms delay 35ms），彻底消除数字重叠残影
- * - 按右对齐位权 key(text.lastIndex - idx) 锁定个位/十位，19° <-> 9° 位数变化不跳帧
- * - 固定单分支结构避免切换 animateRoll 时整棵子树重建
- */
 @Composable
 fun OdometerTempText(
     value: Int,
@@ -50,6 +45,7 @@ fun OdometerTempText(
     }
     val safeStyle = style.copy(
         lineHeight = safeLineHeight,
+        fontFeatureSettings = "tnum",
         platformStyle = PlatformTextStyle(includeFontPadding = false)
     )
 
@@ -67,7 +63,7 @@ fun OdometerTempText(
                     transitionSpec = {
                         if (!animateRoll) {
                             fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                                .using(SizeTransform(clip = false))
+                                .using(SizeTransform(clip = false) { _, _ -> snap() })
                         } else {
                             val slideSpec = spring<IntOffset>(
                                 dampingRatio = Spring.DampingRatioNoBouncy,

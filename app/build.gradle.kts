@@ -15,8 +15,8 @@ android {
         applicationId = "com.vernierweather.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "6.0.8-Vernier"
+        versionCode = 20
+        versionName = "6.1.0-Vernier"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.haze)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
