@@ -19,7 +19,7 @@ struct WeatherPage: View {
     @Environment(\.colorScheme) private var scheme
 
     private var animate: Bool { isActive && motion && !reduceMotion }
-    private var gap: CGFloat { metrics.usesSplitColumns ? 20 : 16 }
+    private var gap: CGFloat { 20 } // Flat instrument section spacing (Fig 2)
 
     var body: some View {
         Group {
@@ -380,10 +380,13 @@ struct WeatherPage: View {
         let orange = VernierPalette.signalOrange(for: scheme)
         let returnLabel = selectedIdx > nowIdx ? "← 此刻" : "此刻 →"
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(note.isAlert ? orange : Color.primary.opacity(0.45))
+        // Timeline keeps its slider/TimeTape geometry (50/10/13pt family);
+        // only the outer shell becomes flat. Interaction inputs unchanged.
+        return InstrumentPane {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(note.isAlert ? orange : Color.primary.opacity(0.45))
                     .frame(width: 5, height: 5)
                 Text(note.text)
                     .font(.caption.weight(.medium))
@@ -407,7 +410,7 @@ struct WeatherPage: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .overlay(Rectangle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
                 .opacity(isCurrent ? 0 : 1)
@@ -415,10 +418,10 @@ struct WeatherPage: View {
                 .accessibilityHidden(isCurrent)
             }
 
-            TimeTape(forecast: forecast, selected: $store.selectedTime,
-                     preview: $store.previewIndex, feedback: feedback)
+                TimeTape(forecast: forecast, selected: $store.selectedTime,
+                         preview: $store.previewIndex, feedback: feedback)
+            }
         }
-        .weatherPanel()
     }
 
     // MARK: - Core 3-Column Real-Time Details Card (Aligned with Android NowScreen)
@@ -427,40 +430,82 @@ struct WeatherPage: View {
         let currentHour = forecast.hours.last { $0.time <= forecast.current.time }
         let supporting = store.selectedTime == nil ? currentHour : reading
 
-        return VStack(alignment: .leading, spacing: 13) {
-            Text("天气详情")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.80))
-                .accessibilityAddTraits(.isHeader)
-            HStack(alignment: .top, spacing: 12) {
-                metric("降水概率", supporting?.rainChance.map { "\($0)%" })
-                metric("湿度", reading.humidity.map { "\($0)%" })
-                metric("风况", forecast.windDescription(for: reading))
-            }
-            if metrics.topBandSideBySide {
-                Divider().opacity(0.20)
+        // Fractions are normalized views of already-parsed source values; nil stays nil.
+        let rainPct = supporting?.rainChance
+        let rainNote: String = { if let pct = rainPct { return pct < 20 ? "较低" : (pct < 50 ? "中等" : "较高") } else { return "暂无数据" } }()
+        let humPct = reading.humidity
+        let humNote: String = { if let pct = humPct { return pct < 40 ? "偏干" : (pct < 70 ? "适宜" : "偏湿") } else { return "暂无数据" } }()
+        let windKmh = reading.wind
+        let windNote: String = windKmh.map { "\(Int($0.rounded())) km/h" } ?? "暂无数据"
+        let rainMm = reading.rain
+        let rainAmountNote: String = rainMm == nil ? "暂无数据" : "小时降水"
+        let uvVal = supporting?.uv
+        let uvNote: String = { if let v = uvVal { return v >= 11 ? "极强" : (v >= 8 ? "很强" : (v >= 6 ? "强" : (v >= 3 ? "中等" : "弱"))) } else { return "暂无数据" } }()
+        let aqiNote: String = forecast.aqiLevelLabel() ?? "暂无数据"
+
+        return WeatherInstrumentSection("天气详情") {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
-                    metric("降水量", reading.rain.map { String(format: "%.1f mm", $0) })
-                    metric("紫外线", supporting?.uv.map { String(format: "%.1f", $0) })
-                    metric("空气质量", forecast.aqi.map { "\($0) \(forecast.aqiLevelLabel() ?? "")" })
+                    metric("降水概率", rainPct.map(String.init), unit: "%",
+                           fraction: rainPct.map { Double($0) / 100.0 }, note: rainNote)
+                    metric("湿度", humPct.map(String.init), unit: "%",
+                           fraction: humPct.map { Double($0) / 100.0 }, note: humNote)
+                    metric("风况", forecast.windDescription(for: reading),
+                           fraction: windKmh.map { min(1, max(0, $0 / 75.0)) }, note: windNote)
+                }
+                if metrics.topBandSideBySide {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: 0.5)
+                    HStack(alignment: .top, spacing: 12) {
+                        metric("降水量", rainMm.map { String(format: "%.1f", $0) }, unit: "mm",
+                               fraction: rainMm.map { min(1, max(0, $0 / 10.0)) }, note: rainAmountNote)
+                        metric("紫外线", uvVal.map { String(format: "%.1f", $0) },
+                               fraction: uvVal.map { min(1, max(0, $0 / 11.0)) }, note: uvNote)
+                        metric("空气质量", forecast.aqi.map(String.init), unit: "AQI",
+                               fraction: forecast.aqi.map { min(1, max(0, Double($0) / 300.0)) }, note: aqiNote)
+                    }
                 }
             }
         }
-        .weatherPanel()
     }
 
-    private func metric(_ title: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func metric(_ title: String, _ value: String?, unit: String? = nil,
+                        fraction: Double? = nil, note: String? = nil) -> some View {
+        // Four-layer instrument cell: title / Konghou 25pt value / tick gauge / note.
+        // Numeric values use KonghouMatrix-Bold; CJK values (wind) fall back to system
+        // so glyphs never go missing. Humidity keeps its "%" unit.
+        let isMatrix: Bool = {
+            guard let value, !value.isEmpty, value != "—" else { return false }
+            return value.allSatisfy { $0.isNumber || $0 == "." || $0 == "-" }
+        }()
+        let valueText = value ?? "—"
+        return VStack(alignment: .leading, spacing: 7) {
             Text(title)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary.opacity(0.68))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            Text(value ?? "—")
-                .font(.subheadline.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.primary)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(valueText)
+                    .font(isMatrix && matrixType
+                        ? .custom("KonghouMatrix-Bold", fixedSize: 25)
+                        : .system(size: 20, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.70)
+                if let unit, !unit.isEmpty, value != nil {
+                    Text(unit)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.70))
+                        .lineLimit(1)
+                }
+            }
+            MetricTickGauge(fraction: fraction)
+            Text(note ?? "")
+                .font(.caption2)
+                .foregroundStyle(.primary.opacity(0.74))
                 .lineLimit(1)
-                .minimumScaleFactor(0.78)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -469,18 +514,9 @@ struct WeatherPage: View {
     // MARK: - 24-Hour Strip Card
 
     private func hourlyCard(_ forecast: Forecast) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Text("24 小时逐时")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.80))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("轻点同步拨盘").font(.caption2).foregroundStyle(.primary.opacity(0.64))
-            }
+        WeatherInstrumentSection("24 小时逐时", trailing: "轻点同步拨盘") {
             HourlyStrip(forecast: forecast, selected: $store.selectedTime, unit: units, feedback: feedback)
         }
-        .weatherPanel()
     }
 }
 
@@ -518,7 +554,7 @@ private struct HourlyStrip: View {
         let orange = VernierPalette.signalOrange(for: scheme)
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
+                LazyHStack(spacing: 4) {
                     ForEach(hours) { hour in
                         let isAnchor = hour.id == anchor
                         let marked = (selected ?? anchor) == hour.time
@@ -534,7 +570,7 @@ private struct HourlyStrip: View {
                                     .foregroundStyle(.primary.opacity(marked ? 1.0 : 0.72))
                                 VernierIcon(VernierIconKind(weather: hour.weather), size: 18)
                                 Text(temperature(hour.temperature, unit: unit))
-                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 if let p = hour.rainChance, p >= 20 {
                                     Text("\(p)%")
                                         .font(.system(size: 10, weight: .medium).monospacedDigit())
@@ -542,14 +578,25 @@ private struct HourlyStrip: View {
                                 } else {
                                     Text(" ").font(.system(size: 10))
                                 }
-                                Capsule()
-                                    .fill(marked ? orange : Color.clear)
-                                    .frame(width: 14, height: 2)
+                                // 30pt selected tick + dot (no rounded wash).
+                                VStack(spacing: 2) {
+                                    if marked {
+                                        Circle()
+                                            .fill(orange)
+                                            .frame(width: 4, height: 4)
+                                        Rectangle()
+                                            .fill(orange)
+                                            .frame(width: 2, height: 24)
+                                    } else {
+                                        Rectangle()
+                                            .fill(Color.clear)
+                                            .frame(width: 1, height: 30)
+                                    }
+                                }
+                                .frame(height: 30)
                             }
-                            .frame(minWidth: 54, minHeight: 84)
+                            .frame(width: 50)
                             .padding(.vertical, 6)
-                            .background(marked ? Color.primary.opacity(0.11) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 13))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

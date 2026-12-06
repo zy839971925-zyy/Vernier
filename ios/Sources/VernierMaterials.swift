@@ -138,6 +138,154 @@ private struct WeatherPanelModifier: ViewModifier {
     }
 }
 
+// MARK: - Instrument Layer: Flat Fig-2 Pane (0 radius, 0.5pt hairline, no fill/shadow)
+
+private struct InstrumentHairline: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(height: 0.5)
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Flat instrument pane: transparent, zero corner radius, single top hairline.
+/// Section spacing (20pt) is owned by the parent stack (see WeatherPage.gap);
+/// this pane adds no outer card padding, fill, stroke box or shadow.
+struct InstrumentPane<Content: View>: View {
+    let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            InstrumentHairline()
+            content()
+                .padding(.top, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.clear)
+        .clipShape(Rectangle())
+    }
+}
+
+/// Flat instrument section with header row. Title / trailing follow the
+/// AtmosphericSensorsCard header voice (caption semibold + mono note).
+/// Content sits below the hairline with no rounded shell.
+struct WeatherInstrumentSection<Content: View>: View {
+    let title: String
+    let trailing: String?
+    let content: () -> Content
+
+    init(_ title: String, trailing: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            InstrumentHairline()
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.80))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let trailing {
+                    Text(trailing)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.primary.opacity(0.68))
+                }
+            }
+            .padding(.top, 12)
+            content()
+                .padding(.top, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.clear)
+        .clipShape(Rectangle())
+    }
+}
+
+/// Cross-platform alias name kept for parity with the Android spec name.
+/// Implementation is identical to WeatherInstrumentSection.
+struct InstrumentSection<Content: View>: View {
+    let title: String
+    let trailing: String?
+    let content: () -> Content
+
+    init(_ title: String, trailing: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        WeatherInstrumentSection(title, trailing: trailing) {
+            content()
+        }
+    }
+}
+
+/// Four-layer metric gauge: baseline micro-ticks + needle.
+/// Fraction is normalized 0...1; nil draws faded ticks with no needle.
+/// Callers must not invent a fraction when the source value is missing.
+struct MetricTickGauge: View {
+    let fraction: Double?
+
+    private var value: Double? {
+        fraction.map { min(1, max(0, $0)) }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let n = 21
+            let padX: CGFloat = 1
+            let midY = size.height * 0.5
+            let span = max(1, size.width - padX * 2)
+            let needleX: CGFloat? = value.map { padX + CGFloat($0) * span }
+
+            for i in 0..<n {
+                let t = Double(i) / Double(n - 1)
+                let x = padX + CGFloat(t) * span
+                if let needleX, abs(x - needleX) < 2.2 { continue }
+                let isMajor = i % 5 == 0
+                let isActive: Bool
+                if let v = value {
+                    isActive = Double(i) <= v * Double(n - 1)
+                } else {
+                    isActive = false
+                }
+                let height: CGFloat = isMajor ? 10 : 6.5
+                let alpha: Double
+                if isActive {
+                    alpha = isMajor ? 0.70 : 0.46
+                } else {
+                    alpha = isMajor ? 0.34 : 0.22
+                }
+                let lw: CGFloat = isMajor ? 1.3 : 1.0
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: midY - height * 0.5))
+                p.addLine(to: CGPoint(x: x, y: midY + height * 0.5))
+                context.stroke(p, with: .color(.primary.opacity(alpha)), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+            }
+
+            if let needleX {
+                var needle = Path()
+                needle.move(to: CGPoint(x: needleX, y: midY - 8))
+                needle.addLine(to: CGPoint(x: needleX, y: midY + 8))
+                context.stroke(needle, with: .color(.primary.opacity(0.96)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+            }
+        }
+        .frame(height: 16)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct NativeWeatherButtonModifier: ViewModifier {
     @AppStorage("vernier.glass") private var glass = true
     @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
