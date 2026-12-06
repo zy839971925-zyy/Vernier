@@ -2,7 +2,7 @@ name: iOS build
 
 on:
   push:
-    branches: [ios]
+    branches: [main, ios]
   workflow_dispatch:
 
 permissions:

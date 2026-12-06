@@ -6,11 +6,11 @@
 
 机械拨盘 · 点阵天气图案 · 随时间变化的天空
 
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8">下载 v6.0.8</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0">下载 v6.1.0</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk">直接下载 Android APK（Debug）</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-debug.apk">直接下载 Android APK（Debug）</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa">直接下载 IPA（unsigned）</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa">直接下载 IPA（unsigned）</a>
 ·
 <a href="https://github.com/zy839971925-zyy/Vernier/tree/ios">iOS 分支</a>
 ·
@@ -39,7 +39,7 @@
 
 Vernier 把天气做成了一台可以拨动的仪表：转动拨盘或滑动时间轴，就能在已过去的时段和未来预报之间切换。天空配色会随时间段变化，天气图案用点阵呈现，不堆砌图标。
 
-Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分支](https://github.com/zy839971925-zyy/Vernier/tree/ios) 维护，源码在 `ios/` 目录。
+双端代码都在 `main`：Android 在根目录 `app/`，iOS（SwiftUI 原生移植）在 `ios/` 目录；`ios` 分支保留，代码已合入 `main`。
 
 ---
 
@@ -47,13 +47,13 @@ Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分�
 
 |  | Android | iOS |
 | --- | --- | --- |
-| **当前版本** | 6.0.8（`6.0.8-Vernier`，`versionCode 19`） | 1.1.0（build 2，`ios` 分支） |
+| **当前版本** | 6.1.0（`6.1.0-Vernier`，`versionCode 20`） | 1.2.0（build 3，`main` 的 `ios/`） |
 | **系统要求** | Android 8.0（API 26）及以上 | iOS 17.0 及以上 |
 | **包名 / Bundle ID** | `com.vernierweather.app` | `com.vernierweather.app` |
-| **源码分支** | `main` | `ios` |
-| **安装包** | 本 Release：[Vernier-6.0.8-debug.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk)（可装） / [Vernier-6.0.8-release-unsigned.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-release-unsigned.apk)（未签名，需补原证书重签）；上版 [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | [Vernier-6.0.8-ios-1.1.0.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa) |
+| **源码分支** | `main` | `main`（`ios/`） |
+| **安装包** | 本 Release：[Vernier-6.1.0-debug.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-debug.apk)（可装） / [Vernier-6.1.0-release-unsigned.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-release-unsigned.apk)（未签名，需补原证书重签）；上版 [v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk) | [Vernier-6.1.0-ios-1.2.0.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa) |
 | **签名状态** | Debug 包已签名可装；release 包 **unsigned，需用 v6.0.7 同一发布证书（8458b0ea…）重签后才能覆盖安装** | **unsigned，不能直接真机安装** |
-| **Release 页** | [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8) | [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8)，见 iOS 一节 |
+| **Release 页** | [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0) | [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0)，见 iOS 一节 |
 
 **Android**：下载后用 Android 文件管理器打开 APK，按系统提示允许当前来源安装。安装后可手动搜索城市，也可使用系统定位。
 
@@ -62,7 +62,7 @@ Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分�
 > 同一 Release 内的 `SHA256SUMS` 可用于核对下载完整性（两个 APK 与 IPA 共三行）。
 > 本次 release 包尚未用原发布证书签名，v6.0.7 可覆盖安装的已签名包仍在 [v6.0.7 Release](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.7)；补齐原 keystore（`scripts/sign-release.sh`）并以指纹 8458b0ea… 核验后，本页 release 包才能覆盖安装。
 
-**iOS**：`Vernier-6.0.8-ios-1.1.0.ipa` 由 GitHub Actions（run 47508187730）在 `ios` 分支用 Xcode 26.4.1 构建，包内无 `_CodeSignature`。要装到真机，需要先按下面「iOS 源码构建」补上 Apple 签名 secrets，再重跑 workflow 导出签名版 IPA；模拟器构建产物不能作为真机 IPA 分发。
+**iOS**：`Vernier-6.1.0-ios-1.2.0.ipa` 由 GitHub Actions 用 Xcode 26.4.1 构建，包内无 `_CodeSignature`。要装到真机，需要先按下面「iOS 源码构建」补上 Apple 签名 secrets，再重跑 workflow 导出签名版 IPA；模拟器构建产物不能作为真机 IPA 分发。
 
 ---
 
@@ -75,7 +75,7 @@ Android 版在 `main` 分支，iOS 版（SwiftUI 原生移植）由 [`ios` 分�
 | **城市** | 查找城市或区县，保存常用地点，切换当前天气。网络异常时优先展示本地缓存和数据状态，不会白屏。 |
 | **交互与设置** | 三页横滑切换、可展开的玻璃导航、主题与物理天空、动效与玻璃强度、触觉、声音和单位设置。Android 另有桌面天气小组件； iOS 使用系统 Liquid Glass（iOS 26）/ 系统材质（iOS 17–25）。 |
 
-iOS 细节见 [ios/README.md](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/README.md)。
+iOS 细节见 [ios/README.md](https://github.com/zy839971925-zyy/Vernier/blob/main/ios/README.md)。
 
 ---
 
@@ -97,7 +97,7 @@ CI：`.github/workflows/build-apk.yml`（`main` 分支）。
 
 ### iOS
 
-需要 macOS、**Xcode 26 或更新版本**、XcodeGen 2.42 或更新版本。源码在 `ios` 分支的 `ios/` 目录，入口为 `ios/project.yml`，最低 iOS 17。
+需要 macOS、**Xcode 26 或更新版本**、XcodeGen 2.42 或更新版本。源码在 `main`（及 `ios` 分支）的 `ios/` 目录，入口为 `ios/project.yml`，最低 iOS 17。
 
 ```sh
 git switch ios
@@ -109,7 +109,7 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner 为 `macos-26`，会显式选中 Xcode 26、安装 XcodeGen、先做模拟器编译，再做真机目标构建。
+GitHub Actions：`.github/workflows/build-ios.yml`（`main` / `ios` 分支），runner 为 `macos-26`，会显式选中 Xcode 26、安装 XcodeGen、先做模拟器编译，再做真机目标构建。
 
 签名导出：默认 Bundle ID 为 `com.vernierweather.app`，Apple Team 与分发方式由维护者决定。仓库需在 Settings → Secrets 中配置：
 
@@ -119,7 +119,7 @@ GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner �
 - `PROVISIONING_PROFILE_BASE64`
 - `PROVISIONING_PROFILE_NAME`
 
-补齐后重跑 workflow 会自动走归档与 `exportArchive` 导出签名 IPA；未补齐时只产出 unsigned IPA artifact，不能真机安装。完整步骤见 [BUILD-IPA.md](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/BUILD-IPA.md)。
+补齐后重跑 workflow 会自动走归档与 `exportArchive` 导出签名 IPA；未补齐时只产出 unsigned IPA artifact，不能真机安装。完整步骤见 [BUILD-IPA.md](https://github.com/zy839971925-zyy/Vernier/blob/main/ios/docs/BUILD-IPA.md)。
 
 ## 文档
 
@@ -130,9 +130,9 @@ GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner �
 | [构建、签名与发布](docs/BUILD.md) | 环境、构建、验签、版本管理和 CI（Android） |
 | [验收与排障](docs/QA.md) | 最小验收与常见问题（Android） |
 | [数据与隐私](docs/DATA-AND-PRIVACY.md) | 服务、定位、缓存与许可边界 |
-| [iOS 说明](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/README.md) | SwiftUI 移植说明、布局与能力 |
-| [iOS 构建与签名](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/BUILD-IPA.md) | XcodeGen、归档、IPA 导出与 secrets |
-| [iOS 工程说明](https://github.com/zy839971925-zyy/Vernier/blob/ios/ios/docs/ENGINEERING.md) | 实现、数据和验收（iOS） |
+| [iOS 说明](https://github.com/zy839971925-zyy/Vernier/blob/main/ios/README.md) | SwiftUI 移植说明、布局与能力 |
+| [iOS 构建与签名](https://github.com/zy839971925-zyy/Vernier/blob/main/ios/docs/BUILD-IPA.md) | XcodeGen、归档、IPA 导出与 secrets |
+| [iOS 工程说明](https://github.com/zy839971925-zyy/Vernier/blob/main/ios/docs/ENGINEERING.md) | 实现、数据和验收（iOS） |
 | [第三方声明](THIRD_PARTY_NOTICES.md) | 依赖和素材归属 |
 | [更新记录](CHANGELOG.md) | 当前版本改动 |
 
@@ -146,6 +146,6 @@ GitHub Actions：`.github/workflows/build-ios.yml`（`ios` 分支），runner �
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.0.8](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.0.8) &nbsp;|&nbsp; Android APK（Debug） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-debug.apk) &nbsp;|&nbsp; IPA（unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.8/Vernier-6.0.8-ios-1.1.0.ipa) &nbsp;|&nbsp; 上版签名 APK · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release · [v6.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.1.0) &nbsp;|&nbsp; Android APK（Debug） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-debug.apk) &nbsp;|&nbsp; IPA（unsigned） · [直接下载](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.1.0/Vernier-6.1.0-ios-1.2.0.ipa) &nbsp;|&nbsp; 上版签名 APK · [v6.0.7](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)
 
 </div>

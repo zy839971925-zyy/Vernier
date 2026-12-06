@@ -1,6 +1,12 @@
 # 更新记录
 
-## 6.0.8（含 iOS 1.1.0）
+## 6.1.0（含 iOS 1.2.0）
+
+- Android 6.1.0（versionCode 20）与 iOS 1.2.0（build 3）同步发布，双端代码已合入 `main`：Android 在 `app/`，iOS 在 `ios/`。
+- Android：彻底消除长按时间轴时的抖动；引入 Haze 1.6.10 通透毛玻璃；仪表动画接入动效开关，降水节律柱可点同步拨盘，顶栏增加天光压暗层。
+- iOS/iPadOS：1:1 点阵大气面板与横屏仪表舱布局（四档响应，适配 iPad 横屏与 iPhone Duo）；点阵雷达、物理天光着色、Liquid Glass 与 scenePhase 自动刷新。
+- 两个 workflow 都在 `main` 上运行：`build-apk.yml` 与 `build-ios.yml`。
+
 
 - Android 6.0.8（versionCode 19）与 iOS 1.1.0（build 2）同步发布。
 - Android 长按时间轴：按下期间的明暗配色与系统栏切换延后到释放/取消后应用，取消只收尾自己持有的手势，超时释放不再落入点击；新增取消后不影响新拖拽的单测。
