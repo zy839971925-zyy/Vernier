@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Cross-platform diagonal-lock contract: a drag only locks to the tape when
+/// horizontal movement dominates vertical by this ratio. Matches Android's
+/// InfiniteTimeTape (abs(width) > abs(height) * 2.0) so flicks lock identically.
+private let tapeDiagonalLockRatio: CGFloat = 2.0
+
 /// 1:1 Android-parity time tape: normalized interpolated bars, rain peak dots, orange "此刻" anchor, midnight day labels, drag + tap.
 struct TimeTape: View {
     let forecast: Forecast
@@ -119,12 +124,12 @@ struct TimeTape: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 9)
                     .updating($dragging) { value, active, _ in
-                        if abs(value.translation.width) > abs(value.translation.height) * 1.25 { active = true }
+                        if abs(value.translation.width) > abs(value.translation.height) * tapeDiagonalLockRatio { active = true }
                     }
                     .onChanged { value in
                         guard !forecast.hours.isEmpty else { return }
                         if start == nil {
-                            guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                            guard abs(value.translation.width) > abs(value.translation.height) * tapeDiagonalLockRatio else { return }
                             start = Double(selectedIndex)
                             if feedback {
                                 VernierHaptics.shared.resetThrottle()

@@ -4,6 +4,10 @@ import SwiftUI
 /// otherwise preserve the existing instrument/data proportions.
 ///
 /// Architectural notes:
+/// - The `VERNIER_DUO_SDK` flag is intentionally OFF by default (it is not set in
+///   project.yml). Until the native ArrangementView path is compiled and verified
+///   against a real iOS 27.1+ SDK, Duo support is NOT claimed; `primaryWidth` only
+///   affects this fallback HStack proportion, it does not enable Duo layout.
 /// - On Xcode 27.1 / iOS 27.1+ SDK (`VERNIER_DUO_SDK` + `@available(iOS 27.1, *)`),
 ///   this container can delegate directly to SwiftUI's native `ArrangementView(.split)`
 ///   so primary (instrument cockpit) and secondary (data deck) panes automatically align

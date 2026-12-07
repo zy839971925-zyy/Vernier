@@ -11,10 +11,24 @@ struct RadarDotCanvas: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    // R09-05: cache the 1800-cell echo scan per (frames id, visualPos bucket)
+    // instead of rescanning every 30Hz tick. Reference boxes avoid mutating
+    // @State during body/Canvas evaluation.
+    private final class EchoCache { var key: String = ""; var value: Bool = false }
+    private final class GeometryCache {
+        var width: CGFloat = -1; var height: CGFloat = -1
+        var center: CGPoint = .zero; var plotRadius: CGFloat = -1; var maxKm: Double = -1
+        var spokes: [Path] = []; var rings: [(Path, Bool, Double)] = []
+    }
+    @State private var echoCache = EchoCache()
+    @State private var geometryCache = GeometryCache()
+
     private static let gridSize: Int = 30
     private static let sweepPeriod: Double = 9.0
 
     var body: some View {
+        // Parent passes animate=false when the radar page is not visible
+        // (VernierRoot gates on selectedTab), so the 30Hz sweep fully pauses off-tab.
         let shouldSweep = animate && !reduceMotion && (isLoading || !hasActiveEcho())
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldSweep)) { timeline in
             Canvas(opaque: false, rendersAsynchronously: false) { context, size in
@@ -26,15 +40,53 @@ struct RadarDotCanvas: View {
 
     private func hasActiveEcho() -> Bool {
         guard !frames.isEmpty else { return false }
+        let key = "\(frames.count)|\(frames.first?.id ?? 0)|\(Int(visualPos * 4))"
+        if key == echoCache.key { return echoCache.value }
         let clamped = min(max(visualPos, 0.0), Double(frames.count - 1))
         let i0 = Int(floor(clamped))
         let i1 = min(i0 + 1, frames.count - 1)
         let threshold = RadarSummaryEngine.echoThreshold
-        for v in frames[i0].intensities where v >= threshold { return true }
-        if i1 != i0 {
-            for v in frames[i1].intensities where v >= threshold { return true }
+        var found = false
+        for v in frames[i0].intensities where v >= threshold { found = true; break }
+        if !found && i1 != i0 {
+            for v in frames[i1].intensities where v >= threshold { found = true; break }
         }
-        return false
+        echoCache.key = key
+        echoCache.value = found
+        return found
+    }
+
+    /// Builds (and caches per size) the 12 spoke paths and 3 ring paths.
+    private func cachedDialGeometry(size: CGSize, center: CGPoint, plotRadius: CGFloat, maxKm: Double) -> ([Path], [(Path, Bool, Double)]) {
+        if abs(geometryCache.width - size.width) < 0.5, abs(geometryCache.height - size.height) < 0.5,
+           abs(geometryCache.center.x - center.x) < 0.5, abs(geometryCache.center.y - center.y) < 0.5,
+           abs(geometryCache.plotRadius - plotRadius) < 0.5, abs(geometryCache.maxKm - maxKm) < 0.01, !geometryCache.spokes.isEmpty {
+            return (geometryCache.spokes, geometryCache.rings)
+        }
+        var spokes: [Path] = []
+        for idx in 0..<12 {
+            let a = Double(idx) * .pi / 6.0
+            var spoke = Path()
+            spoke.move(to: CGPoint(x: center.x + plotRadius * 0.09 * cos(a), y: center.y + plotRadius * 0.09 * sin(a)))
+            spoke.addLine(to: CGPoint(x: center.x + plotRadius * cos(a), y: center.y + plotRadius * sin(a)))
+            spokes.append(spoke)
+        }
+        var rings: [(Path, Bool, Double)] = []
+        let defs: [(Double, Bool, Double)] = [(25, true, 0.15), (50, true, 0.22), (100, false, 0.28)]
+        for (km, dashed, alpha) in defs {
+            let ratio = km / maxKm
+            guard ratio > 0.02, ratio <= 1.04 else { continue }
+            let r = plotRadius * CGFloat(ratio)
+            rings.append((Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)), dashed, alpha))
+        }
+        geometryCache.width = size.width
+        geometryCache.height = size.height
+        geometryCache.center = center
+        geometryCache.plotRadius = plotRadius
+        geometryCache.maxKm = maxKm
+        geometryCache.spokes = spokes
+        geometryCache.rings = rings
+        return (spokes, rings)
     }
 
     private func drawRadar(in context: inout GraphicsContext, size: CGSize, date: Date, isDark: Bool) {
@@ -92,20 +144,12 @@ struct RadarDotCanvas: View {
 
         // 3. Range rings (25km dashed, 50km dashed, 100km solid) & 12 azimuth spokes
         let inkBase: Color = isDark ? .white : .black
-        for idx in 0..<12 {
-            let a = Double(idx) * .pi / 6.0
+        let (spokes, rings) = cachedDialGeometry(size: size, center: center, plotRadius: plotRadius, maxKm: maxKm)
+        for (idx, spoke) in spokes.enumerated() {
             let isCard = idx % 3 == 0
-            var spoke = Path()
-            spoke.move(to: CGPoint(x: center.x + plotRadius * 0.09 * cos(a), y: center.y + plotRadius * 0.09 * sin(a)))
-            spoke.addLine(to: CGPoint(x: center.x + plotRadius * cos(a), y: center.y + plotRadius * sin(a)))
             context.stroke(spoke, with: .color(inkBase.opacity(isCard ? 0.16 : 0.08)), style: StrokeStyle(lineWidth: isCard ? 0.8 : 0.6))
         }
-        let rings: [(Double, Bool, Double)] = [(25, true, 0.15), (50, true, 0.22), (100, false, 0.28)]
-        for (km, dashed, alpha) in rings {
-            let ratio = km / maxKm
-            guard ratio > 0.02, ratio <= 1.04 else { continue }
-            let r = plotRadius * CGFloat(ratio)
-            let p = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        for (p, dashed, alpha) in rings {
             context.stroke(p, with: .color(inkBase.opacity(alpha)),
                            style: dashed ? StrokeStyle(lineWidth: 0.85, dash: [3, 3.5]) : StrokeStyle(lineWidth: 0.95))
         }

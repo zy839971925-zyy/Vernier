@@ -14,6 +14,9 @@ struct RadarPage: View {
     @State private var playing = false
     @State private var playStartPos: Double = 0
     @State private var playStartTime: Date = .now
+    // R09-08: stored tasks so basemap/refresh work can be cancelled.
+    @State private var basemapTask: Task<Void, Never>?
+    @State private var reloadTask: Task<Void, Never>?
 
     private var frames: [RadarFrameSample] { store.radarTimeline?.frames ?? [] }
     private var nowIndex: Int { store.radarTimeline?.nowIndex ?? 0 }
@@ -58,7 +61,12 @@ struct RadarPage: View {
             if !dragging && !playing { syncVisualPosToNow() }
         }
         .onChange(of: scheme) { _, newScheme in
-            Task { await store.updateRadarBasemap(isDark: newScheme == .dark) }
+            basemapTask?.cancel()
+            basemapTask = Task { await store.updateRadarBasemap(isDark: newScheme == .dark) }
+        }
+        .onDisappear {
+            basemapTask?.cancel()
+            reloadTask?.cancel()
         }
     }
 
@@ -128,6 +136,7 @@ struct RadarPage: View {
                 .padding(.bottom, 88)
             } else if shortWindow {
                 ScrollView { content }
+                .id("radar-expanded-scroll")
             } else {
                 content
             }
@@ -158,6 +167,7 @@ struct RadarPage: View {
             .padding(.top, 10)
             .padding(.bottom, metrics.tier == .compact ? 88 : 28)
         }
+        .id("radar-main-scroll")
         .refreshable {
             playing = false
             await store.reloadRadar(force: true, isDark: scheme == .dark)
@@ -169,12 +179,13 @@ struct RadarPage: View {
 
     private var radarHeader: some View {
         HStack(alignment: .top) {
-            SectionHeader(title: "雷达", subtitle: "\(store.city.name) · 实况与未来 6 小时", swipe: swipe)
+            SectionHeader(title: "雷达", subtitle: "\(store.city.name) · \((store.radarTimeline?.hasLivePast ?? false) ? "实况与未来 6 小时" : "未来 6 小时降水推演")", swipe: swipe)
             VStack(alignment: .trailing, spacing: 5) {
                 Button {
                     playing = false
                     if feedback { VernierHaptics.shared.buttonFeedback() }
-                    Task {
+                    reloadTask?.cancel()
+                    reloadTask = Task {
                         await store.reloadRadar(force: true, isDark: scheme == .dark)
                         syncVisualPosToNow()
                     }
