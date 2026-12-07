@@ -249,8 +249,8 @@ object AtmosphericOpticsEngine {
             // near-white before the shader's soft tone map. Night/twilight stops
             // are far below this ceiling and are unchanged.
             val channelMax = max(r, max(g, b))
-            if (channelMax > 0.86) {
-                val scale = 0.86 / channelMax
+            if (channelMax > 0.82) {
+                val scale = 0.82 / channelMax
                 r *= scale
                 g *= scale
                 b *= scale
@@ -272,9 +272,18 @@ object AtmosphericOpticsEngine {
         val isDarkBottom = bottomLum < 0.24
         val isDarkSky = overallLum < 0.26f
         val daylight = smoothstep(0.42, 0.82, bottomLum)
-        val contentScrimAlphaTop = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.05 + daylight * 0.06)
-        val contentScrimAlphaMid = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.17 + daylight * 0.10)
-        val contentScrimAlphaBottom = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.23 + daylight * 0.10)
+        // The 4.5:1 body-text target is solved, not guessed. contentContrastDecision
+        // compares dark ink 0x141B26 (relative luminance 0.0097) with the
+        // *darkest* blended band, so the top band must stay bright enough for
+        // dark ink: blended >= 4.5 * (0.0097 + 0.05) - 0.05 = 0.21865. At day
+        // skies the raw top band is already close to that floor, so the top
+        // veil is kept tiny (its job is smoothing, not darkening) while the
+        // mid/bottom veils carry the exposure load below it. The 0.82 ceiling
+        // above keeps the brightest stop out of near-white while leaving the
+        // night/twilight palettes (all below the ceiling) unchanged.
+        val contentScrimAlphaTop = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.015 + daylight * 0.02)
+        val contentScrimAlphaMid = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.20 + daylight * 0.12)
+        val contentScrimAlphaBottom = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.28 + daylight * 0.16)
         val contrastDecision = contentContrastDecision(
             topLum = topLum,
             midLum = midLum,
