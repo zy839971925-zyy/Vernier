@@ -87,10 +87,10 @@ data class WeatherRenderState(
                 WeatherGlyphType.THUNDERSTORM -> 0.92f
             }
             val sanitizedCloudPct = slot.cloudCoverPercent?.let { pct ->
-                finiteOr(pct, 0.0).coerceIn(0.0, 100.0)
+                finiteOr(pct.toDouble(), 0.0).coerceIn(0.0, 100.0)
             }
             val effectiveCloud = sanitizedCloudPct?.let { pct ->
-                max((pct / 100f).coerceIn(0f, 1f), modelCloud * 0.55f)
+                max((pct / 100.0).coerceIn(0.0, 1.0).toFloat(), modelCloud * 0.55f)
             } ?: modelCloud
 
             val stratusRatio = when (glyphType) {
@@ -105,8 +105,8 @@ data class WeatherRenderState(
 
             val windSpeed = max(0.0, finiteOr(slot.windSpeedKmh, 0.0)).toFloat()
             val windMag = (windSpeed / 45f).coerceIn(0f, 1f)
-            val sanitizedWindDirDeg = finiteOr(slot.windDirDeg, 0.0) % 360.0
-            val windVectorX = (-sin(sanitizedWindDirDeg * PI / 180.0) * windMag).toFloat()
+            val sanitizedWindDirDeg = finiteOr(slot.windDirDeg.toDouble(), 0.0) % 360.0
+            val windVectorX = (-sin(sanitizedWindDirDeg * PI / 180.0) * windMag.toDouble()).toFloat()
 
             val precipKind = when (glyphType) {
                 WeatherGlyphType.LIGHT_RAIN ->

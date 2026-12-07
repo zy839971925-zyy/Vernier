@@ -13,7 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalMotionDurationScale
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -103,8 +103,10 @@ fun LiveWeatherAtmosphereLayer(
     val agslShaderBrush = remember(agslShader) {
         agslShader?.let { shader -> ShaderBrush(shader) }
     }
-    val motionDurationScale = LocalMotionDurationScale.current
-    val systemMotionScaleZero = motionDurationScale <= 0f
+    var systemMotionScaleZero by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        systemMotionScaleZero = (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f
+    }
     val count = 48
     // 确定性伪随机种子初始化 48 槽静态粒子池
     val seedX = remember { FloatArray(count) { i -> ((i * 37 + 13) % 97) / 97f } }
