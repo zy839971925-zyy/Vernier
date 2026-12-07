@@ -285,10 +285,12 @@ fun MultiDayTimeTape(
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        // M3: new press immediately invalidates any in-flight snap,
-                        // so the needle never travels toward an old target first.
-                        snapJob?.cancel()
-                        snapJob = null
+                        // R05-01: do not cancel an in-flight snap on the first down.
+                        // A pure vertical rejection can leave the existing snap
+                        // running to its detent; horizontal lock below performs the
+                        // required cancellation immediately before taking control.
+                        // Tap handling after pointer-up may still supersede the old
+                        // target by launching a new animation.
                         val startPos = down.position
                         var lockedHorizontal = false
                         var originVal = controller.visualVal

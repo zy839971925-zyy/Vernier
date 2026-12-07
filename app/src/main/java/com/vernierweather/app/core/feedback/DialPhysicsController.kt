@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /**
  * 精密外圈拨盘与时间带共用物理引擎：
- * - 单一事实源：visualVal 驱动 120Hz 渲染层（DrawScope 读取，零重组）
+ * - 单一事实源：visualVal 驱动约 60Hz 渲染层（DrawScope 读取，零重组）
  * - 迟滞防抖：±0.44 施密特触发门限，杜绝整点中缝颤抖连击
  * - 真实有界多日轴：支持从今日跨午夜平滑进入明日，并在端点施加机械橡胶带阻尼（c = 0.32）
  * - 临界阻尼无过冲吸附：f(t) = 1 - (1 + (6.6 - v)t) * exp(-6.6t)，任意时刻可打断重接
@@ -50,6 +50,10 @@ class DialPhysicsController(
 
     val hasActivePulse: Boolean
         get() = midnightPulse > 0f || nowAnchorPulse > 0f
+
+    /** Current anchor for TalkBack "back to now" navigation. */
+    val nowIndex: Int
+        get() = nowAnchorIndex()
 
     /** 最近一次拖动 EMA 角速度（格/秒）；反馈回调携带的即此值。 */
     val currentVelocity: Float
@@ -136,7 +140,9 @@ class DialPhysicsController(
             velocity *= 0.42f
         }
         lastStrokeNanos = nowNanos
-        visualVal = bounded
+        // R09-03: threshhold publication so sub-perceptual drag movement does not
+        // schedule another recomposition. Detent and velocity still use raw value.
+        if (abs(bounded - visualVal) >= 0.001f) visualVal = bounded
         val detentChanged = commitDetentWithHysteresis(bounded, force = false)
         // 5° 微棘轮：每过 1/3 格补一次轻触；整点/午夜/此刻由 detent 主事件发，不重复。
         val micro = microIndexOf(bounded)
@@ -215,7 +221,7 @@ class DialPhysicsController(
         val to = clampedTarget.toFloat()
         val dist = abs(to - from)
         if (!motionEnabled || dist <= 0.002f) {
-            visualVal = to
+            if (abs(to - visualVal) >= 0.001f) visualVal = to
             lastMicroIndex = microIndexOf(visualVal)
             if (carryReleaseVelocity) onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             return
@@ -235,12 +241,19 @@ class DialPhysicsController(
 
         try {
             val startNanos = withFrameNanos { it }
+            var nextVisualWriteNanos = startNanos + DIAL_VISUAL_FRAME_INTERVAL_NANOS
             while (true) {
                 val nowNanos = withFrameNanos { it }
                 if (revision != animationRevision) return
                 val t = ((nowNanos - startNanos) / 1_000_000_000f / durationSec).coerceIn(0f, 1f)
+                // Align state publication with ~60Hz even on higher-refresh displays.
+                if (t < 1f && nowNanos < nextVisualWriteNanos) continue
+                nextVisualWriteNanos = nowNanos + DIAL_VISUAL_FRAME_INTERVAL_NANOS
                 val u = (1f - (1f + (6.6f - vNorm) * t) * exp(-6.6f * t)) / normDenom
-                visualVal = if (t >= 1f) to else from + delta * u.coerceIn(0f, 1f)
+                val candidateVisualVal = if (t >= 1f) to else from + delta * u.coerceIn(0f, 1f)
+                if (t >= 1f || abs(candidateVisualVal - visualVal) >= 0.001f) {
+                    visualVal = candidateVisualVal
+                }
                 if (t >= 1f) break
             }
             lastMicroIndex = microIndexOf(visualVal)
@@ -269,6 +282,7 @@ class DialPhysicsController(
 
 internal const val DIAL_MICRO_DETENT_STEP = 1f / 3f
 internal const val DIAL_FEEDBACK_MIN_GAP_NS = 33_000_000L
+internal const val DIAL_VISUAL_FRAME_INTERVAL_NANOS = 16_666_667L
 
 fun shortestDelta(delta: Float, period: Float): Float {
     val wrapped = ((delta + period * 0.5f) % period + period) % period

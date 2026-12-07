@@ -72,9 +72,9 @@ object AtmosphericSkyShader {
             if (rnd < 0.966) return 0.0;
             float2 jitter = float2(hash21(cell + 13.7), hash21(cell + 29.3)) - 0.5;
             float d = length(f - jitter * 0.55);
-            float core = smoothstep(0.11, 0.015, d);
+            float core = 1.0 - smoothstep(0.015, 0.11, d);
             float twinkle = 0.58 + 0.42 * sin(t * (1.2 + fract(rnd * 37.0) * 1.8) + rnd * 62.83);
-            float horizonFade = smoothstep(0.72, 0.06, uv.y);
+            float horizonFade = 1.0 - smoothstep(0.06, 0.72, uv.y);
             return core * twinkle * horizonFade * (0.45 + 0.55 * fract(rnd * 91.0));
         }
 
@@ -116,7 +116,7 @@ object AtmosphericSkyShader {
                 float halo = exp(-mDist * 7.5) * 0.14 * uMoonVisibility;
                 sky += float3(0.74, 0.82, 0.96) * halo;
 
-                float disc = smoothstep(moonR + 0.003, moonR - 0.002, mDist);
+                float disc = 1.0 - smoothstep(moonR - 0.002, moonR + 0.003, mDist);
                 if (disc > 0.001) {
                     float phaseAngle = uLunarPhase * 6.2831853;
                     float2 normP = md / moonR;
@@ -135,7 +135,7 @@ object AtmosphericSkyShader {
                 float mainCloud = cloudFBM(baseUV, float2(windVel, 0.0025), uTime, uStratusRatio);
                 float highCloud = cloudFBM(baseUV * 1.75 + float2(7.3, 4.1), float2(windVel * 1.45, 0.0015), uTime, 0.25);
                 float combinedCloud = clamp(mainCloud * 0.78 + highCloud * 0.34, 0.0, 1.0);
-                float verticalMask = smoothstep(0.96, 0.08, uv.y);
+                float verticalMask = 1.0 - smoothstep(0.08, 0.96, uv.y);
                 float2 sunDelta = (uv - uSunAnchor) * float2(aspect, 1.0);
                 float sunSilver = exp(-length(sunDelta) * 2.6) * uDayWeight * (1.0 - uStratusRatio * 0.65);
                 float3 cloudDay = mix(float3(0.94, 0.96, 0.99), uMidRGB * 0.80, uCloudCover * 0.60) + uSunGlowRGB * sunSilver * 0.22;
@@ -152,7 +152,7 @@ object AtmosphericSkyShader {
             }
 
             if (uThunder > 0.01) {
-                float upperFlash = smoothstep(0.62, 0.02, uv.y);
+                float upperFlash = 1.0 - smoothstep(0.02, 0.62, uv.y);
                 float localCloud = valueNoise(float2(uv.x * aspect * 2.4 + 3.1, uv.y * 2.8));
                 sky += float3(0.72, 0.82, 1.0) * uThunder * upperFlash * (0.55 + 0.45 * localCloud) * 0.26;
             }
@@ -176,7 +176,7 @@ object AtmosphericSkyShader {
         timeSec: Float,
         skyFrame: AtmosphericOpticsEngine.SkyOpticalFrame,
         state: WeatherRenderState
-    ): ShaderBrush {
+    ): Unit {
         val z = skyFrame.stops[0]
         val m = skyFrame.stops[2]
         val h = skyFrame.stops[4]
@@ -204,7 +204,6 @@ object AtmosphericSkyShader {
         shader.setFloatUniform("uNightWeight", state.nightWeight)
         shader.setFloatUniform("uLunarPhase", state.lunarPhase)
         shader.setFloatUniform("uMoonVisibility", state.moonVisibility)
-        return ShaderBrush(shader)
     }
 
     fun restrainedThunderPulse(elapsedSec: Double): Double {

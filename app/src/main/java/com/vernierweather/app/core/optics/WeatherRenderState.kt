@@ -64,7 +64,11 @@ data class WeatherRenderState(
             skyFrame: AtmosphericOpticsEngine.SkyOpticalFrame,
             allowThunderFlash: Boolean = true
         ): WeatherRenderState {
-            val sun = skyFrame.solarElevationDeg
+            // R04 NONFINITE guard: every numeric meteorological input enters the
+            // renderer only after a finite/range check. A corrupt cache or bad
+            // provider payload degrades to a deterministic no-sun default instead
+            // of poisoning AGSL/Metal uniforms with NaN/Inf.
+            val sun = finiteOr(skyFrame.solarElevationDeg, 0.0).coerceIn(-90.0, 90.0)
             val dayWeight = smoothstep(-4.0, 12.0, sun).toFloat()
             val nightWeight = (1.0 - smoothstep(-10.0, -2.0, sun)).toFloat()
             val twilightWeight = (smoothstep(-9.0, -1.0, sun) * (1.0 - smoothstep(2.0, 14.0, sun))).toFloat()
@@ -82,7 +86,10 @@ data class WeatherRenderState(
                 WeatherGlyphType.HEAVY_RAIN -> 0.88f
                 WeatherGlyphType.THUNDERSTORM -> 0.92f
             }
-            val effectiveCloud = slot.cloudCoverPercent?.let { pct ->
+            val sanitizedCloudPct = slot.cloudCoverPercent?.let { pct ->
+                finiteOr(pct, 0.0).coerceIn(0.0, 100.0)
+            }
+            val effectiveCloud = sanitizedCloudPct?.let { pct ->
                 max((pct / 100f).coerceIn(0f, 1f), modelCloud * 0.55f)
             } ?: modelCloud
 
@@ -96,9 +103,10 @@ data class WeatherRenderState(
                 WeatherGlyphType.CLEAR_DAY, WeatherGlyphType.CLEAR_NIGHT -> 0.15f
             }
 
-            val windSpeed = max(0.0, slot.windSpeedKmh).toFloat()
+            val windSpeed = max(0.0, finiteOr(slot.windSpeedKmh, 0.0)).toFloat()
             val windMag = (windSpeed / 45f).coerceIn(0f, 1f)
-            val windVectorX = (-sin(slot.windDirDeg * PI / 180.0) * windMag).toFloat()
+            val sanitizedWindDirDeg = finiteOr(slot.windDirDeg, 0.0) % 360.0
+            val windVectorX = (-sin(sanitizedWindDirDeg * PI / 180.0) * windMag).toFloat()
 
             val precipKind = when (glyphType) {
                 WeatherGlyphType.LIGHT_RAIN ->
@@ -108,8 +116,8 @@ data class WeatherRenderState(
                 WeatherGlyphType.SLEET -> WeatherPrecipitationKind.SLEET
                 else -> WeatherPrecipitationKind.NONE
             }
-            val rawRain = slot.precipMm.toFloat().coerceAtLeast(0f)
-            val rawSnow = (slot.snowfallMm ?: 0.0).toFloat().coerceAtLeast(0f)
+            val rawRain = finiteOr(slot.precipMm, 0.0).toFloat().coerceAtLeast(0f)
+            val rawSnow = finiteOr(slot.snowfallMm ?: 0.0, 0.0).toFloat().coerceAtLeast(0f)
             val precipIntensity = when (precipKind) {
                 WeatherPrecipitationKind.NONE -> 0f
                 WeatherPrecipitationKind.DRIZZLE -> (rawRain / 2.5f).coerceIn(0.28f, 1f)
@@ -124,8 +132,9 @@ data class WeatherRenderState(
                 WeatherGlyphType.WINDY_DUST -> 0.48f
                 else -> 0f
             }
-            val visExtinction = if (slot.visibilityMeters > 0.0) {
-                val km = slot.visibilityMeters / 1000.0
+            val sanitizedVisibility = finiteOr(slot.visibilityMeters, 0.0).coerceAtLeast(0.0)
+            val visExtinction = if (sanitizedVisibility > 0.0) {
+                val km = sanitizedVisibility / 1000.0
                 (1.0 - exp(-2.2 / max(0.4, km))).toFloat().coerceIn(0f, 0.95f)
             } else 0f
             val hazeExtinction = max(baseHaze, visExtinction).coerceIn(0f, 1f)
@@ -139,8 +148,11 @@ data class WeatherRenderState(
             val sunNormY = (0.74 - max(0.0, sun) / 72.0 * 0.58).coerceIn(0.12, 0.76).toFloat()
             val sunNormX = if (skyFrame.isTwilight) 0.76f else 0.72f
 
-            val seedRaw = sin(city.latitude * 12.9898 + city.longitude * 78.233) * 43758.5453
-            val deterministicSeed = (seedRaw - floor(seedRaw)).toFloat()
+            val safeLat = finiteOr(city.latitude, 0.0).coerceIn(-90.0, 90.0)
+            val safeLon = finiteOr(city.longitude, 0.0).coerceIn(-180.0, 180.0)
+            val seedRaw = sin(safeLat * 12.9898 + safeLon * 78.233) * 43758.5453
+            val seedNorm = ((seedRaw % 1.0) + 1.0) % 1.0
+            val deterministicSeed = if (seedNorm.isFinite()) seedNorm.toFloat() else 0f
 
             val thunder = if (glyphType == WeatherGlyphType.THUNDERSTORM && allowThunderFlash) 1f else 0f
 
@@ -171,5 +183,13 @@ data class WeatherRenderState(
             val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
             return t * t * (3.0 - 2.0 * t)
         }
+
+        /** Finite numeric guard shared by all render-state inputs. */
+        private fun finiteOr(value: Double, fallback: Double): Double =
+            if (value.isFinite()) value else fallback
+
+        /** Finite numeric guard shared by all render-state inputs. */
+        private fun finiteOr(value: Float, fallback: Float): Float =
+            if (value.isFinite()) value else fallback
     }
 }

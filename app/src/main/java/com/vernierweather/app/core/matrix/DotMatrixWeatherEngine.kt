@@ -132,7 +132,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
         val tauStorm = t % 3.6f
         val boltPulse = if (params.type == WeatherGlyphType.THUNDERSTORM) {
-            if (!motionEnabled) 0.88f
+            if (!motionEnabled) 0.50f
             else max(
                 ss(0f, 0.025f, tauStorm) * exp(-11.5f * tauStorm),
                 0.68f * ss(0.14f, 0.165f, tauStorm) * exp(-15.0f * max(0f, tauStorm - 0.14f))
@@ -239,7 +239,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                     )
                     val boltHalo = 1f - ss(0.11f, 0.17f, dBolt)
                     val rainRes = evalRainField(u, v, t, w, 0.68f, windSign, heavy = false) * (1f - boltHalo)
-                    val boltBase = max(boltPulse, 0.74f)
+                    val boltBase = if (!motionEnabled) 0.50f else max(boltPulse, 0.74f)
                     val boltL = boltBase * (1f - ss(0.024f, 0.056f, dBolt))
                     val distCore = (u - 0.02f) * (u - 0.02f) + (v + 0.04f) * (v + 0.04f)
                     val glowL = (0.45f * stormAfterglow + chargeBreath) * exp(-3.2f * distCore) * mCloud
