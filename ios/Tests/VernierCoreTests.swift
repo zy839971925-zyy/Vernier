@@ -189,9 +189,9 @@ extension VernierCoreTests {
                                     "white ink must clear the 3:1 regression floor")
         XCTAssertGreaterThan(sky.contrastScrimIntensity, 0.02,
                              "bright daylight must lift sky-only contrast")
-        XCTAssertLessThanOrEqual(sky.contrastScrimIntensity, 0.42)
+        XCTAssertLessThanOrEqual(sky.contrastScrimIntensity, 0.55)
         XCTAssertGreaterThanOrEqual(
-            sky.whiteTextContrastAfterScrim(sky.contrastScrimIntensity), 3.0)
+            sky.whiteTextContrastAfterScrim(sky.contrastScrimIntensity), 4.5)
         // The jump from zenith to horizon must not read as deep-blue to white.
         XCTAssertLessThan(sky.worstTextLuminance - sky.topLuminance, 0.20)
     }

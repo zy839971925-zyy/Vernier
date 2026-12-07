@@ -207,12 +207,17 @@ struct OpticalSky: Equatable {
         return Self.luminanceContrast(foregroundLuminance: 1.0, backgroundLuminance: effectiveBackground)
     }
 
-    /// 0 for night skies; a bounded, non-muddy lift for bright day skies.
+    /// 0 for night skies; a bounded lift for bright day skies that solves for
+    /// an effective background luminance of 0.18 (~4.5:1 white-ink contrast)
+    /// instead of a fixed percentage, so night remains un-scrimmed.
     var contrastScrimIntensity: Double {
         guard recommendedDark else { return 0.10 }
         let worst = worstTextLuminance
-        guard worst > 0.15 else { return 0 }
-        return min(0.42, max(0, (worst - 0.15) * 0.90))
+        let target: Double = 0.18
+        let scrimLuminance: Double = 0.03
+        guard worst > target else { return 0 }
+        let amount = (worst - target) / max(0.001, worst - scrimLuminance)
+        return min(0.55, max(0, amount))
     }
 
     var zenithRGB: SkyRGB { stops.first ?? SkyRGB(0.29, 0.46, 0.64) }

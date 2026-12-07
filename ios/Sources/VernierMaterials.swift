@@ -305,9 +305,9 @@ struct SkyContentContrastScrim: View {
         if intensity > 0.01 {
             LinearGradient(
                 stops: [
-                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.55), location: 0.0),
-                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.34), location: 0.46),
-                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.24), location: 1.0)
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.72), location: 0.0),
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.88), location: 0.46),
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
