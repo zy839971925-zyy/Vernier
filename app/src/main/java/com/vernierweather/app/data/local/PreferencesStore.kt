@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import android.util.Log
 
 private val Context.konghouDataStore by preferencesDataStore(name = "konghou_prefs")
 
@@ -164,32 +167,80 @@ class PreferencesStore(private val context: Context) {
  * 0ms 冷启动与离线天气快照缓存（基于应用私有 filesDir 的轻量 JSON 持久化）
  */
 class WeatherCacheStore(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val cacheDir = File(context.filesDir, "weather_cache_v1").apply { mkdirs() }
+    private val delegate = WeatherCacheFileStore(File(context.filesDir, "weather_cache_v1"))
 
-    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO) {
-        runCatching {
-            val key = cacheKey(providerId, bundle.city.id)
-            val target = File(cacheDir, "$key.json")
-            val tmp = File(cacheDir, "$key.json.tmp")
-            tmp.writeText(json.encodeToString(bundle))
-            if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
+    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): Boolean =
+        delegate.saveBundle(bundle, providerId)
+
+    fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? =
+        delegate.loadBundle(cityId, providerId)
+
+    fun cacheKey(providerId: WeatherProviderId, cityId: String): String =
+        delegate.cacheKey(providerId, cityId)
+}
+
+/**
+ * Pure-JVM file cache (no Context) so JVM tests can exercise save/load,
+ * corrupt fallback and legacy migration against a temp directory.
+ */
+class WeatherCacheFileStore(cacheDir: File) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val dir: File = cacheDir.apply { mkdirs() }
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    private fun lockFor(key: String): Any = locks.computeIfAbsent(key) { Any() }
+
+    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): Boolean {
+        val key = cacheKey(providerId, bundle.city.id)
+        synchronized(lockFor(key)) {
+            var tmp: File? = null
+            try {
+                val target = File(dir, "$key.json")
+                tmp = File(dir, "$key.${UUID.randomUUID()}.tmp")
+                File(dir, "$key.json.tmp").takeIf { it.exists() }?.delete()
+                tmp.writeText(json.encodeToString(bundle))
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                }
+                return true
+            } catch (e: Throwable) {
+                Log.w("WeatherCacheStore", "saveBundle failed for $key", e)
+                return false
+            } finally {
+                tmp?.takeIf { it.exists() }?.delete()
+            }
         }
     }
 
-    fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? = runCatching {
-        val scoped = File(cacheDir, "${cacheKey(providerId, cityId)}.json")
-        val target = when {
-            scoped.exists() -> scoped
-            providerId == WeatherProviderId.OPEN_METEO -> File(cacheDir, "${sanitizeId(cityId)}.json")
-            else -> return null
+    fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? {
+        val key = cacheKey(providerId, cityId)
+        val scoped = File(dir, "$key.json")
+        // Legacy probe: pre-fix build wrote "$key .json" (trailing space bug).
+        val legacySpaced = File(dir, "$key .json")
+        val legacyUnscoped = if (providerId == WeatherProviderId.OPEN_METEO) {
+            File(dir, "${sanitizeId(cityId)}.json")
+        } else {
+            null
         }
-        if (!target.exists()) return null
-        json.decodeFromString<WeatherBundle>(target.readText())
-    }.getOrNull()
+        for (candidate in listOfNotNull(scoped, legacySpaced, legacyUnscoped)) {
+            if (!candidate.exists()) continue
+            val decoded = runCatching {
+                json.decodeFromString<WeatherBundle>(candidate.readText())
+            }.getOrNull() ?: continue
+            if (candidate == legacySpaced && !scoped.exists()) {
+                synchronized(lockFor(key)) {
+                    if (!scoped.exists()) {
+                        runCatching { candidate.copyTo(scoped, overwrite = true) }
+                    }
+                }
+            }
+            return decoded
+        }
+        return null
+    }
 
     fun cacheKey(providerId: WeatherProviderId, cityId: String): String =
-        "${providerId.wireKey}_${sanitizeId(cityId)}" 
+        "${providerId.wireKey}_${sanitizeId(cityId)}"
 
     private fun sanitizeId(id: String): String =
         id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
