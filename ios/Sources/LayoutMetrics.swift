@@ -39,6 +39,10 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     let isVerticalBarPose: Bool
     let hasActiveDivision: Bool
     let avoidsCenteredNavigation: Bool
+    /// True when Dynamic Type is an accessibility size (AX1+). In that case the
+    /// tier is downgraded one step and split columns are disabled so text
+    /// scaling cannot squeeze the right deck (F-Layout-04 / A11Y-02).
+    let usesAccessibilityLayout: Bool
 
     var aspectRatio: CGFloat {
         guard size.height > 1 else { return 1 }
@@ -54,12 +58,37 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         }
     }
 
+    /// Minimum usable width for the right instrument deck. Below this the
+    /// split cockpit would render a ~178pt sliver (F-Layout-01), so the layout
+    /// falls back to a single-column scroll instead.
+    static let minimumSplitDeckWidth: CGFloat = 260
+
+    /// Candidate left-cockpit width WITHOUT consulting usesSplitColumns
+    /// (avoids recursion when probing whether a split is feasible).
+    private var candidateLeftCockpitWidth: CGFloat {
+        switch tier {
+        case .compact: return size.width
+        case .medium: return min(max(size.width * 0.42, 290), 350)
+        case .expandedStandard: return min(max(size.width * 0.37, 332), 384)
+        case .expandedUltra: return min(max(size.width * 0.31, 384), 420)
+        }
+    }
+
+    private var candidateRightDeckWidth: CGFloat {
+        max(0, size.width - candidateLeftCockpitWidth - horizontalPadding * 2 - 24)
+    }
+
     var usesSplitColumns: Bool {
+        // Accessibility sizes never split: scaled text would crush the right deck.
+        if usesAccessibilityLayout { return false }
         // Allow split cockpit on expanded tiers, or on medium landscape containers
-        // with comfortable width (e.g. iPhone Duo unfolded landscape / compact iPad split).
-        if hasActiveDivision && size.width >= 540 { return true }
-        if tier == .expandedStandard || tier == .expandedUltra { return true }
-        return tier == .medium && isLandscapeContainer && size.width >= 720
+        // with comfortable width (e.g. iPhone Duo unfolded landscape / compact iPad split),
+        // but only when the right deck can actually reach the minimum width.
+        let wantsSplit: Bool
+        if hasActiveDivision && size.width >= 540 { wantsSplit = true }
+        else if tier == .expandedStandard || tier == .expandedUltra { wantsSplit = true }
+        else { wantsSplit = tier == .medium && isLandscapeContainer && size.width >= 720 }
+        return wantsSplit && candidateRightDeckWidth >= Self.minimumSplitDeckWidth
     }
 
     var usesTopNavigation: Bool {
@@ -142,7 +171,8 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         isLandscapeContainer: false,
         isVerticalBarPose: false,
         hasActiveDivision: false,
-        avoidsCenteredNavigation: false
+        avoidsCenteredNavigation: false,
+        usesAccessibilityLayout: false
     )
 
     /// Pure, O(1) tier resolution safe to call on every live geometry change.
@@ -163,7 +193,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         // where system toolbars/tab bars sit vertically on the side to maximize vertical content space.
         let isVerticalBarPose = isLandscapeContainer && height < 460 && width < 920
 
-        let tier: VernierLayoutTier
+        var tier: VernierLayoutTier
         if let prev = previousTier {
             switch prev {
             case .compact:
@@ -195,6 +225,20 @@ struct VernierLayoutMetrics: Equatable, Sendable {
             }
         }
 
+        // F-Layout-04 / A11Y-02: actually consume Dynamic Type. Accessibility
+        // sizes (AX1 and larger) drop one tier so scaled text keeps room; normal
+        // tiers are unchanged. Split columns are additionally disabled via
+        // usesAccessibilityLayout in usesSplitColumns.
+        let accessibilityLayout = dynamicType.isAccessibilitySize
+        if accessibilityLayout {
+            switch tier {
+            case .compact: break
+            case .medium: tier = .compact
+            case .expandedStandard: tier = .medium
+            case .expandedUltra: tier = .expandedStandard
+            }
+        }
+
         return VernierLayoutMetrics(
             size: size,
             tier: tier,
@@ -202,7 +246,8 @@ struct VernierLayoutMetrics: Equatable, Sendable {
             isLandscapeContainer: isLandscapeContainer,
             isVerticalBarPose: isVerticalBarPose,
             hasActiveDivision: hasActiveDivision,
-            avoidsCenteredNavigation: avoidsCenteredNavigation
+            avoidsCenteredNavigation: avoidsCenteredNavigation,
+            usesAccessibilityLayout: accessibilityLayout
         )
     }
 }

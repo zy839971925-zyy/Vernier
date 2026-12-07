@@ -45,6 +45,8 @@ struct WeatherPage: View {
             header(forecast: forecast, reading: reading)
             VernierAdaptiveSplitContainer(spacing: 24, primaryWidth: metrics.leftCockpitWidth) {
                 // Left Sticky Cockpit Column (clamped 332-420pt): Dial + Hero Temp + TimeTape + 2x2 Advice
+                // F-Layout-02: stable scroll identity so tier switches do not
+                // reset the scroll position.
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 14) {
                         instrument(forecast, reading)
@@ -53,6 +55,7 @@ struct WeatherPage: View {
                     }
                     .padding(.bottom, 24)
                 }
+                .id("weather-left-scroll")
             } secondary: {
                 // Right Bento Instrument Deck (Full 1:1 Android Dot-Matrix & Physical Micro-Gauges)
                 ScrollView(.vertical, showsIndicators: false) {
@@ -106,6 +109,7 @@ struct WeatherPage: View {
                     }
                     .padding(.bottom, 28)
                 }
+                .id("weather-right-scroll")
                 .refreshable { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
                 .frame(maxWidth: .infinity)
             }
@@ -181,6 +185,7 @@ struct WeatherPage: View {
             .padding(.top, 10)
             .padding(.bottom, metrics.tier == .compact ? 88 : 28)
         }
+        .id("weather-main-scroll")
         .refreshable { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
     }
 

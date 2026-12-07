@@ -80,6 +80,8 @@ struct VernierRoot: View {
     // Independent 150ms trailing debounce ONLY for heavy GPU render surfaces
     // (Metal sky shader + particle Canvas) so Stage Manager drags never stripe or thrash GPU.
     @State private var renderSettleTask: Task<Void, Never>? = nil
+    @State private var refreshTask: Task<Void, Never>? = nil
+    @State private var sceneActiveTask: Task<Void, Never>? = nil
     @State private var lastSettledRenderSize: CGSize = CGSize(width: 393, height: 852)
     @State private var isResizingRenderSurface = false
     @State private var radarWarmupTask: Task<Void, Never>?
@@ -132,13 +134,29 @@ struct VernierRoot: View {
         return store.currentSky
     }
 
+    // R09-07: memoize the resolved reading in a reference box keyed on
+    // (previewIndex, selectedTime, forecast) so geometry-only updates reuse it.
+    // A reference box avoids mutating @State from inside body evaluation.
+    private final class RenderReadingCache {
+        var key: String = ""
+        var value: Reading?
+    }
+    @State private var renderReadingCache = RenderReadingCache()
+
     private var renderReading: Reading? {
+        let key = "\(store.previewIndex.map { String($0) } ?? "x")|\(store.selectedTime?.timeIntervalSince1970 ?? -1)|\(store.forecast?.current.time.timeIntervalSince1970 ?? -1)"
+        if key == renderReadingCache.key, let cached = renderReadingCache.value { return cached }
+        let resolved: Reading?
         if let preview = store.previewIndex,
            let hours = store.forecast?.hours, !hours.isEmpty, preview.isFinite {
             let index = Int(min(Double(hours.count - 1), max(0, preview)).rounded())
-            return hours[index]
+            resolved = hours[index]
+        } else {
+            resolved = currentReading ?? ambientReading
         }
-        return currentReading ?? ambientReading
+        renderReadingCache.key = key
+        renderReadingCache.value = resolved
+        return resolved
     }
 
     private var activeRenderState: WeatherRenderState? {
@@ -169,7 +187,9 @@ struct VernierRoot: View {
                     sky: sky,
                     renderState: activeRenderState,
                     animate: animate && ambientMotion,
-                    paused: store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface
+                    // R09-02: the Metal sky is also paused off the weather tab so it
+                    // does not burn GPU while radar/cities are on screen.
+                    paused: router.selectedTab != .weather || store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface
                 )
             } else {
                 LinearGradient(
@@ -334,7 +354,8 @@ struct VernierRoot: View {
                 radarWarmupTask?.cancel()
                 store.handleSceneDidEnterBackground()
             case .active:
-                Task {
+                sceneActiveTask?.cancel()
+                sceneActiveTask = Task {
                     await store.handleSceneDidBecomeActive(isDark: effectiveDark)
                     updateSkyAppearance()
                 }
@@ -342,7 +363,8 @@ struct VernierRoot: View {
             }
         }
         .onChange(of: router.refreshRevision) { _, _ in
-            Task {
+            refreshTask?.cancel()
+            refreshTask = Task {
                 switch router.selectedTab {
                 case .weather: await store.manualRefresh(includeRadar: false, isDark: effectiveDark)
                 case .radar: await store.manualRefresh(includeRadar: true, isDark: effectiveDark)
@@ -350,6 +372,10 @@ struct VernierRoot: View {
                 }
                 updateSkyAppearance()
             }
+        }
+        .onDisappear {
+            refreshTask?.cancel()
+            sceneActiveTask?.cancel()
         }
         .onChange(of: store.forecast?.fetched, initial: true) { _, _ in updateSkyAppearance() }
         .onChange(of: store.selectedTime) { _, _ in if store.previewIndex == nil { updateSkyAppearance() } }
@@ -380,6 +406,10 @@ struct VernierRoot: View {
 
     private func select(_ next: VernierTab) {
         guard next != router.selectedTab else { return }
+        // R05-07: switching tabs cancels any in-flight dial/tape drag so the
+        // preview does not leak into the next page. previewIndex is the shared
+        // drag state; dial/tape local drag flags end with their gestures, and
+        // clearing previewIndex here releases the frozen render state.
         store.previewIndex = nil
         withAnimation(animate ? .smooth(duration: 0.24) : nil) { router.select(next) }
         if feedback { VernierHaptics.shared.confirm() }
@@ -414,6 +444,9 @@ struct TopSegmentedGlassNav: View {
                     }
                     .padding(.horizontal, 16)
                     .frame(height: 36)
+                    // UI/UX-05 / R05-04: visual pill stays 36pt, hit area is
+                    // enlarged to the 44pt minimum with extra vertical padding.
+                    .padding(.vertical, 4)
                     .background {
                         if active {
                             Capsule()
@@ -421,7 +454,7 @@ struct TopSegmentedGlassNav: View {
                                 .matchedGeometryEffect(id: "topNavPill", in: navSpace)
                         }
                     }
-                    .contentShape(Capsule())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PressScale(animate: animate))
                 .hoverEffect(.lift)
@@ -465,6 +498,9 @@ struct FloatingNavigation: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("页面导航")
+        // R05-06: an external tab switch (swipe, keyboard shortcut, deep link)
+        // must collapse the expanded capsule like Android's bar does.
+        .onChange(of: selection) { _, _ in setExpanded(false) }
         .onDisappear { collapseTask?.cancel() }
     }
 
