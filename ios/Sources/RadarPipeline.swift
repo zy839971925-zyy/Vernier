@@ -17,13 +17,16 @@ struct RadarPipeline: Sendable {
         }
     }
 
-    func fetchUnifiedTimeline(city: City, timezone: TimeZone) async -> RadarTimeline {
+    /// Cancellation is propagated as `CancellationError` instead of being
+    /// swallowed into an empty/fallback timeline.
+    func fetchUnifiedTimeline(city: City, timezone: TimeZone) async throws -> RadarTimeline {
         let maxRadiusKm = RadarBasemapRepository.maxRadiusKm(forLatitude: city.latitude)
         async let liveTask = fetchRainViewerPast(city: city, timezone: timezone, maxRadiusKm: maxRadiusKm)
         async let futureTask = fetchOpenMeteoFuture(city: city, timezone: timezone, maxRadiusKm: maxRadiusKm)
 
         let liveFrames = await liveTask
         let futureFrames = await futureTask
+        try Task.checkCancellation()
 
         var merged: [RadarFrameSample] = []
         merged.append(contentsOf: liveFrames)
@@ -63,6 +66,7 @@ struct RadarPipeline: Sendable {
     // MARK: - RainViewer Live Past (6 frames, color=2 Universal Blue, 30x30 sampling)
 
     private func fetchRainViewerPast(city: City, timezone: TimeZone, maxRadiusKm: Float) async -> [RadarFrameSample] {
+        if Task.isCancelled { return [] }
         guard let metaURL = URL(string: "https://api.rainviewer.com/public/weather-maps.json") else { return [] }
         guard let (data, resp) = try? await session.data(from: metaURL),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -78,6 +82,7 @@ struct RadarPipeline: Sendable {
         let lonStr = String(format: "%.4f", city.longitude)
 
         var results: [RadarFrameSample] = []
+        if Task.isCancelled { return [] }
         await withTaskGroup(of: RadarFrameSample?.self) { group in
             for item in past {
                 guard let url = URL(string: "\(host)\(item.path)/256/7/\(latStr)/\(lonStr)/2/0_0.png") else { continue }
@@ -106,12 +111,14 @@ struct RadarPipeline: Sendable {
                 if let sample { results.append(sample) }
             }
         }
+        if Task.isCancelled { return [] }
         return results.sorted { $0.epochSeconds < $1.epochSeconds }
     }
 
     // MARK: - Open-Meteo 5x5 Grid Upsampled to 30x30 (Future 6h)
 
     private func fetchOpenMeteoFuture(city: City, timezone: TimeZone, maxRadiusKm: Float) async -> [RadarFrameSample] {
+        if Task.isCancelled { return [] }
         let clampedLat = min(max(city.latitude, -84.0), 84.0)
         let cosLat = max(0.25, cos(clampedLat * .pi / 180.0))
         let halfDegLat = min(max(Double(maxRadiusKm) / 111.32, 0.35), 1.45)

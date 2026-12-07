@@ -7,6 +7,12 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
     let detail: String
     let latitude: Double
     let longitude: Double
+    /// IANA timezone for this record (learned from Open-Meteo `timezone: auto`
+    /// after a successful forecast; nil until learned). Mirrors Android
+    /// `CityRecord.timezone` so QWeather day/night and date boundaries use
+    /// the city's zone, not the device's. Optional keeps older persisted
+    /// city JSON decodable.
+    let timezoneIdentifier: String? = nil
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
@@ -17,7 +23,8 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
         name: "上海",
         detail: "中国",
         latitude: 31.22222,
-        longitude: 121.45806
+        longitude: 121.45806,
+        timezoneIdentifier: "Asia/Shanghai"
     )
 }
 
@@ -178,7 +185,11 @@ struct Forecast: Codable, Equatable, Sendable {
         self.o3 = o3
     }
 
-    var zone: TimeZone { TimeZone(identifier: timezone) ?? TimeZone(secondsFromGMT: 0)! }
+    /// Last-resort zone when the stored identifier is somehow invalid.
+    /// Open-Meteo already validates `raw.timezone` against the city record
+    /// (see `WeatherAPI.forecast`), so this should rarely trigger. Mirrors
+    /// Android's `Asia/Shanghai` default rather than GMT+0.
+    var zone: TimeZone { TimeZone(identifier: timezone) ?? TimeZone(identifier: "Asia/Shanghai")! }
 
     func day(for date: Date) -> DayForecast? {
         var calendar = Calendar(identifier: .gregorian)
@@ -396,9 +407,19 @@ struct WeatherAPI: Sendable {
         let airReply = await air
         let hour = raw.hourly
         let day = raw.daily
+        // QP-04: prefer the city record's learned timezone when Open-Meteo
+        // returns an invalid identifier, instead of GMT+0.
+        let resolvedTimezone: String
+        if TimeZone(identifier: raw.timezone) != nil {
+            resolvedTimezone = raw.timezone
+        } else if let learned = city.timezoneIdentifier, TimeZone(identifier: learned) != nil {
+            resolvedTimezone = learned
+        } else {
+            resolvedTimezone = "Asia/Shanghai"
+        }
         return Forecast(
             fetched: Date(),
-            timezone: raw.timezone,
+            timezone: resolvedTimezone,
             current: raw.current.reading,
             hours: hour.time.indices.map { i in
                 Reading(

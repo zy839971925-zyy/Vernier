@@ -116,7 +116,7 @@ final class VernierCoreTests: XCTestCase {
         let current = try decoder.decode(QWeatherCurrentResponse.self, from: currentData)
         let hourly = try decoder.decode(QWeatherHourlyResponse.self, from: hourlyData)
         let daily = try decoder.decode(QWeatherDailyResponse.self, from: dailyData)
-        let bundle = QWeatherMapper.mapToBundle(current: current, hourly: hourly, daily: daily)
+        let bundle = try QWeatherMapper.mapToBundle(current: current, hourly: hourly, daily: daily)
 
         XCTAssertEqual(bundle.provenance.providerId, .qweather)
         XCTAssertEqual(bundle.forecast.current.temperature ?? 0, 31.7, accuracy: 0.01)

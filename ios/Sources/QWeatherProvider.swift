@@ -140,13 +140,14 @@ struct QWeatherProvider: WeatherProvider {
         )
 
         let (current, hourly, daily, air, alert) = try await (currentReq, hourlyReq, dailyReq, airReq, alertReq)
-        return QWeatherMapper.mapToBundle(
+        let zoneIdentifier = city.timezoneIdentifier.flatMap { TimeZone(identifier: $0) }?.identifier ?? "Asia/Shanghai"
+        return try QWeatherMapper.mapToBundle(
             current: current,
             hourly: hourly,
             daily: daily,
             air: air,
             alerts: alert,
-            timezoneIdentifier: TimeZone.current.identifier
+            timezoneIdentifier: zoneIdentifier
         )
     }
 
@@ -334,10 +335,23 @@ enum QWeatherMapper {
         daily: QWeatherDailyResponse,
         air: QWeatherAirCurrentResponse? = nil,
         alerts: QWeatherAlertResponse? = nil,
-        timezoneIdentifier: String = TimeZone.current.identifier,
+        timezoneIdentifier: String = "Asia/Shanghai",
         now: Date = Date()
-    ) -> WeatherProviderBundle {
+    ) throws -> WeatherProviderBundle {
         let currentDate = parseISO8601(current.validTime) ?? now
+        let currentTemp = try requiredFinite(current.temperature?.value, field: "current.temperature")
+        let currentFeels = try requiredFinite(current.feelsLike?.value, field: "current.feelsLike")
+        let currentWind = try requiredFinite(convertSpeedToKmh(current.wind?.speed), field: "current.wind.speed")
+        guard !hourly.hours.isEmpty else {
+            throw WeatherProviderError.decodingFailed("QWeather hourly forecast is empty")
+        }
+        guard !daily.days.isEmpty else {
+            throw WeatherProviderError.decodingFailed("QWeather daily forecast is empty")
+        }
+        for day in daily.days {
+            _ = try requiredFinite(day.temperatureMax?.value, field: "daily.temperatureMax")
+            _ = try requiredFinite(day.temperatureMin?.value, field: "daily.temperatureMin")
+        }
         let days = daily.days.map { day -> DayForecast in
             let start = parseISO8601(day.forecastStartTime) ?? currentDate
             let sunrise = parseISO8601(day.astro?.sunrise)
@@ -366,10 +380,10 @@ enum QWeatherMapper {
         let currentDayFlag = inferIsDay(at: currentDate, days: days, conditionCode: current.condition?.code)
         let currentReading = Reading(
             time: currentDate,
-            temperature: current.temperature?.value,
-            feelsLike: current.feelsLike?.value,
+            temperature: currentTemp,
+            feelsLike: currentFeels,
             humidity: current.humidity.map { Int(($0 * 100.0).rounded()) },
-            wind: convertSpeedToKmh(current.wind?.speed),
+            wind: currentWind,
             code: mapQWeatherCodeToWMO(current.condition?.code),
             day: currentDayFlag,
             rainChance: current.precipitation?.probability.map { Int(($0 * 100.0).rounded()) },
@@ -386,11 +400,12 @@ enum QWeatherMapper {
         )
 
         let hours = hourly.hours.compactMap { h -> Reading? in
-            guard let t = parseISO8601(h.forecastTime) else { return nil }
+            guard let t = parseISO8601(h.forecastTime),
+                  let temp = h.temperature?.value, temp.isFinite else { return nil }
             let isDay = inferIsDay(at: t, days: days, conditionCode: h.condition?.code)
             return Reading(
                 time: t,
-                temperature: h.temperature?.value,
+                temperature: temp,
                 feelsLike: h.feelsLike?.value,
                 humidity: h.humidity.map { Int(($0 * 100.0).rounded()) },
                 wind: convertSpeedToKmh(h.wind?.speed),
@@ -410,6 +425,9 @@ enum QWeatherMapper {
             )
         }
 
+        guard !hours.isEmpty else {
+            throw WeatherProviderError.decodingFailed("QWeather has no valid hourly readings")
+        }
         let usAqi = air?.indexes?.first(where: { $0.code == "us-epa" })?.aqi.map { Int($0.rounded()) }
         let euAqi = air?.indexes?.first(where: { $0.code == "eu-eea" })?.aqi.map { Int($0.rounded()) }
         let pm25 = pollutantValue(air?.pollutants, code: "pm2p5")
@@ -483,9 +501,19 @@ enum QWeatherMapper {
     }
 
     static func convertSpeedToKmh(_ speed: QWeatherValueUnit?) -> Double? {
-        guard let value = speed?.value else { return nil }
-        let unit = speed?.unit?.lowercased() ?? "m/s"
-        if unit == "m/s" || unit == "mps" { return value * 3.6 }
+        guard let value = speed?.value, value.isFinite else { return nil }
+        let unit = speed?.unit?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch unit {
+        case "m/s", "mps": return value * 3.6
+        case "km/h", "kmh", "kph": return value
+        default: return nil
+        }
+    }
+
+    private static func requiredFinite(_ value: Double?, field: String) throws -> Double {
+        guard let value, value.isFinite else {
+            throw WeatherProviderError.decodingFailed("QWeather missing or invalid required field: \(field)")
+        }
         return value
     }
 
@@ -503,7 +531,8 @@ enum QWeatherMapper {
         }), let sr = match.sunrise, let ss = match.sunset {
             return date >= sr && date < ss
         }
-        return true
+        // Unknown astronomy window is not assumed to be daytime.
+        return false
     }
 
     private static func parseISO8601(_ raw: String?) -> Date? {
