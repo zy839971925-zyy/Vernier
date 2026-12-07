@@ -12,7 +12,7 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// `CityRecord.timezone` so QWeather day/night and date boundaries use
     /// the city's zone, not the device's. Optional keeps older persisted
     /// city JSON decodable.
-    let timezoneIdentifier: String? = nil
+    let timezoneIdentifier: String?
 
     /// Explicit memberwise initializer: CI compilers require it to accept
     /// the timezoneIdentifier argument; keeps persistence compatibility by
@@ -31,6 +31,37 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.latitude = latitude
         self.longitude = longitude
         self.timezoneIdentifier = timezoneIdentifier
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case detail
+        case latitude
+        case longitude
+        case timezoneIdentifier
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        detail = try container.decode(String.self, forKey: .detail)
+        latitude = try container.decode(Double.self, forKey: .latitude)
+        longitude = try container.decode(Double.self, forKey: .longitude)
+        timezoneIdentifier = try container.decodeIfPresent(String.self, forKey: .timezoneIdentifier)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(detail, forKey: .detail)
+        try container.encode(latitude, forKey: .latitude)
+        try container.encode(longitude, forKey: .longitude)
+        if let timezoneIdentifier {
+            try container.encode(timezoneIdentifier, forKey: .timezoneIdentifier)
+        }
     }
 
     var coordinate: CLLocationCoordinate2D {
