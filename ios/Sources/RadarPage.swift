@@ -71,15 +71,16 @@ struct RadarPage: View {
         // 高度预算连续线性（max(220, h − 190)），550pt 处无 260 上限的跳变；
         // 宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
         let shortWindow = metrics.size.height < 550
-        let heightBudget = max(220, metrics.size.height - 190)
-        let dialSize = min(metrics.size.width * 0.52, 620, heightBudget)
-        let fittedDialSize = dialSize
-        let rightDeckTarget = min(metrics.rightDeckWidth, 520,
-                                  max(320, metrics.size.width - fittedDialSize - metrics.horizontalPadding * 2 - 34))
+        let contentWidth = max(1, min(1240, metrics.size.width) - metrics.horizontalPadding * 2)
+        let spacing: CGFloat = 24
+        let rightDeckTarget = min(520, max(0, (contentWidth - spacing) * 0.46))
+        let leftBudget = max(1, contentWidth - spacing - rightDeckTarget)
+        let heightBudget = max(160, metrics.size.height - 190)
+        let fittedDialSize = min(leftBudget, 620, heightBudget)
         let content = VStack(alignment: .leading, spacing: 18) {
             radarHeader
             Spacer(minLength: 0)
-            HStack(alignment: .center, spacing: 34) {
+            HStack(alignment: .center, spacing: spacing) {
                 VStack(spacing: 16) {
                     radarDial(pos: pos)
                         .frame(width: fittedDialSize, height: fittedDialSize)
@@ -102,7 +103,30 @@ struct RadarPage: View {
         .padding(.top, 8)
         .padding(.bottom, 20)
         return Group {
-            if shortWindow {
+            if metrics.hasActiveDivision {
+                VStack(alignment: .leading, spacing: 8) {
+                    radarHeader
+                    VernierAdaptiveSplitContainer(spacing: spacing, primaryWidth: fittedDialSize) {
+                        ScrollView {
+                            VStack(spacing: 16) {
+                                radarDial(pos: pos)
+                                    .frame(maxWidth: min(fittedDialSize, metrics.dialMaxDiameter * 1.35))
+                                summaryPill
+                            }
+                        }
+                    } secondary: {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                clockAndModeRow
+                                waveformCard(pos: pos)
+                                metricsAndLegendCard
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, metrics.horizontalPadding)
+                .padding(.bottom, 88)
+            } else if shortWindow {
                 ScrollView { content }
             } else {
                 content

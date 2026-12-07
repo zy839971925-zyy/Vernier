@@ -74,6 +74,7 @@ struct VernierRoot: View {
     // Split View / iPhone Duo resize (no trailing-debounce freeze or clipping).
     @State private var liveViewportSize: CGSize = CGSize(width: 393, height: 852)
     @State private var hasMeasuredViewport = false
+    @State private var reservedLayout = VernierReservedLayout()
     @State private var lastTier: VernierLayoutTier = .compact
 
     // Independent 150ms trailing debounce ONLY for heavy GPU render surfaces
@@ -106,7 +107,9 @@ struct VernierRoot: View {
             size: liveViewportSize,
             hSizeClass: horizontalSizeClass,
             dynamicType: dynamicTypeSize,
-            previousTier: hasMeasuredViewport ? lastTier : nil
+            previousTier: hasMeasuredViewport ? lastTier : nil,
+            hasActiveDivision: reservedLayout.hasDivision,
+            avoidsCenteredNavigation: reservedLayout.hasDivision || reservedLayout.hasOcclusion
         )
     }
 
@@ -129,8 +132,17 @@ struct VernierRoot: View {
         return store.currentSky
     }
 
+    private var renderReading: Reading? {
+        if let preview = store.previewIndex,
+           let hours = store.forecast?.hours, !hours.isEmpty, preview.isFinite {
+            let index = Int(min(Double(hours.count - 1), max(0, preview)).rounded())
+            return hours[index]
+        }
+        return currentReading ?? ambientReading
+    }
+
     private var activeRenderState: WeatherRenderState? {
-        guard let reading = ambientReading ?? currentReading, let sky = activeSky else { return nil }
+        guard let reading = renderReading, let sky = activeSky else { return nil }
         return WeatherRenderState.resolve(
             city: store.city,
             reading: reading,
@@ -170,7 +182,7 @@ struct VernierRoot: View {
 
             // Layer 2: Live weather particles (weather page only)
             if physicalSky, router.selectedTab == .weather,
-               let reading = ambientReading, let frame = ambientSky,
+               let reading = renderReading, let frame = activeSky,
                let state = activeRenderState {
                 WeatherAtmosphere(
                     reading: reading,
@@ -217,7 +229,6 @@ struct VernierRoot: View {
                 .accessibilityHidden(router.selectedTab != .cities)
             }
             .padding(.top, layoutMetrics.usesTopNavigation ? 58 : 0)
-            .vernierReservedRegionSafe()
 
             // Layer 5: Adaptive Liquid Glass Navigation Chrome
             if layoutMetrics.usesTopNavigation {
@@ -265,6 +276,7 @@ struct VernierRoot: View {
             }
         }
         .environment(\.layoutMetrics, layoutMetrics)
+        .vernierReadReservedLayout { reservedLayout = $0 }
         .preferredColorScheme(physicalSky && activeSky != nil ? (skyDark ? .dark : .light) : chosenScheme)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
             guard newSize.width > 0, newSize.height > 0 else { return }
@@ -280,7 +292,9 @@ struct VernierRoot: View {
                     size: newSize,
                     hSizeClass: horizontalSizeClass,
                     dynamicType: dynamicTypeSize,
-                    previousTier: firstMeasurement ? nil : lastTier
+                    previousTier: firstMeasurement ? nil : lastTier,
+                    hasActiveDivision: reservedLayout.hasDivision,
+                    avoidsCenteredNavigation: reservedLayout.hasDivision || reservedLayout.hasOcclusion
                 )
                 liveViewportSize = newSize
                 lastTier = resolved.tier
@@ -293,7 +307,7 @@ struct VernierRoot: View {
                 lastSettledRenderSize = newSize
                 return
             }
-            guard abs(newSize.width - lastSettledRenderSize.width) > 8
+            guard isResizingRenderSurface || abs(newSize.width - lastSettledRenderSize.width) > 8
                     || abs(newSize.height - lastSettledRenderSize.height) > 8 else { return }
             renderSettleTask?.cancel()
             isResizingRenderSurface = true

@@ -77,7 +77,10 @@ class WeatherProviderAndLayoutTests {
                   "humidity": 0.82,
                   "wind": {"direction": {"degree": 180, "compass": "s"}, "speed": {"value": 6.0, "unit": "m/s"}},
                   "precipitation": {"amount": {"value": 4.2, "unit": "mm"}, "probability": 0.75, "type": "rain"},
-                  "cloudCover": 0.90
+                  "cloudCover": 0.90,
+                  "dewPoint": {"value": 24.0, "unit": "°C"},
+                  "visibility": {"value": 8000, "unit": "m"},
+                  "uvIndex": 2
                 }
               ]
             }
@@ -94,6 +97,7 @@ class WeatherProviderAndLayoutTests {
                   "uvIndexMax": 7,
                   "daytime": {
                     "condition": {"text": "小雨", "code": "305"},
+                    "wind": {"speed": {"value": 6, "unit": "m/s"}},
                     "precipitation": {"amount": {"value": 1.2, "unit": "mm"}, "probability": 0.64, "type": "rain"}
                   }
                 }
@@ -103,8 +107,8 @@ class WeatherProviderAndLayoutTests {
 
         val airJson = """
             {
-              "indexes": [{"code": "us-epa", "aqi": 48}],
-              "pollutants": [{"code": "pm2p5", "concentration": {"value": 11.4, "unit": "μg/m3"}}]
+              "indexes": [{"code": "us-epa", "aqi": 48}, {"code": "eu-eea", "aqi": 20}],
+              "pollutants": [{"code": "pm2p5", "concentration": {"value": 11.4, "unit": "μg/m3"}}, {"code": "pm10", "concentration": {"value": 21.0, "unit": "μg/m3"}}]
             }
         """.trimIndent()
 
@@ -134,6 +138,16 @@ class WeatherProviderAndLayoutTests {
         assertEquals(1, result.alerts.size)
         assertEquals("雷电黄色预警", result.alerts.first().headline)
         assertNull(QWeatherMapper.mapQWeatherCodeToWmo("9999"))
+        val partial = runCatching {
+            QWeatherMapper.mapToResult(
+                city = shanghai,
+                current = json.decodeFromString<QWeatherCurrentDto>(currentJson),
+                hourly = json.decodeFromString<QWeatherHourlyDto>(hourlyJson.replace("\"dewPoint\": {\"value\": 24.0, \"unit\": \"°C\"},", "")),
+                daily = json.decodeFromString<QWeatherDailyDto>(dailyJson)
+            )
+        }
+        assertTrue("Incomplete weather must not become a fake measurement", partial.isFailure)
+        assertNull(QWeatherMapper.convertSpeedToKmh(null))
     }
 
     @Test
@@ -201,6 +215,21 @@ class WeatherProviderAndLayoutTests {
         val ultra = VernierWindowLayout.resolve(1280f, 800f, previousTier = staysMedium.tier)
         assertEquals(VernierAndroidLayoutTier.ULTRA, ultra.tier)
         assertTrue(ultra.usesSplitColumns)
-        assertTrue(ultra.dialMaxDiameterDp.value in 172f..296f)
+        assertTrue(ultra.dialMaxDiameterDp.value in 172f..360f)
+    }
+
+    @Test
+    fun layoutDialStaysInsideEveryGridCellDuringResize() {
+        var previous: VernierAndroidLayoutTier? = null
+        for (width in (1366 downTo 200 step 2) + (200..1366 step 2)) {
+            for (height in listOf(320f, 600f, 850f, 1100f)) {
+                val layout = VernierWindowLayout.resolve(width.toFloat(), height, previous)
+                previous = layout.tier
+                val available = width - 2 * layout.horizontalPaddingDp.value
+                val cellWidth = if (layout.usesSplitColumns) (available - 24f) / 2f else available
+                assertTrue(layout.dialMaxDiameterDp.value > 0f)
+                assertTrue(layout.dialMaxDiameterDp.value <= cellWidth)
+            }
+        }
     }
 }

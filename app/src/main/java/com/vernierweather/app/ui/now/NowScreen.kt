@@ -46,8 +46,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -143,7 +145,7 @@ fun NowScreen(
     val baseColors = KonghouTheme.colors
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberLazyListState()
+    val scrollState = rememberLazyGridState()
     val bundle = state.weatherBundle
     if (bundle == null) {
         Box(
@@ -515,21 +517,26 @@ fun NowScreen(
                 )
             }
 
-            LazyColumn(
+            val splitDeck = windowLayout.usesSplitColumns
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (splitDeck) 2 else 1),
                 state = scrollState,
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(
                     WindowInsets.statusBars.union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 ),
                 contentPadding = PaddingValues(
-                    start = 20.dp, end = 20.dp, top = 24.dp,
-                    bottom = 22.dp + navigationContentClearance()
+                    start = windowLayout.horizontalPaddingDp,
+                    end = windowLayout.horizontalPaddingDp,
+                    top = 16.dp,
+                    bottom = 24.dp + navigationContentClearance()
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 item("overview") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // 1. 顶栏：可点击城市名 + 微过渡天气状态 + 40dp 精简三按钮
                 Row(
@@ -777,6 +784,7 @@ fun NowScreen(
                 }
 
                 item("timeline") {
+                    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     WeatherInstrumentSection {
                         MultiDayTimeTape(
                             slots = slots,
@@ -790,8 +798,6 @@ fun NowScreen(
                             isAlertNote = isAlertNote
                         )
                     }
-                }
-                item("conditions") {
                     WeatherInstrumentSection(title = "天气详情") {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -860,10 +866,11 @@ fun NowScreen(
                             )
                         }
                     }
-                }
-                if (hasWeatherData) item("advice") {
-                    WeatherInstrumentSection(title = "出行建议") {
-                        DailyAdviceStrip(activeSlot, upcomingSlots, bundle.airQuality, weatherAccent)
+                    if (hasWeatherData) {
+                        WeatherInstrumentSection(title = "出行建议") {
+                            DailyAdviceStrip(activeSlot, upcomingSlots, bundle.airQuality, weatherAccent)
+                        }
+                    }
                     }
                 }
                 if (hasWeatherData) item("precipitation") {
@@ -895,7 +902,7 @@ fun NowScreen(
                         )
                     }
                 }
-                item("instruments") {
+                item("instruments", span = { GridItemSpan(maxLineSpan) }) {
                     WeatherInstrumentSection {
                         AtmosphericInstrumentSection(
                             activeSlot = activeSlot,

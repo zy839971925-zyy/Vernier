@@ -48,19 +48,18 @@ data class VernierWindowLayout(
 
     val dialMaxDiameterDp: Dp
         get() {
-            val widthBudget = if (usesSplitColumns) {
-                (leftCockpitWidthDp.value - 36f).coerceAtLeast(172f)
-            } else {
-                (widthDp - horizontalPaddingDp.value * 2f - 28f).coerceAtLeast(172f)
-            }
+            val available = (widthDp - horizontalPaddingDp.value * 2f).coerceAtLeast(1f)
+            // NowScreen uses two equally sized grid cells on wide windows.
+            val column = if (usesSplitColumns) (available - 24f) / 2f else available
+            val widthBudget = (column - 16f).coerceAtLeast(1f)
             val heightBudget = if (heightDp > 0f) {
-                (heightDp * if (isShortHeight) 0.42f else 0.36f).coerceAtLeast(172f)
+                (heightDp * if (isShortHeight) 0.52f else 0.42f).coerceAtLeast(1f)
             } else 276f
             val tierCap = when (tier) {
-                VernierAndroidLayoutTier.ULTRA -> if (isShortHeight) 238f else 296f
-                VernierAndroidLayoutTier.EXPANDED -> if (isShortHeight) 212f else 264f
-                VernierAndroidLayoutTier.MEDIUM -> if (isShortHeight) 212f else if (usesSplitColumns) 248f else 284f
-                VernierAndroidLayoutTier.COMPACT -> if (isShortHeight) 204f else 268f
+                VernierAndroidLayoutTier.ULTRA -> if (isShortHeight) 260f else 360f
+                VernierAndroidLayoutTier.EXPANDED -> if (isShortHeight) 236f else 328f
+                VernierAndroidLayoutTier.MEDIUM -> if (isShortHeight) 224f else 320f
+                VernierAndroidLayoutTier.COMPACT -> if (isShortHeight) 208f else 304f
             }
             return minOf(tierCap, widthBudget, heightBudget).dp
         }

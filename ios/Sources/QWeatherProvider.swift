@@ -85,7 +85,6 @@ struct QWeatherProvider: WeatherProvider {
             .current,
             .hourlyForecast,
             .dailyForecast,
-            .minutelyPrecipitation,
             .airQuality,
             .weatherAlerts,
             .astronomy
@@ -411,7 +410,7 @@ enum QWeatherMapper {
             )
         }
 
-        let usAqi = air?.indexes?.first(where: { $0.code == "us-epa" || $0.code == "qaqi" })?.aqi.map { Int($0.rounded()) }
+        let usAqi = air?.indexes?.first(where: { $0.code == "us-epa" })?.aqi.map { Int($0.rounded()) }
         let euAqi = air?.indexes?.first(where: { $0.code == "eu-eea" })?.aqi.map { Int($0.rounded()) }
         let pm25 = pollutantValue(air?.pollutants, code: "pm2p5")
         let pm10 = pollutantValue(air?.pollutants, code: "pm10")
@@ -457,7 +456,7 @@ enum QWeatherMapper {
             attributions: attributions,
             fetchedAt: now,
             validUntil: now.addingTimeInterval(15 * 60),
-            resolutionNote: "QWeather 1 km global grid"
+            resolutionNote: "QWeather; resolution depends on product and location"
         )
         return WeatherProviderBundle(forecast: forecast, provenance: provenance, alerts: mappedAlerts)
     }

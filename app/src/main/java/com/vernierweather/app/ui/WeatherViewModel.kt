@@ -552,21 +552,21 @@ class WeatherViewModel(
             val cachedOnly = withContext(Dispatchers.IO) {
                 repository.loadCachedOnly(city)
             }
-            val instant = cachedOnly ?: withContext(Dispatchers.IO) {
-                repository.loadCachedOrNull(city)
-            }
             val needNetwork = forceNetwork || cachedOnly == null || !repository.isCacheFresh(cachedOnly)
             _uiState.update { state ->
+                if (state.activeCity.id != city.id) return@update state
                 val nextSummaries = if (cachedOnly != null) {
                     state.citySummaries + (city.id to cachedOnly)
                 } else {
                     state.citySummaries
                 }
-                val visible = state.weatherBundle?.takeIf { it.city.id == city.id &&
-                    it.fetchedAtEpochSeconds >= instant.fetchedAtEpochSeconds } ?: instant
+                val previous = state.weatherBundle?.takeIf { it.city.id == city.id }
+                val visible = previous?.takeIf {
+                    cachedOnly == null || it.fetchedAtEpochSeconds >= cachedOnly.fetchedAtEpochSeconds
+                } ?: cachedOnly
                 state.copy(
                     weatherBundle = visible,
-                    selectedSlotIndex = visible.selectionAfterRefresh(state.weatherBundle, state.selectedSlotIndex),
+                    selectedSlotIndex = visible?.selectionAfterRefresh(previous, state.selectedSlotIndex) ?: 0,
                     isRefreshing = needNetwork,
                     citySummaries = nextSummaries
                 )
@@ -576,6 +576,7 @@ class WeatherViewModel(
             val result = repository.refreshWeather(city)
             result.onSuccess { fresh ->
                 _uiState.update {
+                    if (it.activeCity.id != city.id) return@update it
                     it.copy(
                         weatherBundle = fresh,
                         selectedSlotIndex = fresh.selectionAfterRefresh(it.weatherBundle, it.selectedSlotIndex),
@@ -586,6 +587,7 @@ class WeatherViewModel(
                 KonghouWidgetUpdater.refreshAll(appContext)
             }.onFailure {
                 _uiState.update { state ->
+                    if (state.activeCity.id != city.id) return@update state
                     state.copy(isRefreshing = false, weatherBundle = state.weatherBundle?.copy(isCachedOffline = true))
                 }
                 showToast("暂时无法刷新天气")

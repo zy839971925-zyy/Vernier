@@ -70,14 +70,9 @@ struct WeatherRenderState: Equatable, Sendable {
         }()
 
         // Wind advection vector (km/h + meteorological bearing).
-        let windSpeed = max(0.0, reading.wind ?? 8.0)
-        let windMag = min(1.0, max(0.12, windSpeed / 45.0))
-        let windSign: Double = {
-            guard let deg = reading.windDirection else { return 1.0 }
-            let rad = deg * .pi / 180.0
-            return sin(rad) >= 0 ? 1.0 : -1.0
-        }()
-        let windVectorX = windSign * windMag
+        let windSpeed = max(0.0, reading.wind ?? 0.0)
+        let windMag = min(1.0, windSpeed / 45.0)
+        let windVectorX = reading.windDirection.map { -sin($0 * .pi / 180.0) * windMag } ?? 0.0
 
         // Precipitation classification & continuous intensity.
         let precipKind: WeatherPrecipitationKind = {

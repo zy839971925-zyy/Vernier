@@ -80,7 +80,6 @@ class QWeatherProvider(
         WeatherProviderCapability.CURRENT,
         WeatherProviderCapability.HOURLY_FORECAST,
         WeatherProviderCapability.DAILY_FORECAST,
-        WeatherProviderCapability.MINUTELY_PRECIPITATION,
         WeatherProviderCapability.AIR_QUALITY,
         WeatherProviderCapability.WEATHER_ALERTS,
         WeatherProviderCapability.ASTRONOMY
@@ -351,11 +350,13 @@ object QWeatherMapper {
         nowEpochSeconds: Long = Instant.now().epochSecond
     ): WeatherProviderResult {
         val zone = runCatching { ZoneId.of(city.timezone) }.getOrDefault(ZoneId.of("Asia/Shanghai"))
-        val currentEpoch = parseIsoEpoch(current.validTime) ?: nowEpochSeconds
+        val currentEpoch = required(parseIsoEpoch(current.validTime), "current.validTime")
+        require(hourly.hours.isNotEmpty()) { "QWeather hourly forecast is empty" }
+        require(daily.days.isNotEmpty()) { "QWeather daily forecast is empty" }
         val todayLocal = Instant.ofEpochSecond(currentEpoch).atZone(zone).toLocalDate()
 
         val dailySummaries = daily.days.mapIndexed { idx, d ->
-            val startEpoch = parseIsoEpoch(d.forecastStartTime) ?: (currentEpoch + idx * 86_400L)
+            val startEpoch = required(parseIsoEpoch(d.forecastStartTime), "daily.forecastStartTime")
             val zdt = Instant.ofEpochSecond(startEpoch).atZone(zone)
             val iso = zdt.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
             val label = when (idx) {
@@ -367,15 +368,15 @@ object QWeatherMapper {
                 dateEpochSeconds = startEpoch,
                 dateIso = iso,
                 dateLabel = label,
-                weatherCode = mapQWeatherCodeToWmo(d.daytime?.condition?.code) ?: 2,
-                tempMaxC = d.temperatureMax?.value ?: 0.0,
-                tempMinC = d.temperatureMin?.value ?: 0.0,
-                precipProbMax = ((d.daytime?.precipitation?.probability ?: 0.0) * 100.0).roundToInt(),
-                uvIndexMax = d.uvIndexMax ?: 0.0,
-                sunriseEpoch = parseIsoEpoch(d.astro?.sunrise) ?: 0L,
-                sunsetEpoch = parseIsoEpoch(d.astro?.sunset) ?: 0L,
-                precipSumMm = d.daytime?.precipitation?.amount?.value ?: 0.0,
-                windSpeedMaxKmh = convertSpeedToKmh(d.daytime?.wind?.speed) ?: 0.0,
+                weatherCode = required(mapQWeatherCodeToWmo(d.daytime?.condition?.code), "daily.condition"),
+                tempMaxC = required(d.temperatureMax?.value, "daily.temperatureMax"),
+                tempMinC = required(d.temperatureMin?.value, "daily.temperatureMin"),
+                precipProbMax = (required(d.daytime?.precipitation?.probability, "daily.precipitation.probability") * 100.0).roundToInt(),
+                uvIndexMax = required(d.uvIndexMax, "daily.uvIndexMax"),
+                sunriseEpoch = required(parseIsoEpoch(d.astro?.sunrise), "daily.sunrise"),
+                sunsetEpoch = required(parseIsoEpoch(d.astro?.sunset), "daily.sunset"),
+                precipSumMm = required(d.daytime?.precipitation?.amount?.value, "daily.precipitation.amount"),
+                windSpeedMaxKmh = required(convertSpeedToKmh(d.daytime?.wind?.speed), "daily.wind.speed"),
                 rainSumMm = if (d.daytime?.precipitation?.type == "rain") d.daytime.precipitation.amount?.value else null,
                 snowfallSumMm = if (d.daytime?.precipitation?.type == "snow") d.daytime.precipitation.amount?.value else null,
                 precipitationHours = null,
@@ -392,18 +393,18 @@ object QWeatherMapper {
                 localHour = zdt.hour,
                 dayOffset = ChronoUnit.DAYS.between(todayLocal, zdt.toLocalDate()).toInt(),
                 displayTime = "%02d:00".format(Locale.US, zdt.hour),
-                tempC = h.temperature?.value ?: 0.0,
-                apparentTempC = h.feelsLike?.value ?: (h.temperature?.value ?: 0.0),
-                dewPointC = h.dewPoint?.value ?: 10.0,
+                tempC = required(h.temperature?.value, "hourly.temperature"),
+                apparentTempC = required(h.feelsLike?.value, "hourly.feelsLike"),
+                dewPointC = required(h.dewPoint?.value, "hourly.dewPoint"),
                 humidityPercent = h.humidity?.let { (it * 100.0).roundToInt() },
-                precipProbPercent = ((h.precipitation?.probability ?: 0.0) * 100.0).roundToInt(),
-                precipMm = h.precipitation?.amount?.value ?: 0.0,
-                weatherCode = mapQWeatherCodeToWmo(h.condition?.code) ?: 2,
+                precipProbPercent = (required(h.precipitation?.probability, "hourly.precipitation.probability") * 100.0).roundToInt(),
+                precipMm = required(h.precipitation?.amount?.value, "hourly.precipitation.amount"),
+                weatherCode = required(mapQWeatherCodeToWmo(h.condition?.code), "hourly.condition"),
                 isDay = isDay,
-                windSpeedKmh = convertSpeedToKmh(h.wind?.speed) ?: 0.0,
-                windDirDeg = h.wind?.direction?.degree?.roundToInt() ?: 0,
-                uvIndex = h.uvIndex ?: 0.0,
-                visibilityMeters = h.visibility?.value ?: 15000.0,
+                windSpeedKmh = required(convertSpeedToKmh(h.wind?.speed), "hourly.wind.speed"),
+                windDirDeg = required(h.wind?.direction?.degree?.roundToInt(), "hourly.wind.direction"),
+                uvIndex = required(h.uvIndex, "hourly.uvIndex"),
+                visibilityMeters = required(h.visibility?.value, "hourly.visibility"),
                 surfacePressureHpa = h.pressure?.value,
                 windGustsKmh = convertSpeedToKmh(h.windGust),
                 cloudCoverPercent = h.cloudCover?.let { (it * 100.0).roundToInt() },
@@ -412,19 +413,20 @@ object QWeatherMapper {
             )
         }
 
+        require(slots.isNotEmpty()) { "QWeather has no valid hourly readings" }
         val nowSlotIndex = slots.indexOfLast { it.epochSeconds <= currentEpoch }.coerceAtLeast(0)
-        val today = dailySummaries.firstOrNull()
+        val today = dailySummaries.first()
         val airSnap = air?.let { a ->
-            val usAqi = a.indexes?.firstOrNull { it.code == "us-epa" || it.code == "qaqi" }?.aqi?.roundToInt()
-            val euAqi = a.indexes?.firstOrNull { it.code == "eu-eea" }?.aqi?.roundToInt() ?: 0
+            val usAqi = a.indexes?.firstOrNull { it.code == "us-epa" }?.aqi?.roundToInt()
+            val euAqi = a.indexes?.firstOrNull { it.code == "eu-eea" }?.aqi?.roundToInt()
             val pm25 = a.pollutants?.firstOrNull { it.code.equals("pm2p5", true) }?.concentration?.value
             val pm10 = a.pollutants?.firstOrNull { it.code.equals("pm10", true) }?.concentration?.value
-            if (usAqi != null || pm25 != null) {
+            if (usAqi != null && pm25 != null && pm10 != null && euAqi != null) {
                 AirQualitySnapshot(
-                    usAqi = usAqi ?: 0,
+                    usAqi = usAqi,
                     europeanAqi = euAqi,
-                    pm25 = pm25 ?: 0.0,
-                    pm10 = pm10 ?: 0.0,
+                    pm25 = pm25,
+                    pm10 = pm10,
                     updatedEpochSeconds = nowEpochSeconds,
                     co = a.pollutants?.firstOrNull { it.code.equals("co", true) }?.concentration?.value,
                     no2 = a.pollutants?.firstOrNull { it.code.equals("no2", true) }?.concentration?.value,
@@ -439,20 +441,20 @@ object QWeatherMapper {
             timezoneId = zone.id,
             fetchedAtEpochSeconds = nowEpochSeconds,
             currentEpochSeconds = currentEpoch,
-            currentTempC = current.temperature?.value ?: slots.getOrNull(nowSlotIndex)?.tempC ?: 0.0,
-            currentApparentC = current.feelsLike?.value ?: current.temperature?.value ?: 0.0,
+            currentTempC = required(current.temperature?.value, "current.temperature"),
+            currentApparentC = required(current.feelsLike?.value, "current.feelsLike"),
             currentHumidity = current.humidity?.let { (it * 100.0).roundToInt() },
-            currentPrecipMm = current.precipitation?.amount?.value ?: 0.0,
-            currentWeatherCode = mapQWeatherCodeToWmo(current.condition?.code) ?: 2,
+            currentPrecipMm = required(current.precipitation?.amount?.value, "current.precipitation.amount"),
+            currentWeatherCode = required(mapQWeatherCodeToWmo(current.condition?.code), "current.condition"),
             currentIsDay = inferIsDay(currentEpoch, dailySummaries, current.condition?.code),
-            currentWindKmh = convertSpeedToKmh(current.wind?.speed) ?: 0.0,
-            currentWindDirDeg = current.wind?.direction?.degree?.roundToInt() ?: 0,
+            currentWindKmh = required(convertSpeedToKmh(current.wind?.speed), "current.wind.speed"),
+            currentWindDirDeg = required(current.wind?.direction?.degree?.roundToInt(), "current.wind.direction"),
             currentPressureHpa = current.pressure?.value,
             currentWindGustsKmh = convertSpeedToKmh(current.windGust),
             currentCloudCoverPercent = current.cloudCover?.let { (it * 100.0).roundToInt() },
             currentSnowfallMm = if (current.precipitation?.type == "snow") current.precipitation.amount?.value else null,
-            todayHighC = today?.tempMaxC ?: (current.temperature?.value ?: 0.0),
-            todayLowC = today?.tempMinC ?: (current.temperature?.value ?: 0.0),
+            todayHighC = today.tempMaxC,
+            todayLowC = today.tempMinC,
             nowSlotIndex = nowSlotIndex,
             hourlySlots = slots,
             dailySummaries = dailySummaries,
@@ -480,10 +482,19 @@ object QWeatherMapper {
             attributions = current.metadata?.attributions ?: listOf("https://dev.qweather.com/"),
             fetchedAtEpochSeconds = nowEpochSeconds,
             validUntilEpochSeconds = nowEpochSeconds + 15L * 60L,
-            resolutionNote = "QWeather 1 km global grid"
+            resolutionNote = "QWeather; resolution depends on product and location"
         )
 
         return WeatherProviderResult(bundle = bundle, provenance = provenance, alerts = alertItems)
+    }
+
+    // Current Android domain uses non-null measurements. Reject incomplete provider
+    // records rather than fabricate numbers. QWeather stays opt-in/unconfigured.
+    private fun <T : Any> required(value: T?, field: String): T {
+        require(value != null && (value !is Double || value.isFinite())) {
+            "QWeather missing or invalid required field: $field"
+        }
+        return value
     }
 
     fun mapQWeatherCodeToWmo(code: String?): Int? {
@@ -507,8 +518,11 @@ object QWeatherMapper {
 
     fun convertSpeedToKmh(speed: QWeatherValueUnitDto?): Double? {
         val v = speed?.value ?: return null
-        val u = speed.unit?.lowercase(Locale.US) ?: "m/s"
-        return if (u == "m/s" || u == "mps") v * 3.6 else v
+        return when (speed.unit?.lowercase(Locale.US)) {
+            "m/s", "mps" -> v * 3.6
+            "km/h", "kmh", "kph" -> v
+            else -> null
+        }
     }
 
     private fun inferIsDay(epochSec: Long, days: List<DailyWeatherSummary>, code: String?): Boolean {

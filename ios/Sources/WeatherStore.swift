@@ -94,6 +94,9 @@ final class WeatherStore {
             skyFrames = []
             currentSky = nil
             forecast = nil
+            provenance = nil
+            activeAlerts = []
+            lastUpdatedAt = nil
             issue = nil
             radarTimeline = nil
             radarFrameIndex = 0
@@ -204,8 +207,20 @@ final class WeatherStore {
         issue = nil
         defer { if loadID == token { refreshing = false } }
 
-        if forecast == nil, let cached = await cache.load(cacheKey(place)), loadID == token, city == place {
-            apply(cached, for: place)
+        if forecast == nil {
+            let key = cacheKey(place)
+            var cached = await cache.load(key)
+            // Legacy entries predate provider namespaces and contain Open-Meteo only.
+            if cached == nil && activeProvider.id == .openMeteo {
+                cached = await cache.load(legacyCacheKey(place))
+                if let migrated = cached { await cache.save(migrated, for: key) }
+            }
+            if let cached, !Task.isCancelled, loadID == token, city == place {
+                if activeProvider.id == .openMeteo {
+                    provenance = .openMeteo(fetchedAt: cached.fetched)
+                }
+                apply(cached, for: place)
+            }
         }
         guard !Task.isCancelled, loadID == token, city == place else { return }
 
@@ -339,10 +354,13 @@ final class WeatherStore {
 
     /// Provider-isolated cache key so Open-Meteo and QWeather entries can never collide.
     private func cacheKey(_ place: City) -> String {
-        let base = place.id == "location"
+        "\(activeProvider.id.rawValue)-\(legacyCacheKey(place))"
+    }
+
+    private func legacyCacheKey(_ place: City) -> String {
+        place.id == "location"
             ? "location-\(Int(place.latitude * 100))-\(Int(place.longitude * 100))"
             : place.id
-        return "\(activeProvider.id.rawValue)-\(base)"
     }
 
     private func persist() {

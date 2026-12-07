@@ -197,11 +197,13 @@ fun LiveWeatherAtmosphereLayer(
                 height = h,
                 timeSec = t,
                 skyFrame = skyFrame,
-                state = renderState
+                state = if (motionEnabled && !effectivelyPaused) renderState
+                    else renderState.copy(thunderstormIntensity = 0f)
             )
             drawRect(brush = brush, size = Size(w, h))
         }
-        val windTilt = (windSpeedKmh / 40f).coerceIn(0.08f, 0.65f)
+        val windTilt = renderState?.windVectorX?.times(0.65f)
+            ?: (windSpeedKmh / 40f).coerceIn(0f, 0.65f)
         val lightTint = if (isDarkSky) Color.White else Color(0xFF1E293B)
 
         if (stormCanopyAlpha > 0f) {
@@ -343,7 +345,8 @@ fun LiveWeatherAtmosphereLayer(
             WeatherGlyphType.LIGHT_RAIN, WeatherGlyphType.HEAVY_RAIN, WeatherGlyphType.THUNDERSTORM -> {
                 val isStorm = glyphType == WeatherGlyphType.THUNDERSTORM
                 val isHeavy = glyphType != WeatherGlyphType.LIGHT_RAIN
-                val dropCount = if (isHeavy) 48 else 32
+                val intensity = renderState?.precipitationIntensity ?: if (isHeavy) 1f else 0.55f
+                val dropCount = (12 + 36 * intensity).toInt().coerceIn(12, count)
                 val rainColor = if (isDarkSky) {
                     if (isStorm) Color(0xFFD2DEFA) else Color(0xFFC6DFF6)
                 } else {
@@ -406,7 +409,8 @@ fun LiveWeatherAtmosphereLayer(
                     val speed = layerSpeed * (0.82f + seedZ[i] * 0.36f)
                     val prog = (seedY[i] + t * speed) % 1f
                     val py = prog * h * 0.92f
-                    val px = ((seedX[i] + prog * layerTilt) % 1f) * w
+                    val phase = seedX[i] + (renderState?.deterministicSeed ?: 0f) + prog * layerTilt
+                    val px = (((phase % 1f) + 1f) % 1f) * w
                     val len = layerLenDp.dp.toPx() * (0.80f + seedZ[i] * 0.35f)
                     val dx = len * layerTilt
                     val fadeEdge = (1f - prog * 0.25f) * (if (prog < 0.08f) prog / 0.08f else 1f)
@@ -423,7 +427,8 @@ fun LiveWeatherAtmosphereLayer(
 
             WeatherGlyphType.SNOW, WeatherGlyphType.SLEET -> {
                 val snowCol = if (isDarkSky) Color(0xFFF0F8FF) else Color.White
-                for (i in 0 until 40) {
+                val snowCount = (12 + 36 * (renderState?.precipitationIntensity ?: 0.8f)).toInt().coerceIn(12, count)
+                for (i in 0 until snowCount) {
                     val isRainMix = glyphType == WeatherGlyphType.SLEET && i % 3 == 0
                     if (isRainMix) {
                         val prog = (seedY[i] + t * 0.95f) % 1f
@@ -440,7 +445,8 @@ fun LiveWeatherAtmosphereLayer(
                         val prog = (seedY[i] + t * (0.09f + seedZ[i] * 0.08f)) % 1f
                         val py = prog * h * 0.88f
                         val sway = sin(t * (1.2f + seedZ[i]) + seedPh[i]) * 14.dp.toPx()
-                        val px = ((seedX[i] * w + sway) + w) % w
+                        val phase = seedX[i] + (renderState?.deterministicSeed ?: 0f) + t * windTilt * 0.05f + sway / w
+                        val px = (((phase % 1f) + 1f) % 1f) * w
                         val r = (1.3f + seedZ[i] * 2.2f).dp.toPx()
                         drawCircle(
                             color = snowCol.copy(alpha = (0.42f + seedZ[i] * 0.42f) * (1f - prog * 0.35f)),

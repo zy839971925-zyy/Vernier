@@ -97,9 +97,8 @@ data class WeatherRenderState(
             }
 
             val windSpeed = max(0.0, slot.windSpeedKmh).toFloat()
-            val windMag = (windSpeed / 45f).coerceIn(0.12f, 1f)
-            val windSign = if (sin(slot.windDirDeg * PI / 180.0) >= 0.0) 1f else -1f
-            val windVectorX = windSign * windMag
+            val windMag = (windSpeed / 45f).coerceIn(0f, 1f)
+            val windVectorX = (-sin(slot.windDirDeg * PI / 180.0) * windMag).toFloat()
 
             val precipKind = when (glyphType) {
                 WeatherGlyphType.LIGHT_RAIN ->

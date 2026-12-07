@@ -49,6 +49,28 @@ final class VernierCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(narrow.dialMaxDiameter, narrow.size.width)
     }
 
+    func testFoldAndResizeLayoutBounds() {
+        var previous: VernierLayoutTier? = nil
+        for width in stride(from: 1366, through: 240, by: -2) {
+            for height in [320, 600, 850, 1100] {
+                let metrics = VernierLayoutMetrics.resolve(
+                    size: CGSize(width: width, height: height), hSizeClass: .regular,
+                    dynamicType: .large, previousTier: previous
+                )
+                previous = metrics.tier
+                XCTAssertGreaterThan(metrics.dialMaxDiameter, 0)
+                XCTAssertLessThanOrEqual(metrics.dialMaxDiameter, CGFloat(width))
+                XCTAssertGreaterThanOrEqual(metrics.rightDeckWidth, 0)
+            }
+        }
+        let folded = VernierLayoutMetrics.resolve(
+            size: CGSize(width: 669, height: 951), hSizeClass: .regular,
+            dynamicType: .large, hasActiveDivision: true, avoidsCenteredNavigation: true
+        )
+        XCTAssertTrue(folded.usesSplitColumns)
+        XCTAssertFalse(folded.usesTopNavigation)
+    }
+
     func testAtmosphereClockPreservesPhaseAcrossPauseAndResume() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var clock = AtmosphereClockState.running(at: t0)

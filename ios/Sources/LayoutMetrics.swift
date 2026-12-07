@@ -37,6 +37,8 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     let isShortHeight: Bool
     let isLandscapeContainer: Bool
     let isVerticalBarPose: Bool
+    let hasActiveDivision: Bool
+    let avoidsCenteredNavigation: Bool
 
     var aspectRatio: CGFloat {
         guard size.height > 1 else { return 1 }
@@ -55,12 +57,13 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     var usesSplitColumns: Bool {
         // Allow split cockpit on expanded tiers, or on medium landscape containers
         // with comfortable width (e.g. iPhone Duo unfolded landscape / compact iPad split).
+        if hasActiveDivision && size.width >= 540 { return true }
         if tier == .expandedStandard || tier == .expandedUltra { return true }
         return tier == .medium && isLandscapeContainer && size.width >= 720
     }
 
     var usesTopNavigation: Bool {
-        tier != .compact && !isVerticalBarPose
+        tier != .compact && !isVerticalBarPose && !avoidsCenteredNavigation
     }
 
     /// Clamped left cockpit width so large iPads don't stretch the dial column into dead space
@@ -83,7 +86,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
 
     var rightDeckWidth: CGFloat {
         guard usesSplitColumns else { return max(0, size.width - horizontalPadding * 2) }
-        return max(300, size.width - leftCockpitWidth - horizontalPadding * 2 - 24)
+        return max(0, size.width - leftCockpitWidth - horizontalPadding * 2 - 24)
     }
 
     var topBandSideBySide: Bool {
@@ -114,18 +117,18 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         // Keep the circular vernier dial as the unmistakable primary instrument across all sizes,
         // dynamically scaling to container bounds so narrow or short windows never clip it.
         let widthCap = usesSplitColumns
-            ? max(172, leftCockpitWidth - 36)
-            : max(172, size.width - horizontalPadding * 2 - 24)
-        let heightCap: CGFloat = size.height > 0 ? max(168, size.height * (isShortHeight ? 0.42 : 0.36)) : 296
+            ? max(1, leftCockpitWidth - 16)
+            : max(1, size.width - horizontalPadding * 2 - 16)
+        let heightCap: CGFloat = size.height > 0 ? max(1, size.height * (isShortHeight ? 0.50 : 0.42)) : 304
         let tierTarget: CGFloat = {
             switch (tier, isShortHeight) {
-            case (.expandedUltra, false): return 296
-            case (.expandedUltra, true): return 238
-            case (.expandedStandard, false): return 264
-            case (.expandedStandard, true): return 212
-            case (.medium, false): return usesSplitColumns ? 248 : 288
-            case (.medium, true): return 212
-            case (.compact, false): return 276
+            case (.expandedUltra, false): return 352
+            case (.expandedUltra, true): return 260
+            case (.expandedStandard, false): return 320
+            case (.expandedStandard, true): return 236
+            case (.medium, false): return 304
+            case (.medium, true): return 224
+            case (.compact, false): return 304
             case (.compact, true): return 208
             }
         }()
@@ -137,7 +140,9 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         tier: .compact,
         isShortHeight: false,
         isLandscapeContainer: false,
-        isVerticalBarPose: false
+        isVerticalBarPose: false,
+        hasActiveDivision: false,
+        avoidsCenteredNavigation: false
     )
 
     /// Pure, O(1) tier resolution safe to call on every live geometry change.
@@ -146,7 +151,9 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         size: CGSize,
         hSizeClass: UserInterfaceSizeClass?,
         dynamicType: DynamicTypeSize,
-        previousTier: VernierLayoutTier? = nil
+        previousTier: VernierLayoutTier? = nil,
+        hasActiveDivision: Bool = false,
+        avoidsCenteredNavigation: Bool = false
     ) -> VernierLayoutMetrics {
         let width = max(0, size.width)
         let height = max(0, size.height)
@@ -193,7 +200,9 @@ struct VernierLayoutMetrics: Equatable, Sendable {
             tier: tier,
             isShortHeight: isShortHeight,
             isLandscapeContainer: isLandscapeContainer,
-            isVerticalBarPose: isVerticalBarPose
+            isVerticalBarPose: isVerticalBarPose,
+            hasActiveDivision: hasActiveDivision,
+            avoidsCenteredNavigation: avoidsCenteredNavigation
         )
     }
 }

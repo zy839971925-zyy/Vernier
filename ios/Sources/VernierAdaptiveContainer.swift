@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Adaptive dual-pane container prepared for iPhone Duo (iOS 27.1 SDK `ArrangementView`
-/// and `ReservedRegion`) while preserving full backward compatibility with iOS 17–26 SDKs.
+/// Adaptive dual-pane container. Use the native arrangement on an active fold;
+/// otherwise preserve the existing instrument/data proportions.
 ///
 /// Architectural notes:
-/// - On Xcode 27.1 / iOS 27.1+ SDK (`#if compiler(>=6.3)` + `@available(iOS 27.1, *)`),
+/// - On Xcode 27.1 / iOS 27.1+ SDK (`VERNIER_DUO_SDK` + `@available(iOS 27.1, *)`),
 ///   this container can delegate directly to SwiftUI's native `ArrangementView(.split)`
 ///   so primary (instrument cockpit) and secondary (data deck) panes automatically align
 ///   around the center hinge and reserved regions in book / partially-folded poses.
@@ -12,6 +12,7 @@ import SwiftUI
 ///   `VernierLayoutMetrics` without any `UIScreen.main`, `UIDevice.orientation`, or
 ///   `userInterfaceIdiom` assumptions.
 struct VernierAdaptiveSplitContainer<Primary: View, Secondary: View>: View {
+    @Environment(\.layoutMetrics) private var metrics
     let spacing: CGFloat
     let primaryWidth: CGFloat?
     @ViewBuilder let primary: () -> Primary
@@ -30,8 +31,8 @@ struct VernierAdaptiveSplitContainer<Primary: View, Secondary: View>: View {
     }
 
     var body: some View {
-        #if compiler(>=6.3)
-        if #available(iOS 27.1, *) {
+        #if VERNIER_DUO_SDK
+        if #available(iOS 27.1, *), metrics.hasActiveDivision {
             ArrangementView {
                 primary()
             } secondary: {
@@ -58,18 +59,31 @@ struct VernierAdaptiveSplitContainer<Primary: View, Secondary: View>: View {
     }
 }
 
-/// Applies reserved-region awareness on iOS 27.1+ (avoiding outer camera / dynamic island
-/// and center hinge folding zones on iPhone Duo) while remaining a zero-cost pass-through
-/// on iOS 17–26.
-struct VernierReservedRegionSafeModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .safeAreaPadding(.horizontal, 0)
-    }
+// Native probe, not a placeholder padding modifier. The SDK flag is enabled only
+// when building with the iOS 27.1+ SDK; older SDKs retain the measured layout.
+struct VernierReservedLayout: Equatable, Sendable {
+    var hasDivision = false
+    var hasOcclusion = false
 }
 
 extension View {
-    func vernierReservedRegionSafe() -> some View {
-        modifier(VernierReservedRegionSafeModifier())
+    @ViewBuilder
+    func vernierReadReservedLayout(_ changed: @escaping (VernierReservedLayout) -> Void) -> some View {
+        #if VERNIER_DUO_SDK
+        if #available(iOS 27.1, *) {
+            self.onGeometryChange(for: VernierReservedLayout.self) { proxy in
+                VernierReservedLayout(
+                    hasDivision: !proxy.reservedRegions(kind: .division).isEmpty,
+                    hasOcclusion: !proxy.reservedRegions(kind: .occlusion).isEmpty
+                )
+            } action: { value in
+                changed(value)
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }

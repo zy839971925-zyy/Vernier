@@ -44,7 +44,7 @@ struct VernierSkyBackdrop: View {
             let hazeIntensity = Float(renderState?.hazeExtinction ?? sky.hazeIntensity)
             let lunarPhase = Float(renderState?.lunarPhase ?? 0.35)
             let moonVisibility = Float(renderState?.moonVisibility ?? 0.0)
-            let thunderAllowed = (renderState?.thunderstormIntensity ?? (sky.isThunderstorm ? 1.0 : 0.0)) > 0.01 && !reduceMotion
+            let thunderAllowed = (renderState?.thunderstormIntensity ?? 0) > 0.01 && !isPaused
             let thunder: Float = thunderAllowed
                 ? Float(restrainedThunderPulse(elapsed: Double(elapsed)))
                 : 0.0
@@ -122,12 +122,13 @@ struct WeatherAtmosphere: View {
 
                 let dark = scheme == .dark
                 let ink = dark ? Color.white : Color(red: 0.12, green: 0.17, blue: 0.23)
-                let windMag = min(0.68, max(0.08, renderState.windSpeedKmh / 40.0))
+                let windMag = min(0.68, abs(renderState.windVectorX) * 0.68)
                 let windDir = renderState.windVectorX >= 0 ? 1.0 : -1.0
-                let particleBudget = isLowPower ? 26 : 56
+                let intensity = renderState.precipitationIntensity
+                let particleBudget = isLowPower ? 26 : (intensity > 0 ? Int(16 + 40 * intensity) : 56)
 
                 // Restrained distant procedural lightning branch for thunderstorms
-                if renderState.thunderstormIntensity > 0.01 && animate && !reduceMotion {
+                if renderState.thunderstormIntensity > 0.01 && !isPaused {
                     let cycle = elapsed.truncatingRemainder(dividingBy: 7.8)
                     if cycle > 0.06 && cycle < 0.24 {
                         let alpha = exp(-pow((cycle - 0.12) / 0.045, 2.0)) * 0.42

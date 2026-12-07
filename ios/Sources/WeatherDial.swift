@@ -12,6 +12,8 @@ struct VernierDialFrame<CenterFace: View>: View {
     private let centerFace: () -> CenterFace
 
     @Environment(\.colorScheme) private var scheme
+    @GestureState private var gestureActive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var gestureLocked = false
     @State private var gestureRejected = false
     @State private var previousTouchAngle: Double?
@@ -56,6 +58,13 @@ struct VernierDialFrame<CenterFace: View>: View {
                     .overlay {
                         Circle().strokeBorder(Color.primary.opacity(0.20), lineWidth: 1)
                     }
+                    .overlay {
+                        Circle().strokeBorder(
+                            VernierPalette.signalOrange(for: scheme).opacity(isDragging ? 0.42 : 0.08),
+                            lineWidth: isDragging ? 1.5 : 0.75
+                        )
+                        .animation(animate && !reduceMotion ? .easeOut(duration: 0.18) : nil, value: isDragging)
+                    }
                     .frame(width: innerDiameter, height: innerDiameter)
 
                 Canvas { context, size in
@@ -76,13 +85,14 @@ struct VernierDialFrame<CenterFace: View>: View {
                 .frame(width: side, height: side)
                 .padding(.top, side * 0.004)
                 .rotationEffect(.radians(angleRadians))
-                .animation(animate && !isDragging ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angleRadians)
+                .animation(animate && !reduceMotion && !isDragging ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angleRadians)
                 .allowsHitTesting(false)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Circle())
             .gesture(
                 DragGesture(minimumDistance: 3)
+                    .updating($gestureActive) { _, active, _ in active = true }
                     .onChanged { value in
                         handleDrag(value: value, center: center, side: side)
                     }
@@ -90,6 +100,9 @@ struct VernierDialFrame<CenterFace: View>: View {
                         finishDrag()
                     }
             )
+            .onChange(of: gestureActive) { _, active in
+                if !active { finishDrag() }
+            }
             .onDisappear { finishDrag() }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -154,10 +167,9 @@ struct VernierDialFrame<CenterFace: View>: View {
                 return
             }
             gestureLocked = true
-            previousTouchAngle = atan2(Double(value.location.y - center.y), Double(value.location.x - center.x))
+            previousTouchAngle = atan2(Double(value.startLocation.y - center.y), Double(value.startLocation.x - center.x))
             if feedback { VernierHaptics.shared.prepare() }
             onBeginDrag()
-            return
         }
 
         let r = hypot(value.location.x - center.x, value.location.y - center.y)
