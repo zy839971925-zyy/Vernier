@@ -14,6 +14,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -22,6 +24,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.asinh
 import kotlin.math.cos
@@ -134,7 +137,7 @@ class RadarBasemapRepository(
         cropped
     }
 
-    private fun fetchSingleTile(z: Int, x: Int, y: Int, isDark: Boolean): Bitmap? {
+    private suspend fun fetchSingleTile(z: Int, x: Int, y: Int, isDark: Boolean): Bitmap? {
         val esriStyle = if (isDark) "World_Dark_Gray_Base" else "World_Light_Gray_Base"
         val esriUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/$esriStyle/MapServer/tile/$z/$y/$x"
         downloadBitmap(esriUrl)?.let { bmp ->
@@ -148,14 +151,18 @@ class RadarBasemapRepository(
         return null
     }
 
-    private fun downloadBitmap(url: String): Bitmap? = try {
+    private suspend fun downloadBitmap(url: String): Bitmap? = try {
+        currentCoroutineContext().ensureActive()
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "VernierWeather/3.1 (Android; com.vernierweather.app)")
             .build()
-        client.newCall(req).execute().use { resp ->
+        val downloadClient = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+        downloadClient.newCall(req).execute().use { resp ->
+            currentCoroutineContext().ensureActive()
             if (!resp.isSuccessful) return null
             val bytes = resp.body?.bytes() ?: return null
+            currentCoroutineContext().ensureActive()
             if (bytes.size < 400) return null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }

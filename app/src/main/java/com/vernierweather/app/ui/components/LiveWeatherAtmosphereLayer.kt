@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalMotionDurationScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -22,6 +23,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -42,16 +44,18 @@ import kotlin.math.sin
  * The A1245891 stripe tearing has an Android twin: a full-screen 120Hz particle layer
  * while a multi-window/split-screen divider drags the window size every frame. The guards
  * below keep that class of bug shut the same way iOS does:
- *  1. Throttle: the frame loop below may advance [clockSec] at most once per
- *     [MIN_FRAME_INTERVAL_NANOS] (32ms ≈ 31Hz, iOS 30Hz cap path — the header's
- *     "120Hz" is a legacy label, not the real budget). Do NOT remove the check.
+ *  1. Throttle: while running, the frame loop below wakes at display cadence
+ *     but may advance [clockSec] at most once per [MIN_FRAME_INTERVAL_NANOS]
+ *     (32ms ≈ 31Hz, iOS 30Hz cap path — the header's "120Hz" is a legacy
+ *     label, not the real budget). Do NOT remove the check.
  *  2. Freeze, don't degrade: low power, lifecycle < RESUMED, caller pause
- *     (tab background / scrolled away / dial scrubbing), and narrow windows
- *     (<360dp, iOS static-frame threshold) all PAUSE the clock. The Canvas
- *     then draws ONE static frame from the frozen [clockSec] (or the canonical
- *     2.4f pose when motion is off) with zero frame callbacks. Replacing a
- *     freeze with a lower particle count while frames keep running is NOT
- *     equivalent — frames are the cost.
+ *     (tab background / scrolled away / dial scrubbing), narrow windows
+ *     (<360dp, iOS static-frame threshold), and a zero system MotionDurationScale
+ *     all PAUSE the clock. In those states the Canvas draws ONE static frame
+ *     from the frozen [clockSec] (or the canonical 2.4f pose when motion is off)
+ *     and no frame callbacks are requested. Replacing a freeze with a lower
+ *     particle count while frames keep running is NOT equivalent — frames are
+ *     the cost.
  *  3. Snapshot lifecycle: [clockSec] is remember'ed across glyph changes, so
  *     weather changes never reset animation time to 0. Keep it that way.
  *  4. Dial/radar rotation MUST NOT feed this layer. This composable reads no
@@ -94,6 +98,13 @@ fun LiveWeatherAtmosphereLayer(
             runCatching { AtmosphericSkyShader.createRuntimeShader() }.getOrNull()
         } else null
     }
+    // R09-09: remember the brush together with its shader so frame drawing
+    // performs only uniform updates, not shader/brush reallocation.
+    val agslShaderBrush = remember(agslShader) {
+        agslShader?.let { shader -> ShaderBrush(shader) }
+    }
+    val motionDurationScale = LocalMotionDurationScale.current
+    val systemMotionScaleZero = motionDurationScale <= 0f
     val count = 48
     // 确定性伪随机种子初始化 48 槽静态粒子池
     val seedX = remember { FloatArray(count) { i -> ((i * 37 + 13) % 97) / 97f } }
@@ -134,7 +145,7 @@ fun LiveWeatherAtmosphereLayer(
     // GUARD (snapshot): freeze while any non-critical reason holds. The frozen
     // Canvas below keeps drawing from the frozen clockSec; no frame callbacks
     // run while paused, so background/low-power cost is zero.
-    val effectivelyPaused = pauseMotion || isPowerSaveMode || !isResumed || isNarrow
+    val effectivelyPaused = pauseMotion || isPowerSaveMode || !isResumed || isNarrow || systemMotionScaleZero
     val stormCanopyColor = remember(glyphType) {
         when (glyphType) {
             WeatherGlyphType.THUNDERSTORM -> Color(0xFF0A0B1E)
@@ -188,10 +199,11 @@ fun LiveWeatherAtmosphereLayer(
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        val t = if (motionEnabled) clockSec.floatValue else 2.4f
+        val t = if (motionEnabled && !systemMotionScaleZero) clockSec.floatValue else 2.4f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            agslShader != null && !isPowerSaveMode && skyFrame != null && renderState != null) {
-            val brush = AtmosphericSkyShader.updateUniforms(
+            agslShader != null && agslShaderBrush != null &&
+            !isPowerSaveMode && skyFrame != null && renderState != null) {
+            AtmosphericSkyShader.updateUniforms(
                 shader = agslShader,
                 width = w,
                 height = h,
@@ -200,7 +212,7 @@ fun LiveWeatherAtmosphereLayer(
                 state = if (motionEnabled && !effectivelyPaused) renderState
                     else renderState.copy(thunderstormIntensity = 0f)
             )
-            drawRect(brush = brush, size = Size(w, h))
+            drawRect(brush = agslShaderBrush, size = Size(w, h))
         }
         val windTilt = renderState?.windVectorX?.times(0.65f)
             ?: (windSpeedKmh / 40f).coerceIn(0f, 0.65f)

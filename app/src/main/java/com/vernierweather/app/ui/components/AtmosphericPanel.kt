@@ -469,7 +469,7 @@ fun AtmosphericInstrumentSection(
                     label = "DayRowBg"
                 )
                 val rowCorner by animateDpAsState(
-                    targetValue = if (isExpanded) 12.dp else 0.dp,
+                    targetValue = if (isExpanded) 0.dp else 0.dp,
                     animationSpec = spring(0.82f, Spring.StiffnessMedium),
                     label = "DayRowCorner"
                 )

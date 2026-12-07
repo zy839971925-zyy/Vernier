@@ -123,7 +123,7 @@ fun MinimalBottomBar(
         label = "NavigationGlassSelection"
     )
     val handleInteraction = remember { MutableInteractionSource() }
-    val ready by remember { derivedStateOf { expanded && transition.value >= 0.86f } }
+    val ready by remember { derivedStateOf { expanded && transition.value > 0.53f } }
     val showOptions by remember { derivedStateOf { transition.value > 0.53f } }
 
     val blurModifier = if (useBackdropBlur && contentHaze != null) {

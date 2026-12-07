@@ -8,6 +8,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,6 +18,7 @@ import okhttp3.Request
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.exp
 import kotlin.math.hypot
 
@@ -91,23 +94,31 @@ class RainViewerApi(private val client: OkHttpClient) {
         }
     }
 
-    private fun sampleTileToGrid(tileUrl: String): FloatArray {
+    private suspend fun sampleTileToGrid(tileUrl: String): FloatArray {
         val grid = FloatArray(30 * 30)
+        currentCoroutineContext().ensureActive()
         runCatching {
             val req = Request.Builder().url(tileUrl).build()
-            client.newCall(req).execute().use { resp ->
+            val tileClient = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+            tileClient.newCall(req).execute().use { resp ->
+                currentCoroutineContext().ensureActive()
                 if (!resp.isSuccessful) return grid
                 val bytes = resp.body?.bytes() ?: return grid
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return grid
                 try {
+                    currentCoroutineContext().ensureActive()
                     val w = bmp.width
                     val h = bmp.height
                     if (w < 32 || h < 32) return grid
+                    // R09-06: batch the bitmap read. This keeps the 30x30 sampling
+                    // path without 900 individual native getPixel calls.
+                    val pixels = IntArray(w * h)
+                    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
                     for (gy in 0 until 30) {
                         val py = ((gy + 0.5f) / 30f * h).toInt().coerceIn(0, h - 1)
                         for (gx in 0 until 30) {
                             val px = ((gx + 0.5f) / 30f * w).toInt().coerceIn(0, w - 1)
-                            val pixel = bmp.getPixel(px, py)
+                            val pixel = pixels[py * w + px]
                             grid[gy * 30 + gx] = decodeUniversalBlueIntensity(
                                 Color.red(pixel),
                                 Color.green(pixel),
@@ -121,6 +132,7 @@ class RainViewerApi(private val client: OkHttpClient) {
                 }
             }
         }
+        currentCoroutineContext().ensureActive()
         return grid
     }
 

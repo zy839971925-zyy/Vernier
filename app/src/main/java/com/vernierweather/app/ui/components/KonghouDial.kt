@@ -18,6 +18,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -59,6 +63,7 @@ fun KonghouDial(
     motionEnabled: Boolean,
     dialSize: Dp = 304.dp,
     modifier: Modifier = Modifier,
+    dialContentDescription: String = "",
     centerFace: @Composable BoxScope.() -> Unit
 ) {
     val colors = KonghouTheme.colors
@@ -69,6 +74,16 @@ fun KonghouDial(
         animationSpec = if (motionEnabled) KonghouMotionTokens.DialPressSpatial else snap(),
         label = "DialPress"
     )
+
+    val currentDialAngle = ((angleFromVisual(controller.visualVal) % 360f) + 360f) % 360f
+    val derivedDialDescription = if (periodSteps == 24f) {
+        "转盘当前指向 %02d:00 附近。向前一小时、向后一小时或回到此刻可调整。".format(
+            (currentDialAngle / 15f).toInt() % 24
+        )
+    } else {
+        "转盘当前刻度 ${controller.detent}。向前一小时、向后一小时或回到此刻可调整。"
+    }
+    val dialDescription = dialContentDescription.ifBlank { derivedDialDescription }
 
     val marker = remember { Path() }
     val directions = remember {
@@ -81,6 +96,29 @@ fun KonghouDial(
     Box(
         modifier = modifier
             .size(dialSize)
+            .semantics {
+                contentDescription = dialDescription
+                customActions = listOf(
+                    CustomAccessibilityAction("向前一小时") {
+                        scope.launch {
+                            controller.animateToTarget(controller.detent + 1, motionEnabled)
+                        }
+                        true
+                    },
+                    CustomAccessibilityAction("向后一小时") {
+                        scope.launch {
+                            controller.animateToTarget(controller.detent - 1, motionEnabled)
+                        }
+                        true
+                    },
+                    CustomAccessibilityAction("回到此刻") {
+                        scope.launch {
+                            controller.animateToTarget(controller.nowIndex, motionEnabled)
+                        }
+                        true
+                    }
+                )
+            }
             .systemGestureExclusion { coords ->
                 val h = coords.size.height.toFloat()
                 val w = coords.size.width.toFloat()
@@ -92,9 +130,10 @@ fun KonghouDial(
                 val touchSlopPx = viewConfiguration.touchSlop * 0.65f
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    // M3: cancel any in-flight snap on new press.
-                    snapJob?.cancel()
-                    snapJob = null
+                    // R05-01: do not cancel an in-flight snap on the first down.
+                    // If the radial arbitration rejects this gesture, the existing
+                    // snap continues to its detent instead of leaving the needle
+                    // between detents.
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.5f
                     val d = size.width.toFloat()

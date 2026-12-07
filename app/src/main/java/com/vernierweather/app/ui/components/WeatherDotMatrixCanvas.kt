@@ -4,10 +4,15 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.content.Context
+import android.os.PowerManager
 import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,12 +20,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.vernierweather.app.core.matrix.DotMatrixWeatherEngine
 import com.vernierweather.app.core.matrix.WeatherVisualParams
 import com.vernierweather.app.ui.theme.KonghouColors
@@ -32,7 +42,7 @@ import kotlin.math.max
 import kotlin.math.pow
 
 /**
- * 120Hz 零 GC 光学磨砂背投暗箱缓存：仅当画布尺寸或主题配色变更时重建 Shader。
+ * 30Hz 零 GC 光学磨砂背投暗箱缓存：仅当画布尺寸或主题配色变更时重建 Shader。
  */
 private class FrostedWellCache {
     var cachedRadius: Float = -1f
@@ -225,7 +235,7 @@ private class LedPointBatches(capacity: Int) {
 }
 
 /**
- * 120Hz 零 GC 光学磨砂背投像素点阵天气屏（Vernier v5.1）：
+ * 30Hz 零 GC 光学磨砂背投像素点阵天气屏（Vernier v5.1）：
  * - 融合磨砂玻璃光学暗箱（L1–L3）、低噪底格（L4）、背投像素漫射光晕（L5）与正 Gamma 锐利像素核心（L6）
  */
 @Composable
@@ -246,6 +256,35 @@ fun WeatherDotMatrixCanvas(
     val latestScrubbing = rememberUpdatedState(isScrubbing)
     val effectiveMotionState = remember { mutableStateOf(motionEnabled) }
 
+    // R09-01: stop frame callbacks when the app is no longer visible/resumed or
+    // in system power-save mode. The canvas still draws the last evaluated frame.
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val powerManager = remember(context) {
+        runCatching { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
+    }
+    var isPowerSaveMode by remember(powerManager) {
+        mutableStateOf(powerManager?.isPowerSaveMode == true)
+    }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner, powerManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    isPowerSaveMode = powerManager?.isPowerSaveMode == true
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val hardPaused = pauseMotion || !isResumed || isPowerSaveMode
+
     val wellCache = remember { FrostedWellCache() }
     val ledPoints = remember(engine) { LedPointBatches(engine.count) }
     val emptyPath = remember { Path() }
@@ -258,23 +297,22 @@ fun WeatherDotMatrixCanvas(
         renderGeneration.intValue++
     }
 
-    LaunchedEffect(motionEnabled, pauseMotion) {
+    LaunchedEffect(motionEnabled, pauseMotion, hardPaused) {
         val sysScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         val effectiveMotion = motionEnabled && sysScale > 0f
         effectiveMotionState.value = effectiveMotion
-        if (!effectiveMotion) {
-            engine.evaluateFrame(latestParams.value, timeSec = 0f, motionEnabled = false)
+        if (!effectiveMotion || hardPaused) {
+            engine.evaluateFrame(latestParams.value, timeSec = frameTimeSec.floatValue, motionEnabled = false)
             renderGeneration.intValue++
             return@LaunchedEffect
         }
-        if (pauseMotion) return@LaunchedEffect
         var lastNanos = 0L
         var nextFrameNanos = 0L
         while (isActive) {
             withFrameNanos { now ->
                 if (lastNanos == 0L) lastNanos = now
                 if (now >= nextFrameNanos && now > lastNanos) {
-                    val interval = 16_666_667L
+                    val interval = 33_000_000L
                     nextFrameNanos = maxOf(nextFrameNanos + interval, now - interval / 3)
 
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
@@ -290,7 +328,9 @@ fun WeatherDotMatrixCanvas(
         }
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    // The matrix is a decorative rendering of the dial state; the parent dial
+    // exposes the actual TalkBack description and navigation actions.
+    Canvas(modifier = modifier.fillMaxSize().clearAndSetSemantics {}) {
         // Observe the published frame without evaluating the weather engine during drawing.
         renderGeneration.intValue
         val cx = size.width * 0.5f
