@@ -368,7 +368,7 @@ class WeatherProviderAndLayoutTests {
 
         assertEquals(5, sky.stops.size)
         sky.stops.forEach { stop ->
-            assertTrue("Sky stop must be finite and non-negative", stop >= 0)
+            assertEquals(0xFF, (stop ushr 24) and 0xFF, "Sky stop must be opaque ARGB")
             val lum = AtmosphericOpticsEngine.relativeLuminanceArgb(stop)
             assertTrue(lum.isFinite() && lum >= 0.0 && lum <= 1.0)
         }
@@ -388,7 +388,7 @@ class WeatherProviderAndLayoutTests {
         )
 
         sky.stops.forEach { stop ->
-            assertTrue(stop >= 0)
+            assertEquals(0xFF, (stop ushr 24) and 0xFF, "Sky stop must be opaque ARGB")
             val lum = AtmosphericOpticsEngine.relativeLuminanceArgb(stop)
             assertTrue(lum.isFinite() && lum >= 0.0)
         }
