@@ -20,7 +20,21 @@ struct VernierSkyBackdrop: View {
     let animate: Bool
     let paused: Bool
     /// Bounded EDR highlight peak from a real display query; 1.0 = safe SDR.
-    let highlightPeak: Double = 1.0
+    let highlightPeak: Double
+
+    init(
+        sky: OpticalSky,
+        renderState: WeatherRenderState?,
+        animate: Bool,
+        paused: Bool,
+        highlightPeak: Double = 1.0
+    ) {
+        self.sky = sky
+        self.renderState = renderState
+        self.animate = animate
+        self.paused = paused
+        self.highlightPeak = highlightPeak.isFinite ? highlightPeak : 1.0
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
