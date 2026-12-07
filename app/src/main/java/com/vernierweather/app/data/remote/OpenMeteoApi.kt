@@ -32,16 +32,16 @@ private data class ForecastResponseDto(
 
 @Serializable
 private data class CurrentDto(
-    val time: Long = 0L,
-    @SerialName("temperature_2m") val temperature2m: Double = 19.0,
-    @SerialName("apparent_temperature") val apparentTemperature: Double = 18.0,
+    val time: Long? = null,
+    @SerialName("temperature_2m") val temperature2m: Double? = null,
+    @SerialName("apparent_temperature") val apparentTemperature: Double? = null,
     @SerialName("relative_humidity_2m") val relativeHumidity2m: Int? = null,
-    val precipitation: Double = 0.0,
-    @SerialName("weather_code") val weatherCode: Int = 2,
-    @SerialName("wind_speed_10m") val windSpeed10m: Double = 9.0,
-    @SerialName("wind_direction_10m") val windDirection10m: Int = 135,
+    val precipitation: Double? = null,
+    @SerialName("weather_code") val weatherCode: Int? = null,
+    @SerialName("wind_speed_10m") val windSpeed10m: Double? = null,
+    @SerialName("wind_direction_10m") val windDirection10m: Int? = null,
     @SerialName("surface_pressure") val surfacePressure: Double? = null,
-    @SerialName("is_day") val isDay: Int = 1,
+    @SerialName("is_day") val isDay: Int? = null,
     @SerialName("wind_gusts_10m") val windGusts10m: Double? = null,
     @SerialName("cloud_cover") val cloudCover: Int? = null,
     val snowfall: Double? = null,
@@ -51,19 +51,19 @@ private data class CurrentDto(
 @Serializable
 private data class HourlyDto(
     val time: List<Long> = emptyList(),
-    @SerialName("temperature_2m") val temperature2m: List<Double> = emptyList(),
-    @SerialName("apparent_temperature") val apparentTemperature: List<Double> = emptyList(),
+    @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
+    @SerialName("apparent_temperature") val apparentTemperature: List<Double?> = emptyList(),
     @SerialName("dew_point_2m") val dewPoint2m: List<Double?> = emptyList(),
     @SerialName("relative_humidity_2m") val relativeHumidity2m: List<Int?> = emptyList(),
     @SerialName("precipitation_probability") val precipProb: List<Int?> = emptyList(),
     val precipitation: List<Double?> = emptyList(),
-    @SerialName("weather_code") val weatherCode: List<Int> = emptyList(),
-    @SerialName("wind_speed_10m") val windSpeed10m: List<Double> = emptyList(),
-    @SerialName("wind_direction_10m") val windDirection10m: List<Int> = emptyList(),
+    @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+    @SerialName("wind_speed_10m") val windSpeed10m: List<Double?> = emptyList(),
+    @SerialName("wind_direction_10m") val windDirection10m: List<Int?> = emptyList(),
     @SerialName("uv_index") val uvIndex: List<Double?> = emptyList(),
     val visibility: List<Double?> = emptyList(),
     @SerialName("surface_pressure") val surfacePressure: List<Double?> = emptyList(),
-    @SerialName("is_day") val isDay: List<Int> = emptyList(),
+    @SerialName("is_day") val isDay: List<Int?> = emptyList(),
     @SerialName("wind_gusts_10m") val windGusts10m: List<Double?> = emptyList(),
     @SerialName("cloud_cover") val cloudCover: List<Int?> = emptyList(),
     val snowfall: List<Double?> = emptyList(),
@@ -73,11 +73,11 @@ private data class HourlyDto(
 @Serializable
 private data class DailyDto(
     val time: List<Long> = emptyList(),
-    @SerialName("weather_code") val weatherCode: List<Int> = emptyList(),
-    @SerialName("temperature_2m_max") val tempMax: List<Double> = emptyList(),
-    @SerialName("temperature_2m_min") val tempMin: List<Double> = emptyList(),
-    val sunrise: List<Long> = emptyList(),
-    val sunset: List<Long> = emptyList(),
+    @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+    @SerialName("temperature_2m_max") val tempMax: List<Double?> = emptyList(),
+    @SerialName("temperature_2m_min") val tempMin: List<Double?> = emptyList(),
+    val sunrise: List<Long?> = emptyList(),
+    val sunset: List<Long?> = emptyList(),
     @SerialName("uv_index_max") val uvIndexMax: List<Double?> = emptyList(),
     @SerialName("precipitation_probability_max") val precipProbMax: List<Int?> = emptyList(),
     @SerialName("precipitation_sum") val precipSum: List<Double?> = emptyList(),
@@ -89,12 +89,12 @@ private data class DailyDto(
 )
 
 @Serializable
-private data class AirQualityResponseDto(
+internal data class AirQualityResponseDto(
     val current: AirQualityCurrentDto? = null
 )
 
 @Serializable
-private data class AirQualityCurrentDto(
+internal data class AirQualityCurrentDto(
     val time: Long = 0L,
     @SerialName("us_aqi") val usAqi: Int? = null,
     @SerialName("european_aqi") val europeanAqi: Int? = null,
@@ -136,9 +136,37 @@ private data class GridHourlyDto(
     @SerialName("precipitation_probability") val precipProb: List<Int?> = emptyList()
 )
 
+/** Strict AQ gate: us_aqi + european_aqi + pm2_5 + pm10 must all be present. */
+internal fun AirQualityCurrentDto.toSnapshotOrNull(): AirQualitySnapshot? {
+    val us = usAqi ?: return null
+    val eu = europeanAqi ?: return null
+    val pm25v = pm25 ?: return null
+    val pm10v = pm10 ?: return null
+    return AirQualitySnapshot(
+        usAqi = us,
+        europeanAqi = eu,
+        pm25 = pm25v,
+        pm10 = pm10v,
+        updatedEpochSeconds = time,
+        co = co,
+        no2 = no2,
+        so2 = so2,
+        o3 = o3
+    )
+}
+
 class OpenMeteoApi(private val client: OkHttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
+
+    // Never fabricate a reading: missing required measurements abort the fetch
+    // so callers fall back to the previous cache instead of showing false values.
+    private fun <T : Any> required(value: T?, field: String): T {
+        require(value != null && (value !is Double || value.isFinite())) {
+            "Open-Meteo missing or invalid required field: $field"
+        }
+        return value
+    }
 
     private fun resolveCityZone(apiTz: String?, city: CityRecord): ZoneId {
         if (!city.isCurrentLocation && city.country == "中国" && city.id != "hongkong" && city.id != "taipei") {
@@ -165,19 +193,23 @@ class OpenMeteoApi(private val client: OkHttpClient) {
         val todayLocalDate = nowCityZdt.toLocalDate()
         val nowHourEpoch = nowCityZdt.truncatedTo(ChronoUnit.HOURS).toEpochSecond()
 
-        val hourlyDto = dto.hourly ?: HourlyDto()
+        val hourlyDto = dto.hourly
+            ?: throw IllegalStateException("Open-Meteo missing required hourly")
         val count = listOf(
             hourlyDto.time.size,
             hourlyDto.temperature2m.size,
             hourlyDto.weatherCode.size
         ).minOrNull() ?: 0
+        if (count <= 0) {
+            throw IllegalStateException("Open-Meteo missing required hourly (empty)")
+        }
 
         val allSlots = ArrayList<HourlyWeatherSlot>(count)
         for (i in 0 until count) {
             val ep = hourlyDto.time[i]
             val zdt = Instant.ofEpochSecond(ep).atZone(zoneId)
             val dayOffset = ChronoUnit.DAYS.between(todayLocalDate, zdt.toLocalDate()).toInt()
-            val tVal = hourlyDto.temperature2m.getOrElse(i) { 18.0 }
+            val tVal = required(hourlyDto.temperature2m.getOrNull(i), "hourly.temperature_2m[$i]")
             allSlots.add(
                 HourlyWeatherSlot(
                     epochSeconds = ep,
@@ -185,17 +217,17 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                     dayOffset = dayOffset,
                     displayTime = "%02d:00".format(Locale.US, zdt.hour),
                     tempC = tVal,
-                    apparentTempC = hourlyDto.apparentTemperature.getOrElse(i) { tVal },
-                    dewPointC = hourlyDto.dewPoint2m.getOrNull(i) ?: (tVal - 6.0),
+                    apparentTempC = required(hourlyDto.apparentTemperature.getOrNull(i), "hourly.apparent_temperature[$i]"),
+                    dewPointC = required(hourlyDto.dewPoint2m.getOrNull(i), "hourly.dew_point_2m[$i]"),
                     humidityPercent = hourlyDto.relativeHumidity2m.getOrNull(i),
-                    precipProbPercent = hourlyDto.precipProb.getOrNull(i) ?: 0,
-                    precipMm = hourlyDto.precipitation.getOrNull(i) ?: 0.0,
-                    weatherCode = hourlyDto.weatherCode.getOrElse(i) { 2 },
-                    isDay = hourlyDto.isDay.getOrElse(i) { 1 } == 1,
-                    windSpeedKmh = hourlyDto.windSpeed10m.getOrElse(i) { 8.0 },
-                    windDirDeg = hourlyDto.windDirection10m.getOrElse(i) { 135 },
-                    uvIndex = hourlyDto.uvIndex.getOrNull(i) ?: 0.0,
-                    visibilityMeters = hourlyDto.visibility.getOrNull(i) ?: 15000.0,
+                    precipProbPercent = required(hourlyDto.precipProb.getOrNull(i), "hourly.precipitation_probability[$i]"),
+                    precipMm = required(hourlyDto.precipitation.getOrNull(i), "hourly.precipitation[$i]"),
+                    weatherCode = required(hourlyDto.weatherCode.getOrNull(i), "hourly.weather_code[$i]"),
+                    isDay = required(hourlyDto.isDay.getOrNull(i), "hourly.is_day[$i]") == 1,
+                    windSpeedKmh = required(hourlyDto.windSpeed10m.getOrNull(i), "hourly.wind_speed_10m[$i]"),
+                    windDirDeg = required(hourlyDto.windDirection10m.getOrNull(i), "hourly.wind_direction_10m[$i]"),
+                    uvIndex = required(hourlyDto.uvIndex.getOrNull(i), "hourly.uv_index[$i]"),
+                    visibilityMeters = required(hourlyDto.visibility.getOrNull(i), "hourly.visibility[$i]"),
                     surfacePressureHpa = hourlyDto.surfacePressure.getOrNull(i),
                     windGustsKmh = hourlyDto.windGusts10m.getOrNull(i),
                     cloudCoverPercent = hourlyDto.cloudCover.getOrNull(i),
@@ -205,9 +237,17 @@ class OpenMeteoApi(private val client: OkHttpClient) {
             )
         }
 
-        val cur = dto.current ?: CurrentDto()
-        val anchorHourEpoch = if (cur.time > 0L) {
-            Instant.ofEpochSecond(cur.time).atZone(zoneId).truncatedTo(ChronoUnit.HOURS).toEpochSecond()
+        val cur = dto.current
+            ?: throw IllegalStateException("Open-Meteo missing required current")
+        val curTemp = required(cur.temperature2m, "current.temperature_2m")
+        val curApparent = required(cur.apparentTemperature, "current.apparent_temperature")
+        val curPrecip = required(cur.precipitation, "current.precipitation")
+        val curCode = required(cur.weatherCode, "current.weather_code")
+        val curWind = required(cur.windSpeed10m, "current.wind_speed_10m")
+        val curDir = required(cur.windDirection10m, "current.wind_direction_10m")
+        val curTime = cur.time
+        val anchorHourEpoch = if (curTime != null && curTime > 0L) {
+            Instant.ofEpochSecond(curTime).atZone(zoneId).truncatedTo(ChronoUnit.HOURS).toEpochSecond()
         } else {
             nowHourEpoch
         }
@@ -223,8 +263,12 @@ class OpenMeteoApi(private val client: OkHttpClient) {
         }
         val relativeNowIdx = (exactNowIdx - windowStart).coerceIn(0, (windowedSlots.size - 1).coerceAtLeast(0))
 
-        val dailyDto = dto.daily ?: DailyDto()
+        val dailyDto = dto.daily
+            ?: throw IllegalStateException("Open-Meteo missing required daily")
         val dailyCount = listOf(dailyDto.time.size, dailyDto.tempMax.size, dailyDto.tempMin.size).minOrNull() ?: 0
+        if (dailyCount <= 0) {
+            throw IllegalStateException("Open-Meteo missing required daily (empty)")
+        }
         val dailies = (0 until dailyCount).map { i ->
             val ep = dailyDto.time[i]
             val zdt = Instant.ofEpochSecond(ep).atZone(zoneId)
@@ -238,15 +282,15 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                 dateEpochSeconds = ep,
                 dateIso = zdt.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE),
                 dateLabel = label,
-                weatherCode = dailyDto.weatherCode.getOrElse(i) { 2 },
-                tempMaxC = dailyDto.tempMax[i],
-                tempMinC = dailyDto.tempMin[i],
-                precipProbMax = dailyDto.precipProbMax.getOrNull(i) ?: 0,
-                uvIndexMax = dailyDto.uvIndexMax.getOrNull(i) ?: 0.0,
-                sunriseEpoch = dailyDto.sunrise.getOrElse(i) { ep },
-                sunsetEpoch = dailyDto.sunset.getOrElse(i) { ep },
-                precipSumMm = dailyDto.precipSum.getOrNull(i) ?: 0.0,
-                windSpeedMaxKmh = dailyDto.windSpeedMax.getOrNull(i) ?: 0.0,
+                weatherCode = required(dailyDto.weatherCode.getOrNull(i), "daily.weather_code[$i]"),
+                tempMaxC = required(dailyDto.tempMax.getOrNull(i), "daily.temperature_2m_max[$i]"),
+                tempMinC = required(dailyDto.tempMin.getOrNull(i), "daily.temperature_2m_min[$i]"),
+                precipProbMax = required(dailyDto.precipProbMax.getOrNull(i), "daily.precipitation_probability_max[$i]"),
+                uvIndexMax = required(dailyDto.uvIndexMax.getOrNull(i), "daily.uv_index_max[$i]"),
+                sunriseEpoch = required(dailyDto.sunrise.getOrNull(i), "daily.sunrise[$i]"),
+                sunsetEpoch = required(dailyDto.sunset.getOrNull(i), "daily.sunset[$i]"),
+                precipSumMm = required(dailyDto.precipSum.getOrNull(i), "daily.precipitation_sum[$i]"),
+                windSpeedMaxKmh = required(dailyDto.windSpeedMax.getOrNull(i), "daily.wind_speed_10m_max[$i]"),
                 rainSumMm = dailyDto.rainSum.getOrNull(i),
                 snowfallSumMm = dailyDto.snowfallSum.getOrNull(i),
                 precipitationHours = dailyDto.precipitationHours.getOrNull(i),
@@ -255,22 +299,26 @@ class OpenMeteoApi(private val client: OkHttpClient) {
         }
         val todayDateIso = todayLocalDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
         val todayDaily = dailies.firstOrNull { it.dateIso == todayDateIso } ?: dailies.firstOrNull()
-        val high = todayDaily?.tempMaxC ?: cur.temperature2m
-        val low = todayDaily?.tempMinC ?: cur.temperature2m
+        val high = required(todayDaily?.tempMaxC, "daily.today.tempMax")
+        val low = required(todayDaily?.tempMinC, "daily.today.tempMin")
+        // is_day is not fabricable: fall back to the current hour slot, never a fixed default.
+        val curIsDay = cur.isDay?.let { it == 1 }
+            ?: windowedSlots.getOrNull(relativeNowIdx)?.isDay
+            ?: throw IllegalStateException("Open-Meteo missing current.is_day")
 
         WeatherBundle(
             city = city.copy(timezone = zoneId.id),
             timezoneId = zoneId.id,
             fetchedAtEpochSeconds = nowInstant.epochSecond,
-            currentEpochSeconds = cur.time.takeIf { it > 0L } ?: nowInstant.epochSecond,
-            currentTempC = cur.temperature2m,
-            currentApparentC = cur.apparentTemperature,
+            currentEpochSeconds = curTime?.takeIf { it > 0L } ?: nowInstant.epochSecond,
+            currentTempC = curTemp,
+            currentApparentC = curApparent,
             currentHumidity = cur.relativeHumidity2m,
-            currentPrecipMm = cur.precipitation,
-            currentWeatherCode = cur.weatherCode,
-            currentIsDay = cur.isDay == 1,
-            currentWindKmh = cur.windSpeed10m,
-            currentWindDirDeg = cur.windDirection10m,
+            currentPrecipMm = curPrecip,
+            currentWeatherCode = curCode,
+            currentIsDay = curIsDay,
+            currentWindKmh = curWind,
+            currentWindDirDeg = curDir,
             currentPressureHpa = cur.surfacePressure,
             currentWindGustsKmh = cur.windGusts10m,
             currentCloudCoverPercent = cur.cloudCover,
@@ -293,17 +341,7 @@ class OpenMeteoApi(private val client: OkHttpClient) {
                 "&current=us_aqi,european_aqi,pm2_5,pm10&timezone=auto&timeformat=unixtime"
             val body = executeGet(url)
             val dto = json.decodeFromString<AirQualityResponseDto>(body).current ?: return@withContext null
-            AirQualitySnapshot(
-                usAqi = dto.usAqi ?: return@withContext null,
-                europeanAqi = dto.europeanAqi ?: 0,
-                pm25 = dto.pm25 ?: 0.0,
-                pm10 = dto.pm10 ?: 0.0,
-                updatedEpochSeconds = dto.time,
-                co = dto.co,
-                no2 = dto.no2,
-                so2 = dto.so2,
-                o3 = dto.o3
-            )
+            dto.toSnapshotOrNull()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {

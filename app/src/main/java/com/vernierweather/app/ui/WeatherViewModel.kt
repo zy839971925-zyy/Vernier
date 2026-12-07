@@ -97,6 +97,7 @@ class WeatherViewModel(
     private val cityWarmDispatcher = Dispatchers.IO.limitedParallelism(3)
 
     private var weatherJob: Job? = null
+    private var selectJob: Job? = null
     private var radarLoadJob: Job? = null
     private var basemapJob: Job? = null
     private var preloadJob: Job? = null
@@ -299,8 +300,9 @@ class WeatherViewModel(
         stopRadarPlayback()
         radarLoadJob?.cancel()
         preloadJob?.cancel()
+        selectJob?.cancel()
         val epoch = cityEpoch.incrementAndGet()
-        viewModelScope.launch {
+        selectJob = viewModelScope.launch {
             val existingMatch = _uiState.value.savedCities.firstOrNull { it.isSameCityAs(city) }
             val targetCity = existingMatch ?: city
             val isSaved = saveToList || existingMatch != null
@@ -310,6 +312,12 @@ class WeatherViewModel(
                 it.copy(
                     activeCity = targetCity,
                     activeTab = AppTab.NOW,
+                    // Never show the previous city's bundle under the new city:
+                    // clear it synchronously with the switch and mark loading.
+                    weatherBundle = null,
+                    isRefreshing = true,
+                    errorHint = null,
+                    selectedSlotIndex = 0,
                     radarFrames = cachedRadar?.frames.orEmpty(),
                     radarNowIndex = cachedRadar?.nowIndex ?: 0,
                     radarFrameIndex = cachedRadar?.nowIndex ?: 0,
@@ -325,10 +333,13 @@ class WeatherViewModel(
                     prefsStore.saveCities(cur + targetCity)
                 }
             }
+            if (cityEpoch.get() != epoch) return@launch
             if (isSaved) {
                 prefsStore.setActiveCity(targetCity.id)
             }
+            if (cityEpoch.get() != epoch) return@launch
             loadCityWeather(targetCity, forceNetwork = true)
+            if (cityEpoch.get() != epoch) return@launch
             scheduleBackgroundPreload(targetCity, lastKnownDark, epoch)
             KonghouWidgetUpdater.refreshAll(appContext)
         }
@@ -651,7 +662,10 @@ class WeatherViewModel(
     }
 
     private fun warmSavedCitySummaries(limit: Int = 12) {
-        val cities = _uiState.value.savedCities.take(limit)
+        // The active city is refreshed by loadCityWeather; warming it here with
+        // a concurrent refreshWeather would race on the same cache file.
+        val activeId = _uiState.value.activeCity.id
+        val cities = _uiState.value.savedCities.filterNot { it.id == activeId }.take(limit)
         cityWarmJob?.cancel()
         cityWarmJob = viewModelScope.launch {
             val cachedMap = withContext(Dispatchers.IO) {

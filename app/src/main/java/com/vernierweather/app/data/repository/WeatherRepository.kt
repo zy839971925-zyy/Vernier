@@ -10,7 +10,10 @@ import com.vernierweather.app.data.local.CityCatalog
 import com.vernierweather.app.data.local.WeatherCacheStore
 import com.vernierweather.app.data.provider.OpenMeteoWeatherProvider
 import com.vernierweather.app.data.provider.WeatherDataProvenance
+import android.util.Log
 import com.vernierweather.app.data.provider.WeatherProvider
+import com.vernierweather.app.data.provider.WeatherProviderCapability
+import com.vernierweather.app.domain.model.isFreshAt
 import com.vernierweather.app.data.remote.OpenMeteoApi
 import com.vernierweather.app.data.remote.RadarBasemapRepository
 import com.vernierweather.app.data.remote.RainViewerApi
@@ -45,16 +48,17 @@ class WeatherRepository(
     var lastProvenance: WeatherDataProvenance? = null
         private set
 
+    @Volatile
+    var lastCacheWriteFailed: Boolean = false
+        private set
+
     val activeProviderId get() = weatherProvider.id
 
     fun loadCachedOnly(city: CityRecord): WeatherBundle? {
         val cached = cacheStore.loadBundle(city.id, weatherProvider.id) ?: return null
-        if (cached.fetchedAtEpochSeconds <= 0L) return null
+        if (!isBundleRenderable(cached)) return null
         return cached.copy(isCachedOffline = !isCacheFresh(cached))
     }
-
-    /** Returns cached bundle if available; never fabricates fake weather readings. */
-    fun loadCachedOrNull(city: CityRecord): WeatherBundle? = loadCachedOnly(city)
 
     fun isCacheFresh(bundle: WeatherBundle): Boolean {
         val ageSeconds = Instant.now().epochSecond - bundle.fetchedAtEpochSeconds
@@ -65,12 +69,25 @@ class WeatherRepository(
         radarBasemapRepository.getBasemap(lat, lon, isDark)
 
     suspend fun refreshWeather(city: CityRecord): Result<WeatherBundle> = try {
-        val previousAqi = cacheStore.loadBundle(city.id, weatherProvider.id)?.airQuality
+        // Cache JSON read belongs on IO (never the main thread) and only a
+        // fresh (<= 30 min) AQI snapshot may be reused as the fallback.
+        val previousAqi = withContext(Dispatchers.IO) {
+            runCatching { cacheStore.loadBundle(city.id, weatherProvider.id)?.airQuality }
+                .getOrNull()
+                ?.takeIf { it.isFreshAt(Instant.now().epochSecond) }
+        }
         val providerResult = weatherProvider.fetchWeather(city, previousAqiFallback = previousAqi)
         val bundle = providerResult.bundle
         lastProvenance = providerResult.provenance
-        withContext(Dispatchers.IO) {
+        val savedOk = withContext(Dispatchers.IO) {
             cacheStore.saveBundle(bundle, weatherProvider.id)
+        }
+        lastCacheWriteFailed = !savedOk
+        if (!savedOk) {
+            Log.w(
+                "WeatherRepository",
+                "cache save failed for ${weatherProvider.id} ${city.id}; serving fresh data uncached"
+            )
         }
         Result.success(bundle)
     } catch (e: CancellationException) {
@@ -81,7 +98,9 @@ class WeatherRepository(
 
     suspend fun searchCities(query: String): List<CityRecord> {
         val localMatches = CityCatalog.searchLocal(query)
-        val remoteMatches = openMeteoApi.searchCities(query)
+        val canSearchRemote = weatherProvider.isConfigured &&
+            WeatherProviderCapability.CITY_SEARCH in weatherProvider.capabilities
+        val remoteMatches = if (canSearchRemote) weatherProvider.searchCities(query) else emptyList()
         val merged = LinkedHashMap<String, CityRecord>()
         for (c in localMatches) merged["${c.name}_${c.admin1}_${c.country}"] = c
         for (c in remoteMatches) {
@@ -192,6 +211,14 @@ class WeatherRepository(
         }
     }
 }
+
+/**
+ * A cached bundle is only worth rendering when it carries a stamped hourly
+ * payload; empty or un-stamped snapshots are treated as no cache so the UI
+ * shows its retry state instead of a blank page.
+ */
+internal fun isBundleRenderable(bundle: WeatherBundle?): Boolean =
+    bundle != null && bundle.fetchedAtEpochSeconds > 0L && bundle.hourlySlots.isNotEmpty()
 
 object LocationHelper {
     @SuppressLint("MissingPermission")

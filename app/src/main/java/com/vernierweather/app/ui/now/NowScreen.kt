@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -147,7 +148,9 @@ fun NowScreen(
     val scope = rememberCoroutineScope()
     val scrollState = rememberLazyGridState()
     val bundle = state.weatherBundle
-    if (bundle == null) {
+    // A non-null bundle with no hourly payload is unrenderable: show the same
+    // retry empty state as a null bundle instead of a blank page.
+    if (bundle == null || bundle.hourlySlots.isEmpty()) {
         Box(
             modifier = modifier.fillMaxSize().padding(28.dp),
             contentAlignment = Alignment.Center
@@ -170,11 +173,12 @@ fun NowScreen(
                     )
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(baseColors.stripWell)
                             .border(1.dp, baseColors.hairline, RoundedCornerShape(10.dp))
                             .clickable { viewModel.refreshActiveCity() }
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
                     ) {
                         Text(text = "重新同步", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = baseColors.ink)
                     }

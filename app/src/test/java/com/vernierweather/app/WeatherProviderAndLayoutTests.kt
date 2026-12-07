@@ -14,6 +14,14 @@ import com.vernierweather.app.data.provider.WeatherProviderId
 import com.vernierweather.app.domain.model.CityRecord
 import com.vernierweather.app.domain.model.HourlyWeatherSlot
 import com.vernierweather.app.domain.model.WeatherGlyphType
+import com.vernierweather.app.data.local.WeatherCacheFileStore
+import com.vernierweather.app.data.remote.AirQualityResponseDto
+import com.vernierweather.app.data.remote.toSnapshotOrNull
+import com.vernierweather.app.data.repository.isBundleRenderable
+import com.vernierweather.app.domain.model.AirQualitySnapshot
+import com.vernierweather.app.domain.model.DailyWeatherSummary
+import com.vernierweather.app.domain.model.WeatherBundle
+import com.vernierweather.app.domain.model.isFreshAt
 import com.vernierweather.app.ui.theme.VernierAndroidLayoutTier
 import com.vernierweather.app.ui.theme.VernierWindowLayout
 import kotlinx.serialization.json.Json
@@ -23,7 +31,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class WeatherProviderAndLayoutTests {
 
@@ -216,6 +227,133 @@ class WeatherProviderAndLayoutTests {
         assertEquals(VernierAndroidLayoutTier.ULTRA, ultra.tier)
         assertTrue(ultra.usesSplitColumns)
         assertTrue(ultra.dialMaxDiameterDp.value in 172f..360f)
+    }
+
+
+    @get:Rule
+    val tempFolder: TemporaryFolder = TemporaryFolder()
+
+    private fun sampleBundle(
+        cityId: String = "shanghai",
+        slotsEmpty: Boolean = false,
+        fetchedAt: Long = 1_780_200_000L
+    ): WeatherBundle {
+        val slot = HourlyWeatherSlot(
+            epochSeconds = 1_780_200_000L, localHour = 22, dayOffset = 0, displayTime = "22:00",
+            tempC = 22.0, apparentTempC = 23.0, humidityPercent = 80, precipProbPercent = 40,
+            precipMm = 0.2, weatherCode = 1, isDay = false, windSpeedKmh = 10.0, windDirDeg = 90,
+            uvIndex = 0.0
+        )
+        return WeatherBundle(
+            city = shanghai.copy(id = cityId),
+            timezoneId = "Asia/Shanghai",
+            fetchedAtEpochSeconds = fetchedAt,
+            currentEpochSeconds = 1_780_200_000L,
+            currentTempC = 22.0, currentApparentC = 23.0, currentHumidity = 80,
+            currentPrecipMm = 0.2, currentWeatherCode = 1, currentIsDay = false,
+            currentWindKmh = 10.0, currentWindDirDeg = 90,
+            todayHighC = 27.0, todayLowC = 17.0, nowSlotIndex = 0,
+            hourlySlots = if (slotsEmpty) emptyList() else listOf(slot),
+            dailySummaries = listOf(
+                DailyWeatherSummary(
+                    dateEpochSeconds = 1_780_200_000L, dateLabel = "TI",
+                    weatherCode = 1, tempMaxC = 27.0, tempMinC = 17.0,
+                    precipProbMax = 60, uvIndexMax = 5.0,
+                    sunriseEpoch = 1_780_190_000L, sunsetEpoch = 1_780_240_000L
+                )
+            )
+        )
+    }
+
+    @Test
+    fun airQualityMissingFieldNeverBecomesZeroAqi() {
+        val full = "{" +
+            "\"us_aqi\": 167, \"european_aqi\": 89, \"pm2_5\": 12.3, \"pm10\": 45.6, \"time\": 1780200000}"
+        val parsed = json.decodeFromString<AirQualityResponseDto>("{\"current\": " + full + "}").current!!
+        val snap = parsed.toSnapshotOrNull()
+        assertTrue("Fully populated AQ must map", snap != null)
+        assertEquals(167, snap!!.usAqi)
+        assertEquals(89, snap.europeanAqi)
+        assertEquals(12.3, snap.pm25, 0.001)
+        // Missing european_aqi must yield null, never a fabricated 0.
+        val missingEu = json.decodeFromString<AirQualityResponseDto>(
+            "{\"current\": {\"us_aqi\": 167, \"pm2_5\": 12.3, \"pm10\": 45.6, \"time\": 1780200000}}"
+        ).current!!
+        assertNull("Missing european_aqi must not fabricate 0", missingEu.toSnapshotOrNull())
+        val missingPm = json.decodeFromString<AirQualityResponseDto>(
+            "{\"current\": {\"us_aqi\": 167, \"european_aqi\": 89, \"pm2_5\": 12.3, \"time\": 1780200000}}"
+        ).current!!
+        assertNull("Missing pm10 must not fabricate 0.0", missingPm.toSnapshotOrNull())
+        val missingUs = json.decodeFromString<AirQualityResponseDto>(
+            "{\"current\": {\"european_aqi\": 89, \"pm2_5\": 12.3, \"pm10\": 45.6, \"time\": 1780200000}}"
+        ).current!!
+        assertNull("Missing us_aqi must be null", missingUs.toSnapshotOrNull())
+    }
+
+    @Test
+    fun loadCachedOnlyDiscardsEmptySlotsBundles() {
+        assertFalse("Empty hourly payload is not renderable", isBundleRenderable(sampleBundle(slotsEmpty = true)))
+        assertFalse("Un-stamped bundle is not renderable", isBundleRenderable(sampleBundle(fetchedAt = 0L)))
+        assertFalse("Null is not renderable", isBundleRenderable(null))
+        assertTrue("Stamped non-empty bundle is renderable", isBundleRenderable(sampleBundle()))
+        // Round-trip through the file cache: an empty-slots snapshot read back
+        // must still be rejected by the renderable gate.
+        val store = WeatherCacheFileStore(File(tempFolder.root, "cache"))
+        assertTrue(store.saveBundle(sampleBundle(slotsEmpty = true)))
+        val readBack = store.loadBundle("shanghai", WeatherProviderId.OPEN_METEO)
+        assertTrue(readBack != null && readBack.hourlySlots.isEmpty())
+        assertFalse(isBundleRenderable(readBack))
+    }
+
+    @Test
+    fun previousAqiFallbackAgeGateIsThirtyMinutes() {
+        val base = 1_780_200_000L
+        val snap = AirQualitySnapshot(usAqi = 50, europeanAqi = 30, pm25 = 10.0, pm10 = 20.0, updatedEpochSeconds = base)
+        assertTrue("Exactly 30 min is still fresh", snap.isFreshAt(base + 30 * 60))
+        assertTrue("29 min is fresh", snap.isFreshAt(base + 29 * 60))
+        assertFalse("31 min is stale and must not be reused", snap.isFreshAt(base + 31 * 60))
+        assertFalse(
+            "Zero epoch is never fresh",
+            AirQualitySnapshot(usAqi = 5, pm25 = 1.0, pm10 = 2.0, updatedEpochSeconds = 0L).isFreshAt(base)
+        )
+        assertFalse("Future-dated snapshot is not fresh", snap.isFreshAt(base - 1))
+    }
+
+    @Test
+    fun cacheKeyHasNoTrailingSpaceAndRoundTrips() {
+        val dir = File(tempFolder.root, "cache2")
+        val store = WeatherCacheFileStore(dir)
+        val key = store.cacheKey(WeatherProviderId.OPEN_METEO, "shanghai")
+        assertFalse("Key must not end with a space", key.endsWith(" "))
+        assertEquals("open_meteo_shanghai", key)
+        assertTrue(store.saveBundle(sampleBundle()))
+        val loaded = store.loadBundle("shanghai", WeatherProviderId.OPEN_METEO)
+        assertTrue(loaded != null && isBundleRenderable(loaded))
+        assertTrue(dir.listFiles { f -> f.name.endsWith(".tmp") }?.isEmpty() == true)
+    }
+
+    @Test
+    fun corruptScopedCacheFallsBackToLegacyFile() {
+        val dir = File(tempFolder.root, "cache3")
+        val store = WeatherCacheFileStore(dir)
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val legacy = File(dir, "shanghai.json")
+        legacy.writeText(json.encodeToString(sampleBundle()))
+        File(dir, "open_meteo_shanghai.json").writeText("not-json{{{")
+        val loaded = store.loadBundle("shanghai", WeatherProviderId.OPEN_METEO)
+        assertTrue("Corrupt scoped file must fall back to legacy", loaded != null && isBundleRenderable(loaded))
+    }
+
+    @Test
+    fun legacySpacedFileMigratesToFixedKey() {
+        val dir = File(tempFolder.root, "cache4")
+        val store = WeatherCacheFileStore(dir)
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val spaced = File(dir, "open_meteo_shanghai .json")
+        spaced.writeText(json.encodeToString(sampleBundle()))
+        val loaded = store.loadBundle("shanghai", WeatherProviderId.OPEN_METEO)
+        assertTrue(loaded != null && isBundleRenderable(loaded))
+        assertTrue("Spaced file must migrate to the fixed key", File(dir, "open_meteo_shanghai.json").exists())
     }
 
     @Test

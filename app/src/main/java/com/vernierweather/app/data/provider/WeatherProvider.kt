@@ -3,6 +3,7 @@ package com.vernierweather.app.data.provider
 import androidx.compose.runtime.Immutable
 import com.vernierweather.app.data.remote.OpenMeteoApi
 import com.vernierweather.app.domain.model.CityRecord
+import com.vernierweather.app.domain.model.isFreshAt
 import com.vernierweather.app.domain.model.WeatherBundle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -63,7 +64,10 @@ data class WeatherProviderResult(
     val bundle: WeatherBundle,
     val provenance: WeatherDataProvenance,
     val alerts: List<WeatherAlertItem> = emptyList(),
-    val minutely: List<MinutelyPrecipitationPoint> = emptyList()
+    val minutely: List<MinutelyPrecipitationPoint> = emptyList(),
+    // Degrade signal: provider data is fresh in memory but could not be
+    // persisted to this provider's cache namespace (see WeatherRepository).
+    val cacheWriteFailed: Boolean = false
 )
 
 class WeatherProviderNotConfiguredException(val providerId: WeatherProviderId) :
@@ -105,8 +109,10 @@ class OpenMeteoWeatherProvider(
     ): WeatherProviderResult = coroutineScope {
         val forecastDeferred = async { api.fetchWeather(city) }
         val aqiDeferred = async { api.fetchAirQuality(city.latitude, city.longitude) }
-        val freshAqi = aqiDeferred.await() ?: previousAqiFallback
-        val bundle = forecastDeferred.await().copy(airQuality = freshAqi)
+        val freshBundle = forecastDeferred.await()
+        val freshAqi = aqiDeferred.await()
+            ?: previousAqiFallback?.takeIf { it.isFreshAt(freshBundle.fetchedAtEpochSeconds) }
+        val bundle = freshBundle.copy(airQuality = freshAqi)
         WeatherProviderResult(
             bundle = bundle,
             provenance = WeatherDataProvenance(

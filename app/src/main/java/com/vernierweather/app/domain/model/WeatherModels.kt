@@ -163,6 +163,12 @@ data class AirQualitySnapshot(
     val o3: Double? = null
 )
 
+fun AirQualitySnapshot.isFreshAt(nowEpochSeconds: Long, maxAgeSeconds: Long = 30L * 60L): Boolean {
+    if (updatedEpochSeconds <= 0L) return false
+    val age = nowEpochSeconds - updatedEpochSeconds
+    return age in 0L..maxAgeSeconds
+}
+
 @Immutable
 @Serializable
 data class WeatherBundle(
