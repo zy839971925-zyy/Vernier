@@ -15,8 +15,8 @@ android {
         applicationId = "com.vernierweather.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "6.2.0-Vernier"
+        versionCode = 26
+        versionName = "6.2.1-Vernier"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

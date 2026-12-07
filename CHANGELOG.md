@@ -2,6 +2,12 @@
 
 > 阅读说明：本文件按时间倒序记录正式发布与已撤回版本。已撤回版本只作代码与 CI 证据留存，**请勿下载**；面向用户的当前改动以顶部最近的已发布节为准。维护性记录（CI run、验签指纹、资产哈希）保留在各节内，便于复核；对外宣传时请只引用已发布节的结论。
 
+## 6.2.1（Android 6.2.1 + iOS 1.4.1）— 2026-12-07
+
+- 晴天过曝修复（双端）：天空地平线停止点做亮度分级，白天文字区亮度压到 0.30 以下，深蓝天不再中段整片白；新增天空专用内容对比罩层，白字在最亮区域仍保持 4.5:1 对比，拨盘和文字本身不被罩层覆盖。
+- iOS HDR/EDR 适配：用 `potentialEDRHeadroom` / `currentEDRHeadroom` 做真实能力探测，支持时仅抬升局部太阳高光，不把普通 LDR 冒充 HDR；不支持、NaN/Inf/负值时安全回落同等 LDR 语义；夜空与雨雪语义不变。
+- 版本号：Android versionCode 26 / 6.2.1-Vernier；iOS 1.4.1 / build 9。沿用当前正式签名证书（21:5B:CB:41…3E:83），可覆盖安装 6.2.0；iOS 仍为 unsigned IPA，需自有证书重签。
+
 ## 6.2.0（Android 6.2.0 + iOS 1.4.0）— 2026-12-07
 
 > 已发布：CI 双绿（Android run 47802093085 @ e735d48 / iOS run 47806654712 @ 805db2b），独立全分支复审 APPROVE。签名 APK 已 apksigner 核验（v2/v3 通过，证书 `215bcb41…3E:83`，包 `com.vernierweather.app` / versionCode 25 / 6.2.0-Vernier / minSdk 26，hash `e0659b1f…952` 与 CI SHA256SUMS 一致）；IPA hash `08314ce2…5d4f`（unsigned，1.4.0/build 8，MinimumOS 17.0，无 `_CodeSignature`）；远端资产 digest 已复核一致，Release 见 v6.2.0。QWeather 仅为架构预留，未启用；Open-Meteo 仍为默认唯一生产数据源。
