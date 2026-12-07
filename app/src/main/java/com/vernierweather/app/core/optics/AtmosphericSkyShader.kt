@@ -78,6 +78,16 @@ object AtmosphericSkyShader {
             return core * twinkle * horizonFade * (0.45 + 0.55 * fract(rnd * 91.0));
         }
 
+        float3 softToneMapSky(float3 c) {
+            c = clamp(c, float3(0.0), float3(4.0));
+            float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+            float knee = 0.70;
+            float over = max(l - knee, 0.0);
+            float shoulder = knee + over / (1.0 + over * 1.55);
+            float amount = mix(1.0, shoulder / max(l, 0.0001), smoothstep(knee, 1.05, l));
+            return c * amount;
+        }
+
         half4 main(float2 fragCoord) {
             float2 safeSize = max(uResolution, float2(1.0));
             float2 uv = fragCoord / safeSize;
@@ -157,6 +167,7 @@ object AtmosphericSkyShader {
                 sky += float3(0.72, 0.82, 1.0) * uThunder * upperFlash * (0.55 + 0.45 * localCloud) * 0.26;
             }
 
+            sky = softToneMapSky(sky);
             float dither = (hash21(fragCoord + fract(uTime * 0.25)) - 0.5) / 255.0;
             sky = clamp(sky + dither, 0.0, 1.0);
             return half4(sky, 1.0);

@@ -357,6 +357,49 @@ class WeatherProviderAndLayoutTests {
     }
 
     @Test
+    fun brightDaySkyKeepsFiniteStopsAndHasReadableContentScrim() {
+        val sky = AtmosphericOpticsEngine.evaluateSky(
+            lat = 31.2222,
+            lon = 121.4581,
+            epochSeconds = 1_780_200_000L,
+            glyphType = WeatherGlyphType.PARTLY_CLOUDY_DAY,
+            overrideSolarElevDeg = 60.0
+        )
+
+        assertEquals(5, sky.stops.size)
+        sky.stops.forEach { stop ->
+            assertTrue("Sky stop must be finite and non-negative", stop >= 0)
+            val lum = AtmosphericOpticsEngine.relativeLuminanceArgb(stop)
+            assertTrue(lum.isFinite() && lum >= 0.0 && lum <= 1.0)
+        }
+        assertTrue("Day sky should be bright but not overexposed", sky.bottomLuminance > 0.30f && sky.bottomLuminance <= 0.62f)
+        assertTrue("The engine must expose a non-zero content scrim on bright skies", sky.contentScrimAlphaBottom >= 0.18f)
+        assertTrue(sky.contentContrastRatio >= 4.2f)
+    }
+
+    @Test
+    fun nightSkyDoesNotTriggerSunnyScrimOrDarkInk() {
+        val sky = AtmosphericOpticsEngine.evaluateSky(
+            lat = 31.2222,
+            lon = 121.4581,
+            epochSeconds = 1_780_200_000L,
+            glyphType = WeatherGlyphType.CLEAR_NIGHT,
+            overrideSolarElevDeg = -20.0
+        )
+
+        sky.stops.forEach { stop ->
+            assertTrue(stop >= 0)
+            val lum = AtmosphericOpticsEngine.relativeLuminanceArgb(stop)
+            assertTrue(lum.isFinite() && lum >= 0.0)
+        }
+        assertEquals(0f, sky.contentScrimAlphaTop, 0f)
+        assertEquals(0f, sky.contentScrimAlphaMid, 0f)
+        assertEquals(0f, sky.contentScrimAlphaBottom, 0f)
+        assertTrue(sky.contentUsesLightInk)
+        assertTrue(sky.contentContrastRatio >= 4.0f)
+    }
+
+    @Test
     fun layoutDialStaysInsideEveryGridCellDuringResize() {
         var previous: VernierAndroidLayoutTier? = null
         for (width in (1366 downTo 200 step 2) + (200..1366 step 2)) {

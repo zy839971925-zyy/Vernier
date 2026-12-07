@@ -521,6 +521,23 @@ fun NowScreen(
                 )
             }
 
+            if (usePhysicalSky && chromeFrame.contentScrimAlphaBottom > 0.01f) {
+                // Content-only sunny exposure veil. It sits below the LazyVerticalGrid
+                // so the dial face itself is not tinted; alpha is derived from the
+                // same frame the atmosphere is drawn from.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF0B1320).copy(alpha = chromeFrame.contentScrimAlphaTop),
+                                0.58f to Color(0xFF0B1320).copy(alpha = chromeFrame.contentScrimAlphaMid),
+                                1.0f to Color(0xFF0B1320).copy(alpha = chromeFrame.contentScrimAlphaBottom)
+                            )
+                        )
+                )
+            }
+
             val splitDeck = windowLayout.usesSplitColumns
             LazyVerticalGrid(
                 columns = GridCells.Fixed(if (splitDeck) 2 else 1),

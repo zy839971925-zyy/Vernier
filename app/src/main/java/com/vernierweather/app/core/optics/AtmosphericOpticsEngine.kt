@@ -79,7 +79,14 @@ object AtmosphericOpticsEngine {
         val isDarkBottom: Boolean,
         val isDarkSky: Boolean,
         val isTwilight: Boolean,
-        val phaseTag: String
+        val phaseTag: String,
+        // Content-only exposure/contrast load. The dial itself is not tinted by
+        // this layer; the values shape the backdrop behind the reading surface.
+        val contentScrimAlphaTop: Float = 0f,
+        val contentScrimAlphaMid: Float = 0f,
+        val contentScrimAlphaBottom: Float = 0f,
+        val contentUsesLightInk: Boolean = false,
+        val contentContrastRatio: Float = 0f
     ) {
         fun colorAt(index: Int): Color = Color(stops[index.coerceIn(0, stops.lastIndex)])
         val extendedFloorColor: Color get() = Color(extendedFloorArgb)
@@ -90,6 +97,11 @@ object AtmosphericOpticsEngine {
             return solarElevationDeg == other.solarElevationDeg &&
                 extendedFloorArgb == other.extendedFloorArgb &&
                 accentColor == other.accentColor &&
+                contentScrimAlphaTop == other.contentScrimAlphaTop &&
+                contentScrimAlphaMid == other.contentScrimAlphaMid &&
+                contentScrimAlphaBottom == other.contentScrimAlphaBottom &&
+                contentUsesLightInk == other.contentUsesLightInk &&
+                contentContrastRatio == other.contentContrastRatio &&
                 stops.contentEquals(other.stops)
         }
 
@@ -97,6 +109,11 @@ object AtmosphericOpticsEngine {
             var r = solarElevationDeg.hashCode()
             r = 31 * r + extendedFloorArgb
             r = 31 * r + accentColor.hashCode()
+            r = 31 * r + contentScrimAlphaTop.hashCode()
+            r = 31 * r + contentScrimAlphaMid.hashCode()
+            r = 31 * r + contentScrimAlphaBottom.hashCode()
+            r = 31 * r + contentUsesLightInk.hashCode()
+            r = 31 * r + contentContrastRatio.hashCode()
             return 31 * r + stops.contentHashCode()
         }
     }
@@ -228,6 +245,16 @@ object AtmosphericOpticsEngine {
                 b = lerp(lMid, b, keep).coerceIn(0.0, 1.0)
             }
 
+            // Sunny-day exposure ceiling: never let a PALETTE_DAY stop become
+            // near-white before the shader's soft tone map. Night/twilight stops
+            // are far below this ceiling and are unchanged.
+            val channelMax = max(r, max(g, b))
+            if (channelMax > 0.86) {
+                val scale = 0.86 / channelMax
+                r *= scale
+                g *= scale
+                b *= scale
+            }
             val wcagLum = 0.2126 * srgbToLinearWcag(r) +
                 0.7152 * srgbToLinearWcag(g) +
                 0.0722 * srgbToLinearWcag(b)
@@ -244,6 +271,18 @@ object AtmosphericOpticsEngine {
         val overallLum = (0.28 * topLum + 0.44 * midLum + 0.28 * bottomLum).toFloat()
         val isDarkBottom = bottomLum < 0.24
         val isDarkSky = overallLum < 0.26f
+        val daylight = smoothstep(0.42, 0.82, bottomLum)
+        val contentScrimAlphaTop = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.05 + daylight * 0.06)
+        val contentScrimAlphaMid = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.17 + daylight * 0.10)
+        val contentScrimAlphaBottom = (if (daylight <= 0.001 || isDarkBottom) 0.0 else 0.23 + daylight * 0.10)
+        val contrastDecision = contentContrastDecision(
+            topLum = topLum,
+            midLum = midLum,
+            bottomLum = bottomLum,
+            alphaTop = contentScrimAlphaTop,
+            alphaMid = contentScrimAlphaMid,
+            alphaBottom = contentScrimAlphaBottom
+        )
         val floorArgb = deriveExtendedFloorArgb(stops[4], isDarkBottom)
 
         val phase = when {
@@ -266,8 +305,51 @@ object AtmosphericOpticsEngine {
             isDarkBottom = isDarkBottom,
             isDarkSky = isDarkSky,
             isTwilight = ts in -7.8..8.5,
-            phaseTag = phase
+            phaseTag = phase,
+            contentScrimAlphaTop = contentScrimAlphaTop.toFloat(),
+            contentScrimAlphaMid = contentScrimAlphaMid.toFloat(),
+            contentScrimAlphaBottom = contentScrimAlphaBottom.toFloat(),
+            contentUsesLightInk = contrastDecision.first,
+            contentContrastRatio = contrastDecision.second.toFloat()
         )
+    }
+
+    /** WCAG-style relative luminance for one packed AARRGGBB stop. */
+    fun relativeLuminanceArgb(argb: Int): Double {
+        val r = ((argb ushr 16) and 0xFF) / 255.0
+        val g = ((argb ushr 8) and 0xFF) / 255.0
+        val b = (argb and 0xFF) / 255.0
+        return 0.2126 * srgbToLinearWcag(r) +
+            0.7152 * srgbToLinearWcag(g) +
+            0.0722 * srgbToLinearWcag(b)
+    }
+
+    private fun contentContrastDecision(
+        topLum: Double,
+        midLum: Double,
+        bottomLum: Double,
+        alphaTop: Double,
+        alphaMid: Double,
+        alphaBottom: Double
+    ): Pair<Boolean, Double> {
+        // 0x0B1320 content scrim: its relative luminance is ~0.006. Blending is
+        // done only here, as a decision model; NowScreen draws the same dark
+        // overlay over the physical sky.
+        val scrimLum = 0.006
+        val blendedTop = (1.0 - alphaTop) * topLum + alphaTop * scrimLum
+        val blendedMid = (1.0 - alphaMid) * midLum + alphaMid * scrimLum
+        val blendedBottom = (1.0 - alphaBottom) * bottomLum + alphaBottom * scrimLum
+        val darkInkLum = 0.0097 // 0x141B26
+        val lightInkLum = 0.9320 // 0xF6F8FC
+        val darkRatio = (minOf(blendedTop, blendedMid, blendedBottom) + 0.05) /
+            (darkInkLum + 0.05)
+        val lightRatio = (lightInkLum + 0.05) /
+            (maxOf(blendedTop, blendedMid, blendedBottom) + 0.05)
+        return if (lightRatio >= darkRatio) {
+            true to lightRatio
+        } else {
+            false to darkRatio
+        }
     }
 
     private fun deriveExtendedFloorArgb(horizonArgb: Int, isDarkBottom: Boolean): Int {
