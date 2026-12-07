@@ -179,6 +179,13 @@ struct VernierRoot: View {
         return sky.topNeedsLightInk && sky.topLuminance >= 0.14
     }
 
+    private var skyContrastIntensity: Double {
+        guard physicalSky, let sky = activeSky else { return 0 }
+        return sky.contrastScrimIntensity
+    }
+
+    private var dynamicRange: VernierDynamicRange { VernierDynamicRange.current() }
+
     var body: some View {
         ZStack {
             // Layer 1: Full-screen Metal physical sky backdrop
@@ -189,7 +196,8 @@ struct VernierRoot: View {
                     animate: animate && ambientMotion,
                     // R09-02: the Metal sky is also paused off the weather tab so it
                     // does not burn GPU while radar/cities are on screen.
-                    paused: router.selectedTab != .weather || store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface
+                    paused: router.selectedTab != .weather || store.previewIndex != nil || liveViewportSize.width < 360 || isResizingRenderSurface,
+                    highlightPeak: dynamicRange.highlightPeak
                 )
             } else {
                 LinearGradient(
@@ -213,8 +221,11 @@ struct VernierRoot: View {
                 )
             }
 
-            // Layer 3: Mid-luminance sky top scrim for high-contrast header & status bar
-            TopSkyScrim(active: topScrimActive)
+            // Layer 3: Sky-only contrast scrims for bright daylight. Both sit
+            // below the pages, so they deepen the background behind white ink
+            // without washing over the dial or any instrument chrome.
+            TopSkyScrim(active: topScrimActive, strength: skyContrastIntensity)
+            SkyContentContrastScrim(intensity: skyContrastIntensity)
 
             // Layer 4: Persistent pages (preserves scroll, dial, radar playback across resize & tab switch)
             ZStack {
@@ -387,9 +398,9 @@ struct VernierRoot: View {
         ambientSky = activeSky
         guard let sky = activeSky else { return }
         let nextDark: Bool
-        if sky.topLuminance < 0.45 { nextDark = true }
-        else if sky.topLuminance > 0.51 { nextDark = false }
-        else if !hasResolvedSkyDark { nextDark = sky.topNeedsLightInk }
+        if sky.contentLuminance < 0.30 { nextDark = true }
+        else if sky.contentLuminance > 0.46 { nextDark = false }
+        else if !hasResolvedSkyDark { nextDark = sky.recommendedDark }
         else { nextDark = skyDark }
         hasResolvedSkyDark = true
         skyDark = nextDark

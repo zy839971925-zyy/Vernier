@@ -262,12 +262,21 @@ extension View {
 
 struct TopSkyScrim: View {
     let active: Bool
+    /// 0...1 sky-only contrast lift; header keeps a readable deep-navy wash
+    /// without flattening the rest of the sky.
+    let strength: Double
+
+    init(active: Bool, strength: Double = 0) {
+        self.active = active
+        self.strength = strength.isFinite ? min(1, max(0, strength)) : 0
+    }
 
     var body: some View {
+        let lift = active ? max(0.18, strength) : 0
         LinearGradient(
             stops: [
-                .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(0.38), location: 0.0),
-                .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(0.18), location: 0.48),
+                .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(0.38 * (0.65 + 0.35 * lift)), location: 0.0),
+                .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(0.18 * (0.65 + 0.35 * lift)), location: 0.48),
                 .init(color: .clear, location: 1.0)
             ],
             startPoint: .top,
@@ -279,6 +288,35 @@ struct TopSkyScrim: View {
         .opacity(active ? 1.0 : 0.0)
         .animation(.easeInOut(duration: 0.30), value: active)
         .allowsHitTesting(false)
+    }
+}
+
+/// Full-height, sky-only contrast scrim for bright days. It sits above the
+/// Metal sky and particles but below every page, so it darkens only the
+/// background behind white instrument ink — never the dial or text itself.
+struct SkyContentContrastScrim: View {
+    let intensity: Double
+
+    init(intensity: Double) {
+        self.intensity = intensity.isFinite ? min(0.65, max(0, intensity)) : 0
+    }
+
+    var body: some View {
+        if intensity > 0.01 {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.72), location: 0.0),
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity * 0.88), location: 0.46),
+                    .init(color: Color(red: 0.043, green: 0.075, blue: 0.125).opacity(intensity), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(.all)
+            .animation(.easeInOut(duration: 0.30), value: intensity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 
