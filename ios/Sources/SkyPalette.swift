@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum AtmosphericKind: String {
     case clearDay = "CLEAR_DAY", partlyCloudyDay = "PARTLY_CLOUDY_DAY", overcast = "OVERCAST"
@@ -79,6 +82,69 @@ private struct SkyWeather {
     }
 }
 
+
+/// Bounded dynamic-range intent for the physical sky.
+///
+/// This is deliberately conservative: the sky gradient is always graded to a
+/// luminance that remains readable behind white instrument ink, while only a
+/// *real* EDR display may receive a bounded highlight peak. An LDR display
+/// never gets a fabricated HDR peak; it uses the same safe gradient semantics.
+struct VernierDynamicRange: Equatable, Sendable {
+    enum Mode: Equatable, Sendable {
+        case sdrFallback
+        case edrHighlights
+    }
+
+    /// White instrument ink must stay readable in text zones even on bright days.
+    static let textZoneMaxLuminance: Double = 0.30
+    /// EDR is only used when the display has real headroom above SDR white.
+    static let minimumPotentialHeadroom: Double = 1.5
+    static let minimumCurrentHeadroom: Double = 1.2
+    static let maximumHighlightPeak: Double = 4.0
+
+    let potentialHeadroom: Double
+    let currentHeadroom: Double
+    let supportsEDR: Bool
+    let highlightPeak: Double
+
+    var mode: Mode { supportsEDR ? .edrHighlights : .sdrFallback }
+    var textZoneMaxLuminance: Double { Self.textZoneMaxLuminance }
+
+    static var sdrFallback: Self {
+        Self(potentialHeadroom: 1.0, currentHeadroom: 1.0, supportsEDR: false, highlightPeak: 1.0)
+    }
+
+    static func resolve(potentialHeadroom: Double, currentHeadroom: Double) -> Self {
+        let potential = potentialHeadroom.isFinite ? max(0, potentialHeadroom) : 1.0
+        let current = currentHeadroom.isFinite ? max(0, currentHeadroom) : 1.0
+        guard potential >= minimumPotentialHeadroom, current >= minimumCurrentHeadroom else {
+            return .sdrFallback
+        }
+        let peak = min(maximumHighlightPeak, max(1.0, current))
+        return Self(
+            potentialHeadroom: potential,
+            currentHeadroom: current,
+            supportsEDR: true,
+            highlightPeak: peak
+        )
+    }
+
+    static func current() -> Self {
+#if canImport(UIKit)
+        guard #available(iOS 16.0, *) else { return .sdrFallback }
+        guard let screen = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first?.screen else { return .sdrFallback }
+        return resolve(
+            potentialHeadroom: Double(screen.potentialEDRHeadroom),
+            currentHeadroom: Double(screen.currentEDRHeadroom)
+        )
+#else
+        return .sdrFallback
+#endif
+    }
+}
+
 struct OpticalSky: Equatable {
     let stops: [SkyRGB]
     let luminance: Double
@@ -97,6 +163,57 @@ struct OpticalSky: Equatable {
 
     /// Mid-tone dead zone protection: top sky below 0.48 luminance uses light ink + top scrim.
     var topNeedsLightInk: Bool { topLuminance < 0.48 }
+
+    /// Luminance behind the main instrument text. Uses the actual stops, not
+    /// the frame's summary fields, so a bright horizon cannot be hidden by a
+    /// still-deep zenith.
+    var contentLuminance: Double {
+        let mid = stops.count > 2 ? stops[2].luminance : max(topLuminance, bottomLuminance)
+        return 0.30 * topLuminance + 0.40 * mid + 0.30 * bottomLuminance
+    }
+
+    /// Worst luminance among the vertical band that carries white ink.
+    var worstTextLuminance: Double {
+        let mid = stops.count > 2 ? stops[2].luminance : 0
+        return max(topLuminance, max(mid, bottomLuminance))
+    }
+
+    /// Whether the sky/scene should use the dark shell with light ink.
+    /// After daylight grading this stays `true` for the deep-blue sunny sky;
+    /// only a genuinely bright graded sky moves to dark ink.
+    var recommendedDark: Bool {
+        if sunElevation < -1, topLuminance < 0.24 { return true }
+        if contentLuminance < 0.34 { return true }
+        if contentLuminance > 0.46 { return false }
+        return topNeedsLightInk
+    }
+
+    /// White ink contrast against the worst text-zone luminance.
+    var whiteTextContrast: Double {
+        Self.luminanceContrast(foregroundLuminance: 1.0, backgroundLuminance: worstTextLuminance)
+    }
+
+    static func luminanceContrast(foregroundLuminance: Double, backgroundLuminance: Double) -> Double {
+        let fg = foregroundLuminance.isFinite ? min(1, max(0, foregroundLuminance)) : 0
+        let bg = backgroundLuminance.isFinite ? min(1, max(0, backgroundLuminance)) : 0
+        return (max(fg, bg) + 0.05) / (min(fg, bg) + 0.05)
+    }
+
+    /// Contrast after a deep-navy sky scrim. The scrim is a sky-only layer;
+    /// it never draws over the instrument itself.
+    func whiteTextContrastAfterScrim(_ intensity: Double) -> Double {
+        let amount = intensity.isFinite ? min(0.65, max(0, intensity)) : 0
+        let effectiveBackground = worstTextLuminance * (1 - amount) + 0.03 * amount
+        return Self.luminanceContrast(foregroundLuminance: 1.0, backgroundLuminance: effectiveBackground)
+    }
+
+    /// 0 for night skies; a bounded, non-muddy lift for bright day skies.
+    var contrastScrimIntensity: Double {
+        guard recommendedDark else { return 0.10 }
+        let worst = worstTextLuminance
+        guard worst > 0.15 else { return 0 }
+        return min(0.42, max(0, (worst - 0.15) * 0.90))
+    }
 
     var zenithRGB: SkyRGB { stops.first ?? SkyRGB(0.29, 0.46, 0.64) }
     var midRGB: SkyRGB { stops.count > 2 ? stops[2] : zenithRGB }
@@ -191,6 +308,54 @@ enum SkyPalette {
         .cloudyNight: SkyWeather(0.46, 0.92, 0.38, 0.15, 0.18, 0.24, 0.96, 0.99, 1.03, 0xFF94A3B8),
     ]
 
+    /// Grade a daylight gradient so white instrument ink keeps a regression
+    /// contrast floor across the whole text band. Night skies are returned
+    /// unchanged (only sanitized) so this never brightens or muddies them.
+    /// Graded stops are capped by `VernierDynamicRange.textZoneMaxLuminance`
+    /// for both SDR and EDR; HDR headroom is reserved for localized sun/cloud
+    /// highlights by the shader, never for the background behind text.
+    static func gradeSkyStops(
+        _ stops: [SkyRGB],
+        dynamicRange: VernierDynamicRange,
+        sunElevation: Double
+    ) -> [SkyRGB] {
+        let sanitized = stops.map { stop in
+            SkyRGB(
+                stop.r.isFinite ? min(1, max(0, stop.r)) : 0,
+                stop.g.isFinite ? min(1, max(0, stop.g)) : 0,
+                stop.b.isFinite ? min(1, max(0, stop.b)) : 0
+            )
+        }
+        guard sunElevation.isFinite, sunElevation >= 0, !sanitized.isEmpty else {
+            return sanitized
+        }
+        let ceiling = dynamicRange.textZoneMaxLuminance
+        return sanitized.enumerated().map { index, stop in
+            // Lower stops sit behind denser content, so the cap rises only
+            // slightly with height fraction instead of jumping to white.
+            let heightFraction = sanitized.count > 1
+                ? Double(index) / Double(sanitized.count - 1)
+                : 0
+            let localCeiling = ceiling * (0.86 + 0.14 * heightFraction)
+            guard stop.luminance > localCeiling else { return stop }
+            let target = max(0.01, localCeiling)
+            // Scale in sRGB space by the power that maps the linear luminance
+            // just below the ceiling; a second pass absorbs rounding.
+            var graded = stop
+            for _ in 0..<2 {
+                let current = max(0.0001, graded.luminance)
+                guard current > target else { break }
+                let scale = pow(target / current, 1.0 / 2.4)
+                graded = SkyRGB(graded.r * scale, graded.g * scale, graded.b * scale)
+            }
+            return SkyRGB(
+                (graded.r * 255).rounded() / 255,
+                (graded.g * 255).rounded() / 255,
+                (graded.b * 255).rounded() / 255
+            )
+        }
+    }
+
     static func frame(for city: City, reading: Reading) -> OpticalSky {
         let sun = solarElevation(date: reading.time, city: city)
         let kind = AtmosphericKind(reading)
@@ -202,6 +367,7 @@ enum SkyPalette {
         let total = max(0.00001, wn + wb + wg + wd)
         wn /= total; wb /= total; wg /= total; wd /= total
 
+        let dynamicRange = VernierDynamicRange.current()
         var stops = (0..<5).map { i -> SkyRGB in
             let base = night[i] * wn + blue[i] * wb + gold[i] * wg + day[i] * wd
             let target = model.target * (0.72 + 0.38 * Double(i) / 4)
@@ -219,6 +385,8 @@ enum SkyPalette {
             if saturation > 0.40 { rgb = SkyRGB(mid, mid, mid).mix(rgb, 0.40 / saturation) }
             return rgb.map { ($0 * 255).rounded() / 255 }
         }
+
+        stops = gradeSkyStops(stops, dynamicRange: dynamicRange, sunElevation: sun)
 
         let top = (stops[0].luminance + stops[1].luminance) / 2
         let bottom = (stops[3].luminance + stops[4].luminance) / 2

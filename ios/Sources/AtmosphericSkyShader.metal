@@ -66,8 +66,21 @@ static inline float starField(float2 uv, float aspect, float time) {
     float dayWeight,
     float nightWeight,
     float lunarPhase,
-    float moonVisibility
+    float moonVisibility,
+    float highlightPeak
 ) {
+    // Sanitise every input before any math: no NaN/Inf ever reaches the
+    // gradient, and SDR callers always get a 1.0 peak.
+    float safePeak = (isnan(highlightPeak) || isinf(highlightPeak)) ? 1.0 : clamp(highlightPeak, 1.0, 4.0);
+    float3 safeZenithRGB = clamp(zenithRGB, float3(0.0), float3(1.0));
+    float3 safeMidRGB = clamp(midRGB, float3(0.0), float3(1.0));
+    float3 safeHorizonRGB = clamp(horizonRGB, float3(0.0), float3(1.0));
+    float3 safeSunGlowRGB = clamp(sunGlowRGB, float3(0.0), float3(1.0));
+    float safeCloudCover = clamp(cloudCover, 0.0, 1.0);
+    float safeStratusRatio = clamp(stratusRatio, 0.0, 1.0);
+    float safeHazeIntensity = clamp(hazeIntensity, 0.0, 1.0);
+    float safeDayWeight = clamp(dayWeight, 0.0, 1.0);
+    float safeNightWeight = clamp(nightWeight, 0.0, 1.0);
     float2 safeSize = max(viewSize, float2(1.0));
     float2 uv = position / safeSize;
     float aspect = safeSize.x / safeSize.y;
@@ -75,26 +88,29 @@ static inline float starField(float2 uv, float aspect, float time) {
     // 1. Rayleigh/Mie vertical atmospheric gradient (non-linear optical airmass profile)
     float tUpper = smoothstep(0.0, 0.56, uv.y);
     float tLower = smoothstep(0.42, 1.0, uv.y);
-    float3 sky = mix(zenithRGB, midRGB, tUpper);
-    sky = mix(sky, horizonRGB, pow(tLower, 1.20));
+    float3 sky = mix(safeZenithRGB, safeMidRGB, tUpper);
+    sky = mix(sky, safeHorizonRGB, pow(tLower, 1.20));
 
     // 2. Aspect-corrected 3-layer solar Mie forward scatter + horizon glow
-    if (dayWeight > 0.01) {
+    if (safeDayWeight > 0.01) {
         float2 delta = (uv - sunAnchor) * float2(aspect, 1.0);
         float dist = length(delta);
-        float clearFactor = (1.0 - cloudCover * 0.62) * dayWeight;
+        float clearFactor = (1.0 - safeCloudCover * 0.62) * safeDayWeight;
         float coreGlow = exp(-dist * 5.6) * 0.28 * clearFactor;
         float midScatter = exp(-dist * 2.1) * 0.19 * clearFactor;
         float wideWash = exp(-dist * 0.85) * 0.10 * clearFactor;
-        sky += sunGlowRGB * (coreGlow + midScatter + wideWash);
+        // Only *localized* sun highlights may use EDR headroom; the gradient
+        // behind text stays on the graded SDR luminance. SDR peak = 1.0.
+        float highlightGain = 1.0 + (safePeak - 1.0) * 0.35;
+        sky += safeSunGlowRGB * (coreGlow + midScatter + wideWash) * highlightGain;
 
         float horizonBand = exp(-pow((uv.y - 0.86) / 0.23, 2.0));
         float horizBias = exp(-abs(uv.x - sunAnchor.x) * 1.35);
-        sky += sunGlowRGB * horizonBand * (0.06 + 0.13 * horizBias) * clearFactor;
+        sky += safeSunGlowRGB * horizonBand * (0.06 + 0.13 * horizBias) * clearFactor;
     }
 
     // 3. Night celestial layer: twinkling starfield + lunar phase disc & halo
-    float nightClear = nightWeight * (1.0 - cloudCover * 0.82) * (1.0 - hazeIntensity * 0.65);
+    float nightClear = safeNightWeight * (1.0 - safeCloudCover * 0.82) * (1.0 - safeHazeIntensity * 0.65);
     if (nightClear > 0.04) {
         float stars = starField(uv, aspect, time);
         sky += float3(0.86, 0.91, 1.0) * stars * nightClear * 0.62;
@@ -117,34 +133,34 @@ static inline float starField(float2 uv, float aspect, float time) {
             float3 normal = float3(normP.x, normP.y, zSphere);
             float3 lightDir = normalize(float3(sin(phaseAngle), 0.12, -cos(phaseAngle)));
             float lit = smoothstep(-0.08, 0.14, dot(normal, lightDir));
-            float3 moonColor = mix(zenithRGB * 1.35, float3(0.93, 0.95, 0.98), lit);
+            float3 moonColor = mix(safeZenithRGB * 1.35, float3(0.93, 0.95, 0.98), lit);
             sky = mix(sky, moonColor, disc * moonVisibility * 0.92);
         }
     }
 
     // 4. Two-layer wind-advected procedural volumetric clouds (high cirrus + main deck)
-    if (cloudCover > 0.05) {
+    if (safeCloudCover > 0.05) {
         float windVel = clamp(windVectorX, -1.0, 1.0) * 0.022;
         float2 baseUV = float2(uv.x * aspect * 1.28, uv.y * 2.10);
-        float mainCloud = cloudFBM(baseUV, float2(windVel, 0.0025), time, stratusRatio);
+        float mainCloud = cloudFBM(baseUV, float2(windVel, 0.0025), time, safeStratusRatio);
         float highCloud = cloudFBM(baseUV * 1.75 + float2(7.3, 4.1), float2(windVel * 1.45, 0.0015), time, 0.25);
         float combinedCloud = clamp(mainCloud * 0.78 + highCloud * 0.34, 0.0, 1.0);
         float verticalMask = smoothstep(0.96, 0.08, uv.y);
 
         // Cloud optical shading: sunlit silver-lining near sun anchor, deeper underside in overcast/night
         float2 sunDelta = (uv - sunAnchor) * float2(aspect, 1.0);
-        float sunSilver = exp(-length(sunDelta) * 2.6) * dayWeight * (1.0 - stratusRatio * 0.65);
-        float3 cloudDay = mix(float3(0.94, 0.96, 0.99), midRGB * 0.80, cloudCover * 0.60) + sunGlowRGB * sunSilver * 0.22;
-        float3 cloudNight = mix(midRGB * 0.92, horizonRGB * 0.85, 0.35);
-        float3 cloudTint = mix(cloudDay, cloudNight, nightWeight);
-        sky = mix(sky, cloudTint, combinedCloud * cloudCover * verticalMask * mix(0.28, 0.44, stratusRatio));
+        float sunSilver = exp(-length(sunDelta) * 2.6) * safeDayWeight * (1.0 - safeStratusRatio * 0.65);
+        float3 cloudDay = mix(float3(0.94, 0.96, 0.99), safeMidRGB * 0.80, safeCloudCover * 0.60) + safeSunGlowRGB * sunSilver * 0.22;
+        float3 cloudNight = mix(safeMidRGB * 0.92, safeHorizonRGB * 0.85, 0.35);
+        float3 cloudTint = mix(cloudDay, cloudNight, safeNightWeight);
+        sky = mix(sky, cloudTint, combinedCloud * safeCloudCover * verticalMask * mix(0.28, 0.44, safeStratusRatio));
     }
 
     // 5. Beer-Lambert atmospheric haze / fog extinction strata
-    if (hazeIntensity > 0.04) {
-        float opticalDepth = hazeIntensity * (0.25 + 0.75 * smoothstep(0.25, 1.0, uv.y));
+    if (safeHazeIntensity > 0.04) {
+        float opticalDepth = safeHazeIntensity * (0.25 + 0.75 * smoothstep(0.25, 1.0, uv.y));
         float transmittance = exp(-opticalDepth * 0.78);
-        float3 fogColor = mix(horizonRGB * 1.04, midRGB * 0.96, 0.25);
+        float3 fogColor = mix(safeHorizonRGB * 1.04, safeMidRGB * 0.96, 0.25);
         sky = mix(fogColor, sky, transmittance);
     }
 
@@ -157,7 +173,9 @@ static inline float starField(float2 uv, float aspect, float time) {
 
     // 7. 1/255 temporal dithering to eliminate 8-bit banding on wide-gamut iPadOS displays
     float dither = (hash21(position + fract(time * 0.25)) - 0.5) / 255.0;
-    sky = clamp(sky + dither, 0.0, 1.0);
+    // Final bound: never negative, never Inf/NaN, never above the display's
+    // proven peak. Night/rain/snow values are all <= 1.0 and unaffected.
+    sky = clamp(sky + dither, float3(0.0), float3(safePeak));
 
     return half4(half3(sky), 1.0h);
 }

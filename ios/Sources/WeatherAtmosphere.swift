@@ -19,6 +19,8 @@ struct VernierSkyBackdrop: View {
     let renderState: WeatherRenderState?
     let animate: Bool
     let paused: Bool
+    /// Bounded EDR highlight peak from a real display query; 1.0 = safe SDR.
+    let highlightPeak: Double = 1.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -44,6 +46,8 @@ struct VernierSkyBackdrop: View {
             let hazeIntensity = Float(renderState?.hazeExtinction ?? sky.hazeIntensity)
             let lunarPhase = Float(renderState?.lunarPhase ?? 0.35)
             let moonVisibility = Float(renderState?.moonVisibility ?? 0.0)
+            let finiteHighlightPeak = highlightPeak.isFinite ? highlightPeak : 1.0
+            let safeHighlightPeak = Float(max(1.0, min(4.0, finiteHighlightPeak)))
             let thunderAllowed = (renderState?.thunderstormIntensity ?? 0) > 0.01 && !isPaused
             let thunder: Float = thunderAllowed
                 ? Float(restrainedThunderPulse(elapsed: Double(elapsed)))
@@ -69,7 +73,8 @@ struct VernierSkyBackdrop: View {
                             .float(dayWeight),
                             .float(nightWeight),
                             .float(lunarPhase),
-                            .float(moonVisibility)
+                            .float(moonVisibility),
+                            .float(safeHighlightPeak)
                         )
                     )
                 }

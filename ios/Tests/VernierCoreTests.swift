@@ -127,3 +127,134 @@ final class VernierCoreTests: XCTestCase {
         XCTAssertNil(QWeatherMapper.mapQWeatherCodeToWMO("9999"))
     }
 }
+
+// MARK: - Sunny readability / EDR (regression: bright-day overexposure)
+
+extension VernierCoreTests {
+    private func makeSky(stops: [SkyRGB], sunElevation: Double) -> OpticalSky {
+        let top = (stops[0].luminance + stops[1].luminance) / 2
+        let bottom = (stops[3].luminance + stops[4].luminance) / 2
+        let luminance = 0.28 * top + 0.44 * stops[2].luminance + 0.28 * bottom
+        return OpticalSky(
+            stops: stops,
+            luminance: luminance,
+            topLuminance: top,
+            bottomLuminance: bottom,
+            sunElevation: sunElevation,
+            sunAnchor: CGPoint(x: 0.72, y: 0.30),
+            cloudCover: 0,
+            rainIntensity: 0,
+            snowIntensity: 0,
+            hazeIntensity: 0,
+            isThunderstorm: false,
+            accent: .blue,
+            twilight: false,
+            phase: sunElevation < -1 ? "星夜" : "白昼"
+        )
+    }
+
+    private func assertFiniteNonNegative(_ stops: [SkyRGB]) {
+        for stop in stops {
+            for channel in [stop.r, stop.g, stop.b] {
+                XCTAssertTrue(channel.isFinite, "sky channel must be finite")
+                XCTAssertGreaterThanOrEqual(channel, 0, "sky channel must not be negative")
+                XCTAssertLessThanOrEqual(channel, 1, "graded sky channel must stay in LDR range")
+            }
+        }
+    }
+
+    func testSunnyDaySkyStaysReadableForWhiteInk() {
+        // Pre-fix daylight stops: deep-blue zenith but a blown-out horizon.
+        let rawDaylight = [
+            SkyRGB(0.29, 0.46, 0.64),
+            SkyRGB(0.42, 0.58, 0.74),
+            SkyRGB(0.57, 0.70, 0.82),
+            SkyRGB(0.71, 0.79, 0.87),
+            SkyRGB(0.80, 0.85, 0.90),
+        ]
+        XCTAssertGreaterThan(rawDaylight[4].luminance, 0.55,
+                             "fixture must reproduce the overexposed horizon")
+
+        let gradedStops = SkyPalette.gradeSkyStops(
+            rawDaylight, dynamicRange: .sdrFallback, sunElevation: 45)
+        assertFiniteNonNegative(gradedStops)
+
+        let sky = makeSky(stops: gradedStops, sunElevation: 45)
+        XCTAssertTrue(sky.topNeedsLightInk, "sunny grade must keep light ink")
+        XCTAssertTrue(sky.recommendedDark, "deep-blue sunny sky must keep the dark shell")
+        XCTAssertLessThanOrEqual(sky.worstTextLuminance,
+                                 VernierDynamicRange.textZoneMaxLuminance + 0.02,
+                                 "no text-zone stop may blow out to white")
+        XCTAssertGreaterThanOrEqual(sky.whiteTextContrast, 3.0,
+                                    "white ink must clear the 3:1 regression floor")
+        XCTAssertGreaterThan(sky.contrastScrimIntensity, 0.02,
+                             "bright daylight must lift sky-only contrast")
+        XCTAssertLessThanOrEqual(sky.contrastScrimIntensity, 0.42)
+        XCTAssertGreaterThanOrEqual(
+            sky.whiteTextContrastAfterScrim(sky.contrastScrimIntensity), 3.0)
+        // The jump from zenith to horizon must not read as deep-blue to white.
+        XCTAssertLessThan(sky.worstTextLuminance - sky.topLuminance, 0.20)
+    }
+
+    func testNightSkyDoesNotTriggerScrimOrFalseDaylightGrade() {
+        let nightStops = [
+            SkyRGB(0.05, 0.08, 0.13),
+            SkyRGB(0.07, 0.10, 0.16),
+            SkyRGB(0.09, 0.13, 0.20),
+            SkyRGB(0.11, 0.15, 0.23),
+            SkyRGB(0.13, 0.18, 0.26),
+        ]
+        let graded = SkyPalette.gradeSkyStops(
+            nightStops, dynamicRange: .sdrFallback, sunElevation: -24)
+        assertFiniteNonNegative(graded)
+        for (original, result) in zip(nightStops, graded) {
+            XCTAssertEqual(original.r, result.r, accuracy: 0.001)
+            XCTAssertEqual(original.g, result.g, accuracy: 0.001)
+            XCTAssertEqual(original.b, result.b, accuracy: 0.001)
+        }
+
+        let sky = makeSky(stops: graded, sunElevation: -24)
+        XCTAssertTrue(sky.recommendedDark, "night must keep light ink")
+        XCTAssertEqual(sky.contrastScrimIntensity, 0, accuracy: 0.001,
+                       "night must not be over-darkened by the day scrim")
+        XCTAssertGreaterThan(sky.whiteTextContrast, 7.0)
+    }
+
+    func testEDRUnavailableFallsBackToSafeSDR() {
+        for (potential, current) in [
+            (1.0, 1.0), (1.2, 1.0), (2.0, 1.0),
+            (Double.nan, 2.0), (2.0, Double.nan),
+            (Double.infinity, 2.0), (-1.0, -1.0),
+        ] {
+            let range = VernierDynamicRange.resolve(
+                potentialHeadroom: potential, currentHeadroom: current)
+            XCTAssertFalse(range.supportsEDR)
+            XCTAssertEqual(range.mode, .sdrFallback)
+            XCTAssertEqual(range.highlightPeak, 1.0)
+            XCTAssertEqual(range.textZoneMaxLuminance, 0.30)
+        }
+    }
+
+    func testEDRSupportedKeepsTextZoneSafeWhileAllowingBoundedHighlight() {
+        let range = VernierDynamicRange.resolve(potentialHeadroom: 2.4, currentHeadroom: 1.8)
+        XCTAssertTrue(range.supportsEDR)
+        XCTAssertEqual(range.mode, .edrHighlights)
+        XCTAssertGreaterThan(range.highlightPeak, 1.0)
+        XCTAssertLessThanOrEqual(range.highlightPeak, 2.4)
+        XCTAssertEqual(range.textZoneMaxLuminance, 0.30,
+                       "EDR headroom belongs to sun highlights, never to text background")
+
+        let rawDaylight = [
+            SkyRGB(0.29, 0.46, 0.64),
+            SkyRGB(0.42, 0.58, 0.74),
+            SkyRGB(0.57, 0.70, 0.82),
+            SkyRGB(0.71, 0.79, 0.87),
+            SkyRGB(0.80, 0.85, 0.90),
+        ]
+        let graded = SkyPalette.gradeSkyStops(rawDaylight, dynamicRange: range, sunElevation: 45)
+        assertFiniteNonNegative(graded)
+        let sky = makeSky(stops: graded, sunElevation: 45)
+        XCTAssertLessThanOrEqual(sky.worstTextLuminance,
+                                 VernierDynamicRange.textZoneMaxLuminance + 0.02)
+    }
+}
