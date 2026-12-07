@@ -1,4 +1,4 @@
-# Vernier for iOS · 1.3.1（build 7，`main` 的 `ios/`）
+# Vernier for iOS · 1.4.0（build 8，`main` 的 `ios/`）
 
 iOS 原生移植以 Android 的仪表视觉为基准。iPad 横屏将仪表与天气数据并排，iPhone 横屏保持紧凑布局，竖屏及窄窗口纵向滚动。最低运行版本 iOS 17。
 

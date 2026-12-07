@@ -81,7 +81,7 @@ bash scripts/sign-release.sh
 
 - **Android 签名 APK**：`apksigner verify --verbose --print-certs` 应通过，证书指纹与当前正式证书记录一致；再核对 `aapt dump badging` 中的包名、versionCode 与 versionName，并比对 `SHA256SUMS`。
 - **Android 未签名包**：只能用于诊断，不能作为下载分发。正式版不要上传 debug 或 unsigned APK。
-- **iOS 签名 IPA**：归档导出后确认证书、描述文件与宿主设备或分发方式一致；当前 v6.1.4 产物仍是 unsigned，不可直接安装。
+- **iOS 签名 IPA**：归档导出后确认证书、描述文件与宿主设备或分发方式一致；当前 v6.2.0 产物仍是 unsigned，不可直接安装。
 - **发布资产**：只下载签名 APK、明确标注的 IPA 与 `SHA256SUMS`，并按实际文件名重算和复核各文件哈希。
 
 ## 常见构建失败处置

@@ -4,13 +4,14 @@
 
 ## 6.2.0（Android 6.2.0 + iOS 1.4.0）— 2026-12-07
 
-> 发版候选：本节先记录本轮 Code Review 修复范围；CI run、产物哈希与发布链接将在构建与验签完成后补齐。QWeather 仅为架构预留，未启用；Open-Meteo 仍为默认唯一生产数据源。
+> 已发布：CI 双绿（Android run 47802093085 @ e735d48 / iOS run 47806654712 @ 805db2b），独立全分支复审 APPROVE。签名 APK 已 apksigner 核验（v2/v3 通过，证书 `215bcb41…3E:83`，包 `com.vernierweather.app` / versionCode 25 / 6.2.0-Vernier / minSdk 26，hash `e0659b1f…952` 与 CI SHA256SUMS 一致）；IPA hash `08314ce2…5d4f`（unsigned，1.4.0/build 8，MinimumOS 17.0，无 `_CodeSignature`）；远端资产 digest 已复核一致，Release 见 v6.2.0。QWeather 仅为架构预留，未启用；Open-Meteo 仍为默认唯一生产数据源。
 
 - **自适应布局与物理天光 v2（双端）**：iPhone/iPad 动态窗口、四档布局与雷达空间预算更稳定；双端 WeatherRenderState、Metal/AGSL、粒子与动画时钟统一做有限数值守卫，未知/缺失数据不再生成伪造数值。
 - **数据可靠性**：Android 修复 Open-Meteo 必填字段缺失时用默认值伪造、缓存临时文件竞态、过期 AQI 标为新鲜、城市快切旧请求覆盖； iOS 修复手动刷新/雷达任务取消不生效、城市摘要错误被吞、定位代际竞态、缓存文件名碰撞与保存失败被当作成功。
 - **拨盘与手势**：转盘仍为视觉中心；Android 修复非法触摸中断后吸附锁定丢失、点阵语义；双端导航点击热区与雷达标题/推演区分一致。
 - **CI 与发布完整性**： iOS 工作流实际运行 XCTest；Android 正式产物只生成发布资产校验和；unsigned 产物显式门禁，禁止误作正式包。
 - **安装提示**：Android 仍使用当前正式证书（与 v6.1.4 相同），可覆盖升级 v6.1.4；从 v6.0.7 老证书升级仍需先卸载。iOS 仍为 unsigned IPA，不能直接装真机，需用自己的 Apple 证书重签。
+- **已知限制**：Android 在 fontScale 1.3/2.0 下密集面板可能截断（已列为延期 P2）；iPhone Duo 分支继续保持关闭，未宣称完整适配。
 
 ## 6.1.4（Android 6.1.4 + iOS 1.3.1）— 2026-12-06
 

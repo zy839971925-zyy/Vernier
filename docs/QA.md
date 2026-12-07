@@ -1,6 +1,6 @@
 # 最小验收与排障
 
-本页是长期验收规范，不是某次发布的测试报告。诚实口径：v6.1.4 已在 CI（Android run 47650174839 / iOS run 47650174811）完成静态与构建检查、APK 验签与 SHA256SUMS 核对；拨盘手感、iPad 布局、Stage Manager、定位误标场景、触觉/声音延时、TalkBack/VoiceOver、OLED/功耗、fontScale 1.3/2.0 等真机项尚未完成，不得宣称已通过。
+本页是长期验收规范，不是某次发布的测试报告。诚实口径：v6.2.0 已在 CI（Android run 47802093085 / iOS run 47806654712）完成静态与构建检查、APK 验签与 SHA256SUMS 核对；拨盘手感、iPad 布局、Stage Manager、定位误标场景、触觉/声音延时、TalkBack/VoiceOver、OLED/功耗、fontScale 1.3/2.0 等真机项尚未完成，不得宣称已通过。
 
 ## 验收矩阵
 
