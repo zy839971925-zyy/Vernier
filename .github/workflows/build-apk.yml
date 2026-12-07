@@ -20,6 +20,12 @@ concurrency:
 # $RUNNER_TEMP and deleted afterwards; it is never committed (.gitignore excludes
 # *.jks/*.keystore). When secrets are absent, this job stays on the old unsigned-only
 # behaviour and merely warns, so existing CI does not break.
+# RELEASE GATE (R10-F4): a CI run is releasable ONLY when the sign step outputs
+# signed=true, which requires apksigner verification of the formal fingerprint
+# in that same step. Unsigned runs publish CI artifacts only: the unsigned
+# release artifact is named vernier-release-apk-UNSIGNED and the job summary
+# warns. An unsigned artifact must never be promoted to a GitHub Release or
+# renamed to look signed.
 env:
   VERNIER_KEYSTORE_BASE64: ${{ secrets.VERNIER_KEYSTORE_BASE64 }}
   KEYSTORE_FILE_BASE64: ${{ secrets.KEYSTORE_FILE_BASE64 }}
@@ -104,7 +110,10 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: vernier-release-apk
+          # R10-F4: when the run is unsigned the artifact name carries '-UNSIGNED'
+          # so it cannot be mistaken for a releasable package. Name is unchanged
+          # when the run is signed (signed APK is its own artifact below).
+          name: vernier-release-apk${{ steps.sign.outputs.signed == 'true' && '' || '-UNSIGNED' }}
           # M2: unsigned APK only; the signed APK is its own artifact below.
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
@@ -114,16 +123,46 @@ jobs:
           name: vernier-signed-release-apk
           path: app/build/outputs/apk/release/app-release-signed.apk
           if-no-files-found: error
-      # M3: publish checksums for every APK in the run.
-      - name: Record APK checksums
+      # R10-F2: checksum accounting is per product, never one mixed file.
+      # - vernier-release-checksums/SHA256SUMS: the signed release APK ONLY
+      #   (absent on unsigned runs). This is the file the release step uses to
+      #   regenerate the final Release SHA256SUMS from the actual uploaded names.
+      # - vernier-checksums/SHA256SUMS: debug + unsigned APK sums, CI
+      #   provenance only; never part of a Release.
+      - name: Record split APK checksums
         run: |
           set -euo pipefail
-          mkdir -p release-checksums
+          mkdir -p "$GITHUB_WORKSPACE/release-checksums" "$GITHUB_WORKSPACE/ci-checksums"
           cd app/build/outputs/apk
-          sha256sum debug/*.apk release/app-release-unsigned.apk release/app-release-signed.apk 2>/dev/null > "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS" || true
-          cat "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS"
+          sha256sum debug/*.apk release/app-release-unsigned.apk > "$GITHUB_WORKSPACE/ci-checksums/SHA256SUMS"
+          if [ -f release/app-release-signed.apk ]; then
+            (cd release && sha256sum app-release-signed.apk > "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS")
+          else
+            echo 'No signed APK in this run; release-checksums/SHA256SUMS intentionally absent (unsigned run is not releasable, see R10-F4).'
+          fi
+          echo '--- CI provenance checksums (debug + unsigned) ---'
+          cat "$GITHUB_WORKSPACE/ci-checksums/SHA256SUMS"
+          echo '--- Release checksums (signed only) ---'
+          cat "$GITHUB_WORKSPACE/release-checksums/SHA256SUMS" 2>/dev/null || echo '(none: unsigned run)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vernier-release-checksums
+          path: release-checksums/SHA256SUMS
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: vernier-checksums
-          path: release-checksums/SHA256SUMS
+          path: ci-checksums/SHA256SUMS
           if-no-files-found: error
+      # R10-F4: make the unsigned state impossible to miss on the run page.
+      - name: Summarise signing state (release gate)
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            echo '### Android signing: SIGNED (releasable pending release steps)' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### Android signing: UNSIGNED — do not release from this run' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Signing secrets were missing, so only unsigned/debug artifacts were produced. The unsigned release artifact is named vernier-release-apk-UNSIGNED and no vernier-release-checksums file exists. A Release requires a new run with signed=true and apksigner verification.' >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::R10-F4: unsigned run — NOT releasable. Release gate requires steps.sign.outputs.signed == true."
+          fi

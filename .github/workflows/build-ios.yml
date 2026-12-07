@@ -86,6 +86,53 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      # R10-F1: run VernierCoreTests for real (scheme "Vernier", test target
+      # "VernierTests" from ios/project.yml, config Debug). Any test failure
+      # fails the job here, before any IPA is packaged. No -only-testing filter:
+      # the step runs whatever the scheme lists, so new tests cannot be skipped
+      # by accident. Simulator UDID is discovered at runtime instead of
+      # hard-coding a device name that a runner image may not have.
+      - name: Run iOS unit tests
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          out = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]).decode()
+          devices = json.loads(out).get("devices", {})
+          prefer = ["iPhone 17", "iPhone 16", "iPhone 15", "iPhone 14", "iPad Pro 13-inch (M4)"]
+          udid = None
+          for name in prefer:
+              for runtime in sorted(devices):
+                  for dev in devices[runtime]:
+                      if dev.get("isAvailable") and dev.get("name") == name:
+                          udid = dev["udid"]; break
+                  if udid: break
+              if udid: break
+          if not udid:
+              for runtime in sorted(devices, reverse=True):
+                  for dev in devices[runtime]:
+                      if dev.get("isAvailable") and dev.get("name", "").startswith("iPhone"):
+                          udid = dev["udid"]; break
+                  if udid: break
+          if not udid:
+              sys.exit(1)
+          print(udid)
+          PY
+          )
+          if [ -z "$SIM_UDID" ]; then
+            echo '::error::No available iPhone simulator for unit tests.'
+            exit 1
+          fi
+          echo "Running VernierCoreTests on simulator $SIM_UDID"
+          xcodebuild test \
+            -project Vernier.xcodeproj \
+            -scheme Vernier \
+            -configuration Debug \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/VernierDerivedData"
+
       - name: Build or archive for device
         working-directory: ios
         run: |
@@ -133,10 +180,14 @@ jobs:
             security set-keychain-settings -t 0 -l "$KEYCHAIN_PATH"
             security list-keychains -s "$KEYCHAIN_PATH"
 
-            # NOTE: ExportOptions method/signingCertificate are hardcoded to
-            # development/Apple Development. For TestFlight/App Store/Ad Hoc
-            # distribution, update method + signingCertificate + profile to
-            # match the chosen distribution profile before running signed export.
+            # R10-F5 (release-time verification required): ExportOptions method /
+            # signingCertificate are hardcoded to development / Apple Development.
+            # This is a development-signed export for internal verification only.
+            # Before any App Store / TestFlight / Ad Hoc distribution, update
+            # method + signingCertificate + provisioning profile to match the
+            # real distribution channel, then verify the exported IPA signature.
+            # Do NOT upload this development-signed IPA as App Store content and
+            # do not claim distribution signing that was not performed.
             PROFILE_NAME="${PROVISIONING_PROFILE_NAME:-Vernier Distribution}"
             cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -228,9 +279,24 @@ jobs:
             fi
             echo 'Signed IPA _CodeSignature verified.'
           fi
+          # R10-F3: the unsigned path must not ship a signature by accident.
+          if [ "$EXPORT_MODE" = "unsigned" ]; then
+            if unzip -l "$RUNNER_TEMP/Vernier.ipa" | grep -q '_CodeSignature'; then
+              echo '::error::Unsigned IPA unexpectedly contains _CodeSignature. Refusing to distribute an ambiguously signed package.'
+              exit 1
+            fi
+            echo 'Unsigned IPA verified: no _CodeSignature present.'
+          fi
+
+      # R10-F3: rename so the uploaded file name states the signing state
+      # (Vernier-signed.ipa / Vernier-unsigned.ipa), matching the artifact name.
+      - name: Rename IPA to match export mode
+        run: |
+          mv "$RUNNER_TEMP/Vernier.ipa" "$RUNNER_TEMP/Vernier-$EXPORT_MODE.ipa"
+          ls -lh "$RUNNER_TEMP/Vernier-$EXPORT_MODE.ipa"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Vernier-${{ env.EXPORT_MODE == 'signed' && 'signed' || 'unsigned' }}-IPA
-          path: ${{ runner.temp }}/Vernier.ipa
+          path: ${{ runner.temp }}/Vernier-${{ env.EXPORT_MODE == 'signed' && 'signed' || 'unsigned' }}.ipa
           if-no-files-found: error
