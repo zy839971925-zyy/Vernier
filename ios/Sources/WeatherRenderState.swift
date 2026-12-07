@@ -49,14 +49,15 @@ struct WeatherRenderState: Equatable, Sendable {
         allowThunderFlash: Bool = true
     ) -> WeatherRenderState {
         let kind = AtmosphericKind(reading)
-        let sun = sky.sunElevation
-        let dayWeight = smoothstep(-4.0, 12.0, sun)
-        let nightWeight = 1.0 - smoothstep(-10.0, -2.0, sun)
-        let twilightWeight = smoothstep(-9.0, -1.0, sun) * (1.0 - smoothstep(2.0, 14.0, sun))
+        let sun = finite(sky.sunElevation, fallback: 0.0)
+        let dayWeight = clampUnit(smoothstep(-4.0, 12.0, sun))
+        let nightWeight = clampUnit(1.0 - smoothstep(-10.0, -2.0, sun))
+        let twilightWeight = clampUnit(smoothstep(-9.0, -1.0, sun) * (1.0 - smoothstep(2.0, 14.0, sun)))
 
         // Prefer real meteorological cloud cover when provided by the active weather provider.
-        let cloudFromReading = reading.cloudCover.map { min(1.0, max(0.0, Double($0) / 100.0)) }
-        let effectiveCloud = cloudFromReading.map { max($0, sky.cloudCover * 0.55) } ?? sky.cloudCover
+        let cloudFromReading = finiteOptional(reading.cloudCover.map { Double($0) }).map { min(1.0, max(0.0, $0 / 100.0)) }
+        let skyCloud = clampUnit(sky.cloudCover)
+        let effectiveCloud = clampUnit(cloudFromReading.map { max($0, skyCloud * 0.55) } ?? skyCloud)
 
         let stratusRatio: Double = {
             switch kind {
@@ -70,9 +71,11 @@ struct WeatherRenderState: Equatable, Sendable {
         }()
 
         // Wind advection vector (km/h + meteorological bearing).
-        let windSpeed = max(0.0, reading.wind ?? 0.0)
+        // Meteorological direction is where the wind comes FROM, so the
+        // advection vector points opposite (-sin), matching Android.
+        let windSpeed = max(0.0, finiteOptional(reading.wind) ?? 0.0)
         let windMag = min(1.0, windSpeed / 45.0)
-        let windVectorX = reading.windDirection.map { -sin($0 * .pi / 180.0) * windMag } ?? 0.0
+        let windVectorX = clamp(finiteOptional(reading.windDirection).map { -sin($0 * .pi / 180.0) * windMag } ?? 0.0, -1.0, 1.0)
 
         // Precipitation classification & continuous intensity.
         let precipKind: WeatherPrecipitationKind = {
@@ -85,8 +88,8 @@ struct WeatherRenderState: Equatable, Sendable {
             default: return .none
             }
         }()
-        let rawRain = reading.rain ?? 0.0
-        let rawSnow = reading.snowfall ?? 0.0
+        let rawRain = max(0.0, finiteOptional(reading.rain) ?? 0.0)
+        let rawSnow = max(0.0, finiteOptional(reading.snowfall) ?? 0.0)
         let precipIntensity: Double = {
             switch precipKind {
             case .none: return 0.0
@@ -100,24 +103,24 @@ struct WeatherRenderState: Equatable, Sendable {
 
         // Beer-Lambert atmospheric transmittance from visibility (meters) + fog/dust state.
         let visibilityExtinction: Double = {
-            guard let vis = reading.visibility, vis > 0 else { return 0.0 }
+            guard let vis = finiteOptional(reading.visibility), vis > 0 else { return 0.0 }
             // Reference clear-air visibility 16 km -> extinction ~0; < 1 km -> extinction ~0.92.
             let km = vis / 1000.0
             return min(0.95, max(0.0, 1.0 - exp(-2.2 / max(0.4, km))))
         }()
-        let hazeExtinction = min(1.0, max(sky.hazeIntensity, visibilityExtinction))
+        let hazeExtinction = clampUnit(max(finite(sky.hazeIntensity, fallback: 0.0), visibilityExtinction))
         let dustIntensity = kind == .windyDust ? min(1.0, max(0.45, windMag)) : 0.0
 
         // Astronomical lunar phase approximation (synodic period = 29.53058867 days from J2000 new moon).
         let lunarPhase = approximateLunarPhase(date: reading.time)
-        let moonVisibility = nightWeight * (1.0 - effectiveCloud * 0.72) * (1.0 - hazeExtinction * 0.45)
+        let moonVisibility = clampUnit(nightWeight * (1.0 - effectiveCloud * 0.72) * (1.0 - hazeExtinction * 0.45))
 
         // Normalized horizontal sun anchor in [0.16, 0.84].
-        let solarAzimuthNorm = Double(sky.sunAnchor.x)
+        let solarAzimuthNorm = clamp(finite(sky.sunAnchor.x, fallback: 0.5), 0.0, 1.0)
 
         // Deterministic seed from location & day so procedural clouds remain coherent.
-        let seedRaw = sin(city.latitude * 12.9898 + city.longitude * 78.233) * 43758.5453
-        let deterministicSeed = seedRaw - floor(seedRaw)
+        let seedRaw = sin(finite(city.latitude, fallback: 0.0) * 12.9898 + finite(city.longitude, fallback: 0.0) * 78.233) * 43758.5453
+        let deterministicSeed = finite(seedRaw, fallback: 0.0) - floor(finite(seedRaw, fallback: 0.0))
 
         let thunder = (kind == .thunderstorm && allowThunderFlash) ? 1.0 : 0.0
 
@@ -135,11 +138,11 @@ struct WeatherRenderState: Equatable, Sendable {
             windVectorX: windVectorX,
             windSpeedKmh: windSpeed,
             precipitationKind: precipKind,
-            precipitationIntensity: precipIntensity,
+            precipitationIntensity: clampUnit(precipIntensity),
             hazeExtinction: hazeExtinction,
             dustIntensity: dustIntensity,
             thunderstormIntensity: thunder,
-            deterministicSeed: deterministicSeed
+            deterministicSeed: clampUnit(deterministicSeed)
         )
     }
 
@@ -154,8 +157,26 @@ struct WeatherRenderState: Equatable, Sendable {
     }
 
     private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
-        let t = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+        let safeX = finite(x, fallback: edge0)
+        let t = min(1.0, max(0.0, (safeX - edge0) / (edge1 - edge0)))
         return t * t * (3.0 - 2.0 * t)
+    }
+
+    private static func finite(_ value: Double, fallback: Double) -> Double {
+        value.isFinite ? value : fallback
+    }
+
+    private static func finiteOptional(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return value
+    }
+
+    private static func clampUnit(_ value: Double) -> Double {
+        min(1.0, max(0.0, finite(value, fallback: 0.0)))
+    }
+
+    private static func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
+        min(upper, max(lower, finite(value, fallback: lower)))
     }
 }
 

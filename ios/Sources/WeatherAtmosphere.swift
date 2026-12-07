@@ -119,6 +119,9 @@ struct WeatherAtmosphere: View {
                 let elapsed = (animate && !reduceMotion) ? clock.elapsed(at: timeline.date) : 2.4
                 let width = size.width, height = size.height
                 guard width > 1, height > 1 else { return }
+                // Do not spend GPU work drawing particles while the page/scene
+                // is not visible. Reduce Motion still draws one static frame.
+                guard phase == .active else { return }
 
                 let dark = scheme == .dark
                 let ink = dark ? Color.white : Color(red: 0.12, green: 0.17, blue: 0.23)
@@ -126,6 +129,13 @@ struct WeatherAtmosphere: View {
                 let windDir = renderState.windVectorX >= 0 ? 1.0 : -1.0
                 let intensity = renderState.precipitationIntensity
                 let particleBudget = isLowPower ? 26 : (intensity > 0 ? Int(16 + 40 * intensity) : 56)
+                // Hoisted gradients (previously re-created per particle per frame).
+                let sunGlowGradient = Gradient(colors: [
+                    Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.09), .clear
+                ])
+                let fogGradient = Gradient(colors: [
+                    Color.white.opacity(kind == .fogHaze ? 0.13 : 0.07), .clear
+                ])
 
                 // Restrained distant procedural lightning branch for thunderstorms
                 if renderState.thunderstormIntensity > 0.01 && !isPaused {
@@ -207,8 +217,10 @@ struct WeatherAtmosphere: View {
                         let y = (0.10 + sy * 0.55) * height
                         let radius = 14 + z * 28
                         let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                        // Radial gradients are rotationally symmetric; the
+                        // horizontal center drift above encodes downwind wind.
                         context.fill(Path(ellipseIn: rect), with: .radialGradient(
-                            Gradient(colors: [Color(red: 1.0, green: 0.94, blue: 0.82).opacity(0.09), .clear]),
+                            sunGlowGradient,
                             center: CGPoint(x: x, y: y), startRadius: 0, endRadius: radius
                         ))
 
@@ -218,7 +230,7 @@ struct WeatherAtmosphere: View {
                         let radius = max(width, height) * 0.30
                         let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
                         context.fill(Path(ellipseIn: rect), with: .radialGradient(
-                            Gradient(colors: [Color.white.opacity(kind == .fogHaze ? 0.13 : 0.07), .clear]),
+                            fogGradient,
                             center: center, startRadius: 0, endRadius: radius
                         ))
                     }

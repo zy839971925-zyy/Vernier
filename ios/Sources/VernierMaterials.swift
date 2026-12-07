@@ -78,66 +78,6 @@ private struct VernierGlassChromeModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
-// MARK: - Content Layer: High-Legibility Frosted Weather Card (No Liquid Glass Abuse)
-
-private struct WeatherPanelModifier: ViewModifier {
-    let cornerRadius: CGFloat
-
-    @AppStorage("vernier.sky") private var physicalSky = true
-    @AppStorage("vernier.glass") private var glass = true
-    @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isClear = glassLevel == "clear"
-
-        content
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if reduceTransparency || !glass {
-                    shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
-                } else {
-                    let lightLift = contrast == .increased ? 0.68 : (isClear ? 0.32 : 0.46)
-                    let darkLift = contrast == .increased ? 0.60 : (isClear ? 0.34 : 0.46)
-                    let overlayFill = colorScheme == .dark
-                        ? Color(red: 0.06, green: 0.09, blue: 0.15).opacity(physicalSky ? darkLift : 0.24)
-                        : Color.white.opacity(physicalSky ? lightLift : 0.30)
-
-                    ZStack {
-                        shape.fill(.regularMaterial)
-                        shape.fill(overlayFill)
-                    }
-                }
-            }
-            .overlay {
-                let topAlpha = colorScheme == .dark
-                    ? (contrast == .increased ? 0.36 : 0.22)
-                    : (contrast == .increased ? 0.82 : 0.66)
-                let bottomAlpha = colorScheme == .dark ? 0.06 : 0.14
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(topAlpha), Color.white.opacity(bottomAlpha)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: contrast == .increased ? 1.1 : 0.65
-                )
-                .allowsHitTesting(false)
-            }
-            .clipShape(shape)
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.06),
-                radius: 12,
-                x: 0,
-                y: 5
-            )
-    }
-}
-
 // MARK: - Instrument Layer: Flat Fig-2 Pane (0 radius, 0.5pt hairline, no fill/shadow)
 
 private struct InstrumentHairline: View {
@@ -311,10 +251,6 @@ extension View {
         interactive: Bool = true
     ) -> some View {
         modifier(VernierGlassChromeModifier(shape: shape, tint: tint, interactive: interactive))
-    }
-
-    func weatherPanel(cornerRadius: CGFloat = 24) -> some View {
-        modifier(WeatherPanelModifier(cornerRadius: cornerRadius))
     }
 
     func nativeWeatherButton() -> some View {

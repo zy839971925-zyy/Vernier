@@ -18,8 +18,14 @@ private struct MatrixAtlas {
         loadStarted = true
         Task.detached(priority: .userInitiated) {
             guard let url = Bundle.main.url(forResource: "VernierMatrix", withExtension: "vma"),
-                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
+                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                assertionFailure("VernierMatrix atlas resource missing; falling back to symbol")
+                return
+            }
             let atlas = Self.decode(Array(data))
+            if atlas == nil {
+                assertionFailure("VernierMatrix atlas decode failed; falling back to symbol")
+            }
             await MainActor.run {
                 MatrixAtlas.shared = atlas
             }
@@ -111,7 +117,13 @@ struct FlowingWeatherMatrix: View {
     @State private var atlas: MatrixAtlas? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    @State private var clock = AtmosphereClockState.running()
+    @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var prior: [Double] = []
+
+    private var isPaused: Bool {
+        !animate || scenePhase != .active || isLowPower
+    }
     @State private var changedAt = Date.distantPast
     @State private var sweep = 1.0
 
@@ -129,7 +141,7 @@ struct FlowingWeatherMatrix: View {
 
     var body: some View {
         if let atlas = atlas {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !animate || scenePhase != .active)) { clock in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: isPaused)) { clock in
                 Canvas { context, size in
                     let radius = min(size.width, size.height) * 0.50
                     let pitch = radius * 0.0568
@@ -160,6 +172,12 @@ struct FlowingWeatherMatrix: View {
                     }
                 }
             }
+            .onChange(of: isPaused, initial: true) { _, nowPaused in
+                clock.setPaused(nowPaused, at: .now)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
             .onChange(of: reading.time) { old, new in sweep = new >= old ? 1 : -1 }
             .onChange(of: kind) { old, _ in
                 guard animate else { prior = []; return }
@@ -187,6 +205,8 @@ struct FlowingWeatherMatrix: View {
     }
 
     private func playbackTime(_ date: Date) -> Double {
-        max(0, date.timeIntervalSinceReferenceDate)
+        // Phase-continuous accumulated playback time, not wall-clock epoch time,
+        // so pausing/backgrounding cannot jump the animation phase.
+        clock.elapsed(at: date)
     }
 }

@@ -32,6 +32,13 @@ final class WeatherStore {
 
     // Cities Page Summaries & Preview Separation
     private(set) var citySummaries: [String: CityWeatherSummary] = [:]
+    /// Cities whose last quick-summary refresh failed. Last-known summaries are
+    /// kept and explicitly marked stale instead of being silently replaced.
+    private(set) var staleCityIDs: Set<String> = []
+    private(set) var citySummaryIssues: [String: String] = [:]
+    /// Cities whose forecast cache write failed. Fresh data is still shown;
+    /// this only prevents a failed disk write from looking like a saved cache.
+    private(set) var cacheSaveFailedCityIDs: Set<String> = []
     var previewCity: City?
 
     let api = WeatherAPI()
@@ -45,6 +52,8 @@ final class WeatherStore {
     @ObservationIgnored private var radarCache: [String: (fetchedAt: Date, timeline: RadarTimeline)] = [:]
     @ObservationIgnored private var lastBackgroundedAt: Date?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var manualRefreshTask: Task<Void, Error>?
+    @ObservationIgnored private var manualRefreshToken: UUID?
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let cache = ForecastCache()
 
@@ -186,9 +195,17 @@ final class WeatherStore {
 
     // MARK: - Manual Refresh (Protected Against SwiftUI .refreshable Cancellation)
 
-    func manualRefresh(includeRadar: Bool = false, isDark: Bool = false) async {
+    /// Throwing manual-refresh core. A new refresh cancels the previous one,
+    /// and cancellation propagates as `CancellationError` instead of being
+    /// mistaken for a completed refresh.
+    func manualRefreshThrowing(includeRadar: Bool = false, isDark: Bool = false) async throws {
+        manualRefreshTask?.cancel()
+        let token = UUID()
+        manualRefreshToken = token
         let task = Task { @MainActor in
+            try Task.checkCancellation()
             await self.reload(userInitiated: true)
+            try Task.checkCancellation()
             if includeRadar {
                 await self.reloadRadar(force: true, isDark: isDark)
             } else {
@@ -196,7 +213,23 @@ final class WeatherStore {
                 self.radarCache.removeValue(forKey: self.cacheKey(self.city))
             }
         }
-        await task.value
+        manualRefreshTask = task
+        defer {
+            if manualRefreshToken == token {
+                manualRefreshTask = nil
+                manualRefreshToken = nil
+            }
+        }
+        try await task.value
+    }
+
+    /// UI entry point. Keeps the historical non-throwing signature used by
+    /// SwiftUI `.refreshable` and button tasks; cancellation remains internal
+    /// and is not shown as a user-visible refresh error.
+    func manualRefresh(includeRadar: Bool = false, isDark: Bool = false) async {
+        do { try await manualRefreshThrowing(includeRadar: includeRadar, isDark: isDark) }
+        catch let error as CancellationError { _ = error; return }
+        catch { return }
     }
 
     func reload(userInitiated: Bool = false) async {
@@ -213,7 +246,11 @@ final class WeatherStore {
             // Legacy entries predate provider namespaces and contain Open-Meteo only.
             if cached == nil && activeProvider.id == .openMeteo {
                 cached = await cache.load(legacyCacheKey(place))
-                if let migrated = cached { await cache.save(migrated, for: key) }
+                if let migrated = cached {
+                    let saved = await cache.save(migrated, for: key)
+                    if saved { cacheSaveFailedCityIDs.remove(place.id) }
+                    else { cacheSaveFailedCityIDs.insert(place.id) }
+                }
             }
             if let cached, !Task.isCancelled, loadID == token, city == place {
                 if activeProvider.id == .openMeteo {
@@ -232,7 +269,13 @@ final class WeatherStore {
             activeAlerts = bundle.alerts
             apply(fresh, for: place)
             lastUpdatedAt = fresh.fetched
-            await cache.save(fresh, for: cacheKey(place))
+            let saved = await cache.save(fresh, for: cacheKey(place))
+            if saved {
+                cacheSaveFailedCityIDs.remove(place.id)
+            } else {
+                cacheSaveFailedCityIDs.insert(place.id)
+                if userInitiated { showToast("缓存写入失败，已保留当前实况") }
+            }
             updateSummaryCache(from: fresh, for: place)
             if userInitiated {
                 VernierHaptics.shared.confirm()
@@ -273,8 +316,17 @@ final class WeatherStore {
         async let mapTask = RadarBasemapRepository.shared.basemap(lat: place.latitude, lon: place.longitude, isDark: isDark)
         async let timelineTask = radarPipeline.fetchUnifiedTimeline(city: place, timezone: forecast?.zone ?? .current)
 
-        let (img, timeline) = await (mapTask, timelineTask)
-        guard radarEpoch == epoch, city == place else { return }
+        let img = await mapTask
+        let timeline: RadarTimeline
+        do {
+            timeline = try await timelineTask
+        } catch let error as CancellationError {
+            _ = error
+            return
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, radarEpoch == epoch, city == place else { return }
 
         if let img { radarBasemap = img }
         radarTimeline = timeline
@@ -289,7 +341,7 @@ final class WeatherStore {
         let place = city
         let epoch = radarEpoch
         if let img = await RadarBasemapRepository.shared.basemap(lat: place.latitude, lon: place.longitude, isDark: isDark),
-           radarEpoch == epoch, city == place {
+           !Task.isCancelled, radarEpoch == epoch, city == place {
             radarBasemap = img
         }
     }
@@ -297,22 +349,45 @@ final class WeatherStore {
     // MARK: - City Summaries
 
     func refreshCitySummaries() async {
+        if Task.isCancelled { return }
         let targets = saved
-        await withTaskGroup(of: (String, CityWeatherSummary?).self) { group in
+        await withTaskGroup(of: (String, Result<CityWeatherSummary, Error>).self) { group in
             for place in targets {
                 group.addTask {
-                    let summary = try? await self.activeProvider.fetchQuickSummary(for: place)
-                    return (place.id, summary)
+                    do {
+                        let summary = try await self.activeProvider.fetchQuickSummary(for: place)
+                        return (place.id, .success(summary))
+                    } catch {
+                        return (place.id, .failure(error))
+                    }
                 }
             }
-            for await (id, summary) in group {
-                if let summary { citySummaries[id] = summary }
+            for await (id, result) in group {
+                if Task.isCancelled { break }
+                switch result {
+                case .success(let summary):
+                    citySummaries[id] = summary
+                    staleCityIDs.remove(id)
+                    citySummaryIssues.removeValue(forKey: id)
+                case .failure(let error):
+                    if error is CancellationError { continue }
+                    // Keep the last-known summary visible and mark it stale; a
+                    // failed city (including HTTP 500) is not silently cleared.
+                    if citySummaries[id] != nil {
+                        staleCityIDs.insert(id)
+                        citySummaryIssues[id] = "更新失败 · 正在显示缓存"
+                    } else {
+                        citySummaryIssues[id] = "暂时无法获取"
+                    }
+                }
             }
         }
     }
 
     private func updateSummaryCache(from forecast: Forecast, for place: City) {
         let today = forecast.day(for: forecast.current.time) ?? forecast.days.first
+        staleCityIDs.remove(place.id)
+        citySummaryIssues.removeValue(forKey: place.id)
         citySummaries[place.id] = CityWeatherSummary(
             tempC: forecast.current.temperature,
             highC: today?.high,
@@ -370,23 +445,57 @@ final class WeatherStore {
 }
 
 private actor ForecastCache {
-    private func file(for key: String) throws -> URL {
+    /// Collision-free filename escaping. Historical filenames stripped every
+    /// `_`, so `hong_kong` and `hongkong` collided. `-` and `_` are escaped
+    /// (`-d`, `-u`), and any other non-identifier scalar is hex-escaped.
+    private func escapedName(for key: String) -> String {
+        var name = ""
+        for scalar in key.unicodeScalars {
+            let ch = Character(scalar)
+            if scalar == "-" { name += "-d" }
+            else if scalar == "_" { name += "-u" }
+            else if scalar.value < 128 && (ch.isLetter || ch.isNumber) { name.append(ch) }
+            else { name += String(format: "-x%02x-", scalar.value) }
+        }
+        return name.isEmpty ? "cache" : name
+    }
+
+    /// Pre-escape filename used by older builds (kept only as a read fallback).
+    private func legacyName(for key: String) -> String {
+        let name = key.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        return name.isEmpty ? "cache" : name
+    }
+
+    private func file(for key: String, legacy: Bool = false) throws -> URL {
         let directory = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: true)
             .appendingPathComponent("VernierForecast", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = key.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-        return directory.appendingPathComponent(name).appendingPathExtension("json")
+        return directory.appendingPathComponent(legacy ? legacyName(for: key) : escapedName(for: key))
+            .appendingPathExtension("json")
     }
 
     func load(_ key: String) -> Forecast? {
-        guard let path = try? file(for: key), let data = try? Data(contentsOf: path) else { return nil }
-        return try? JSONDecoder().decode(Forecast.self, from: data)
+        if let path = try? file(for: key), let data = try? Data(contentsOf: path) {
+            return try? JSONDecoder().decode(Forecast.self, from: data)
+        }
+        // Legacy fallback: older builds used the stripped filename.
+        if escapedName(for: key) != legacyName(for: key),
+           let path = try? file(for: key, legacy: true), let data = try? Data(contentsOf: path) {
+            return try? JSONDecoder().decode(Forecast.self, from: data)
+        }
+        return nil
     }
 
-    func save(_ forecast: Forecast, for key: String) {
-        guard let path = try? file(for: key), let data = try? JSONEncoder().encode(forecast) else { return }
-        try? data.write(to: path, options: .atomic)
+    /// Returns whether the forecast was durably written to disk.
+    func save(_ forecast: Forecast, for key: String) -> Bool {
+        guard let path = try? file(for: key), let data = try? JSONEncoder().encode(forecast) else { return false }
+        do {
+            try data.write(to: path, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -398,6 +507,17 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var completion: ((City) -> Void)?
     @ObservationIgnored private var timeout: Task<Void, Never>?
+    /// Monotonic locate generation. A reverse-geocode result that arrives after
+    /// a newer locate/timeout has started is dropped and cannot switch cities.
+    /// The box is thread-safe because CoreLocation callbacks are not MainActor.
+    private final class GenerationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func next() -> Int { lock.lock(); defer { lock.unlock() }; value &+= 1; return value }
+        func current() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+    }
+    @ObservationIgnored private let locateGenerationBox = GenerationBox()
+    @ObservationIgnored private var activeLocateGeneration = 0
 
     override init() {
         super.init()
@@ -407,6 +527,7 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
 
     func locate(_ completion: @escaping (City) -> Void) {
         guard !busy else { return }
+        activeLocateGeneration = locateGenerationBox.next()
         self.completion = completion
         issue = nil
         busy = true
@@ -444,9 +565,12 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
         let lat = (fix.coordinate.latitude * 10000).rounded() / 10000
         let lon = (fix.coordinate.longitude * 10000).rounded() / 10000
         let acc = fix.horizontalAccuracy
+        let generation = activeLocateGeneration
+        let box = locateGenerationBox
         let action = completion
         finish()
         CLGeocoder().reverseGeocodeLocation(fix) { placemarks, _ in
+            guard box.current() == generation else { return }
             let pm = placemarks?.first
             let cityName = pm?.locality ?? pm?.administrativeArea ?? "当前位置"
             let parts = [pm?.subLocality, pm?.thoroughfare].compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != cityName }
@@ -470,6 +594,7 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
     }
 
     private func fail(_ message: String) {
+        _ = locateGenerationBox.next()
         issue = message
         finish()
     }
