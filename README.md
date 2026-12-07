@@ -8,13 +8,13 @@
 
 <a href="https://github.com/zy839971925-zyy/Vernier/releases">最新稳定版 Release</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.0">v6.2.0 发布说明</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.1">v6.2.1 发布说明</a>
 ·
 <a href="CHANGELOG.md">更新记录</a>
 
 </div>
 
-> **当前发布（v6.2.0）**：Android 6.2.0 + iOS 1.4.0。Android 为当前正式证书签名的 release APK（与 v6.1.4 同证书，可覆盖升级 v6.1.4；从 v6.0.7 老证书升级需先卸载）；iOS 为 unsigned IPA（不能直接装真机，需要用 Apple 证书重签）。历史稳定版 v6.1.1～v6.1.3 的 Release 已撤回，不提供下载；v6.0.7 是最后用旧证书签名的版本。
+> **当前发布（v6.2.1）**：Android 6.2.1 + iOS 1.4.1。Android 为当前正式证书签名的 release APK（与 v6.2.0、v6.1.4 同证书，可覆盖升级 v6.2.0 / v6.1.4；从 v6.0.7 老证书升级需先卸载）；iOS 为 unsigned IPA（不能直接装真机，需要用 Apple 证书重签）。历史稳定版 v6.1.1～v6.1.3 的 Release 已撤回，不提供下载；v6.0.7 是最后用旧证书签名的版本。
 
 ---
 
@@ -57,11 +57,11 @@ Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间
 
 ## 下载与安装
 
-**v6.2.0（当前稳定版）**
+**v6.2.1（当前稳定版）**
 
-- Android 正式签名 APK：[vernier-6.2.0-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.0/vernier-6.2.0-release.apk)（当前正式证书，与 v6.1.4 相同，可覆盖升级 v6.1.4；从 v6.0.7 老证书升级需先卸载旧版，卸载会清除本地缓存与设置）。
-- 校验文件：[SHA256SUMS](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.0/SHA256SUMS)
-- iOS IPA：[Vernier-6.2.0-unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.0/Vernier-6.2.0-unsigned.ipa)（unsigned，不能直接装真机；需用 Apple 证书重签后安装）
+- Android 正式签名 APK：[vernier-6.2.1-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.1/vernier-6.2.1-release.apk)（当前正式证书，与 v6.2.0、v6.1.4 相同，可覆盖升级 v6.2.0 / v6.1.4；从 v6.0.7 老证书升级需先卸载旧版，卸载会清除本地缓存与设置）。
+- 校验文件：[SHA256SUMS](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.1/SHA256SUMS)
+- iOS IPA：[Vernier-6.2.1-unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.2.1/Vernier-6.2.1-unsigned.ipa)（unsigned，不能直接装真机；需用 Apple 证书重签后安装）
 
 **历史签名包**：[v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装；不是当前版本）。
 
@@ -70,14 +70,14 @@ Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间
 #### 安装前核对
 
 - Android 安装包应为当前 Release 的 `vernier-*.apk`，并在对应 Release 的 `SHA256SUMS` 中有同名条目；从其他来源下载的同名包请先核哈希。
-- 若从 v6.0.7 升级到 v6.2.0，必须先卸载旧版，因为 v6.0.7 用老证书、v6.2.0 用当前正式证书；卸载会清除本地缓存、收藏和设置。
+- 若从 v6.0.7 升级到 v6.2.1，必须先卸载旧版，因为 v6.0.7 用老证书、v6.2.1 用当前正式证书；卸载会清除本地缓存、收藏和设置。
 - iOS 下载到的 `*-unsigned.ipa` 不能直接装真机，需要按 [iOS 构建与签名](ios/docs/BUILD-IPA.md) 用 Apple 证书重签；不要把 `unsigned` 当作已签名。
 
 > CI 产物（debug、unsigned release、unsigned IPA）不能直接安装——Android 表现为系统「未知错误」，这是未签名的预期行为，不是包损坏。正式分发只用签名 APK。
 
 ### 签名兼容性
 
-- v6.2.0 与 v6.1.4 使用同一当前正式证书（SHA-256 `21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83`，`apksigner` v2/v3），可从 v6.1.4 覆盖升级；从 v6.0.7 老证书升级因签名不同，**必须先卸载旧版再装**。细节见 [构建、签名与发布](docs/BUILD.md)。
+- v6.2.1 与 v6.2.0、v6.1.4 使用同一当前正式证书（SHA-256 `21:5B:CB:41:3B:50:FF:EF:BE:D5:57:3A:FD:E6:1D:12:9C:0F:7A:47:AA:7A:59:D6:CE:CE:4B:63:1E:D8:3E:83`，`apksigner` v2/v3），可从 v6.2.0 / v6.1.4 覆盖升级；从 v6.0.7 老证书升级因签名不同，**必须先卸载旧版再装**。细节见 [构建、签名与发布](docs/BUILD.md)。
 - iOS 当前没有签名依赖，GitHub 产物为 unsigned IPA；补齐 Apple secrets 后重跑 workflow 才会导出签名 IPA，见 [iOS 构建与签名](ios/docs/BUILD-IPA.md)。
 
 ---
@@ -184,6 +184,6 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v6.2.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.0)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v6.2.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.1)
 
 </div>

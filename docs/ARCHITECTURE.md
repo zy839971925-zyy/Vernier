@@ -2,7 +2,7 @@
 
 Vernier 是单仓库双原生应用：Android（Kotlin + Jetpack Compose）和 iOS（Swift + SwiftUI）各有独立运行时，不使用跨端框架，也不共享业务代码。双端共享的是仪表设计语言、点阵字体与图案资产、数据接口约定（Open-Meteo / RainViewer）以及刻度/阈值校准；UI、状态管理、存储与渲染都按各平台原生实现。
 
-当前生产版本：Android 6.2.0（versionCode 25）与 iOS 1.4.0（build 8），均在 `main`。`ios` 分支已冻结（停在 1.1.0），只作历史保留。
+当前生产版本：Android 6.2.1（versionCode 26）与 iOS 1.4.1（build 9），均在 `main`。`ios` 分支已冻结（停在 1.1.0），只作历史保留。
 
 ## 总体结构
 
