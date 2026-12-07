@@ -14,6 +14,25 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// city JSON decodable.
     let timezoneIdentifier: String? = nil
 
+    /// Explicit memberwise initializer: CI compilers require it to accept
+    /// the timezoneIdentifier argument; keeps persistence compatibility by
+    /// making the field optional with a nil default.
+    init(
+        id: String,
+        name: String,
+        detail: String,
+        latitude: Double,
+        longitude: Double,
+        timezoneIdentifier: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.detail = detail
+        self.latitude = latitude
+        self.longitude = longitude
+        self.timezoneIdentifier = timezoneIdentifier
+    }
+
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
