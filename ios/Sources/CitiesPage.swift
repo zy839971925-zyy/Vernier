@@ -101,7 +101,8 @@ struct CitiesPage: View {
             .padding(.bottom, metrics.tier == .compact ? 88 : 28)
         }
         .scrollDismissesKeyboard(.interactively)
-        .task { await store.refreshCitySummaries() }
+        .refreshable { await store.refreshCitySummaries(userInitiated: true) }
+        .task { await store.refreshCitySummaries(userInitiated: false) }
         .task(id: key) { await search(for: key) }
     }
 
@@ -144,7 +145,9 @@ struct CitiesPage: View {
                             HStack(spacing: 4) {
                                 let kind = WeatherKind(wmo: summary.weatherCode, day: summary.isDay)
                                 Text(kind.label)
-                                Text("\(temperature(summary.lowC, unit: units))/\(temperature(summary.highC, unit: units))")
+                                if summary.lowC != nil || summary.highC != nil {
+                                    Text("\(temperature(summary.lowC, unit: units))/\(temperature(summary.highC, unit: units))")
+                                }
                             }
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.primary.opacity(0.68))
@@ -219,7 +222,7 @@ struct CitiesPage: View {
         guard searching else { return }
         do {
             try await Task.sleep(for: .milliseconds(320))
-            let matches = try await store.api.search(term)
+            let matches = try await store.searchCities(term)
             guard !Task.isCancelled, term == key else { return }
             results = matches
             searching = false

@@ -211,3 +211,203 @@ struct AtmosphereClockState: Equatable, Sendable {
         AtmosphereClockState(accumulatedSeconds: 0.0, lastResumeDate: now, isPaused: false)
     }
 }
+
+/// Instantaneous lightning sample driven by `StormFlashTimeline`.
+struct StormFlashSample: Equatable, Sendable {
+    let cloudGlow: Double
+    let forkAlpha: Double
+    let forkSeed: Double
+
+    static let zero = StormFlashSample(cloudGlow: 0.0, forkAlpha: 0.0, forkSeed: 0.0)
+}
+
+/// Deterministic, non-periodic stochastic lightning generator.
+///
+/// Uses jittered storm cells (`cellPeriod = 9.15s`, `jitterRange = 4.35s`) so
+/// consecutive inter-flash intervals vary organically across `[4.8s, 13.5s]`
+/// based on flash index + city seed, avoiding a robotic fixed-period strobe.
+/// Each flash models a double/triple return-stroke Gaussian decay.
+struct StormFlashTimeline: Sendable {
+    private static let firstFlashOffset: Double = 2.4
+    private static let cellPeriod: Double = 9.15
+    private static let jitterRange: Double = 4.35 // 9.15 - 4.35 = 4.80s min, 9.15 + 4.35 = 13.50s max
+    private static let flashWindow: Double = 0.68
+
+    func sample(elapsed: Double, seed: Double) -> StormFlashSample {
+        Self.sample(elapsed: elapsed, seed: seed)
+    }
+
+    static func strikeTime(index: Int, seed: Double) -> Double {
+        let safeIndex = max(0, index)
+        let safeSeed = seed.isFinite ? (seed - floor(seed)) : 0.0
+        let h0 = deterministicHash(index: safeIndex, salt: 11.7, seed: safeSeed)
+        return firstFlashOffset + Double(safeIndex) * cellPeriod + jitterRange * h0
+    }
+
+    static func sample(elapsed: Double, seed: Double) -> StormFlashSample {
+        guard elapsed.isFinite, elapsed >= 0.0 else { return .zero }
+        let safeSeed = seed.isFinite ? (seed - floor(seed)) : 0.0
+        let shifted = elapsed - firstFlashOffset
+        guard shifted >= 0.0 else { return .zero }
+
+        let baseCell = Int(floor(shifted / cellPeriod))
+        let candidateStart = max(0, baseCell - 1)
+        let candidateEnd = baseCell + 1
+
+        var maxGlow = 0.0
+        var maxFork = 0.0
+        var activeForkSeed = 0.0
+
+        for idx in candidateStart...candidateEnd {
+            let flashStart = strikeTime(index: idx, seed: safeSeed)
+            let dt = elapsed - flashStart
+            guard dt >= 0.0 && dt <= flashWindow else { continue }
+
+            let h1 = deterministicHash(index: idx, salt: 37.3, seed: safeSeed)
+            let h2 = deterministicHash(index: idx, salt: 73.9, seed: safeSeed)
+
+            // Double / triple return-stroke Gaussian envelope
+            let t1 = 0.055
+            let t2 = 0.165 + 0.045 * h1
+            let t3 = 0.310 + 0.060 * h2
+
+            let stroke1 = 0.85 * exp(-pow((dt - t1) / 0.028, 2.0))
+            let stroke2 = (0.50 + 0.22 * h1) * exp(-pow((dt - t2) / 0.036, 2.0))
+            let stroke3 = (h2 > 0.38) ? (0.34 * h2 * exp(-pow((dt - t3) / 0.045, 2.0))) : 0.0
+            let afterglow = 0.20 * exp(-pow((dt - 0.14) / 0.13, 2.0))
+            let glow = min(0.95, stroke1 + stroke2 + stroke3 + afterglow)
+
+            // Tighter fork visibility peaking on first two return strokes
+            let fork1 = 0.56 * exp(-pow((dt - t1) / 0.022, 2.0))
+            let fork2 = 0.32 * exp(-pow((dt - t2) / 0.020, 2.0))
+            let fork = min(0.62, (fork1 + fork2) * (0.65 + 0.35 * h2))
+
+            if glow > maxGlow {
+                maxGlow = glow
+            }
+            if fork > maxFork {
+                maxFork = fork
+                activeForkSeed = Double(idx) * 1.6180339 + deterministicHash(index: idx, salt: 91.1, seed: safeSeed)
+            }
+        }
+
+        return StormFlashSample(cloudGlow: maxGlow, forkAlpha: maxFork, forkSeed: activeForkSeed)
+    }
+
+    private static func deterministicHash(index: Int, salt: Double, seed: Double) -> Double {
+        let x = sin(Double(index) * 127.1 + seed * 311.7 + salt * 74.7) * 43758.5453123
+        return x - floor(x)
+    }
+}
+
+/// Adaptive frame-rate and render-resolution tier derived from weather activity,
+/// thermal state, Low Power Mode, and explicit pause guards.
+enum AtmosphereRenderDemand: Equatable, Sendable {
+    case frozen
+    case calm
+    case activePrecipitation
+    case storm
+
+    var preferredFPS: Int {
+        switch self {
+        case .frozen: return 0
+        case .calm: return 24
+        case .activePrecipitation: return 45
+        case .storm: return 60
+        }
+    }
+
+    /// Backing-store resolution multiplier in `[0.55, 1.0]`.
+    var resolutionScale: Double {
+        switch self {
+        case .frozen: return 0.55
+        case .calm: return 0.75
+        case .activePrecipitation: return 0.90
+        case .storm: return 1.0
+        }
+    }
+
+    /// Interval for SwiftUI `TimelineView` particle updates.
+    var particleInterval: Double {
+        switch self {
+        case .frozen: return 1.0 / 24.0
+        case .calm: return 1.0 / 24.0
+        case .activePrecipitation: return 1.0 / 45.0
+        case .storm: return 1.0 / 60.0
+        }
+    }
+
+    static func resolve(
+        renderState: WeatherRenderState?,
+        isPaused: Bool,
+        isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+        thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    ) -> AtmosphereRenderDemand {
+        if isPaused || isLowPower || thermalState == .critical {
+            return .frozen
+        }
+        if thermalState == .serious {
+            return .calm
+        }
+
+        let base: AtmosphereRenderDemand
+        if let state = renderState {
+            if state.thunderstormIntensity > 0.01 {
+                base = .storm
+            } else if state.precipitationKind != .none || state.dustIntensity > 0.1 {
+                base = .activePrecipitation
+            } else {
+                base = .calm
+            }
+        } else {
+            base = .calm
+        }
+
+        if thermalState == .fair && base == .storm {
+            return .activePrecipitation
+        }
+        return base
+    }
+}
+
+/// Shared main-actor clock controller keeping the Metal sky shader and the
+/// SwiftUI `WeatherAtmosphere` particle canvas in lockstep phase.
+@MainActor
+final class AtmosphereClockController {
+    static let shared = AtmosphereClockController()
+
+    private(set) var clock: AtmosphereClockState
+    private(set) var lastSampledElapsed: Double
+
+    init(clock: AtmosphereClockState = .running()) {
+        self.clock = clock
+        self.lastSampledElapsed = clock.elapsed(at: .now)
+    }
+
+    var isPaused: Bool { clock.isPaused }
+
+    func setPaused(_ paused: Bool, at now: Date = .now) {
+        clock.setPaused(paused, at: now)
+        lastSampledElapsed = clock.elapsed(at: now)
+    }
+
+    func elapsed(at date: Date = .now) -> Double {
+        let value = clock.elapsed(at: date)
+        lastSampledElapsed = value
+        return value
+    }
+
+    func stormFlash(at date: Date = .now, seed: Double, intensity: Double) -> StormFlashSample {
+        guard !clock.isPaused, intensity.isFinite, intensity > 0.01 else {
+            return .zero
+        }
+        let t = elapsed(at: date)
+        let sample = StormFlashTimeline.sample(elapsed: t, seed: seed)
+        let scale = min(1.0, max(0.0, intensity))
+        return StormFlashSample(
+            cloudGlow: sample.cloudGlow * scale,
+            forkAlpha: sample.forkAlpha * scale,
+            forkSeed: sample.forkSeed
+        )
+    }
+}

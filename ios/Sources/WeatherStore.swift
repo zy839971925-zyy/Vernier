@@ -3,6 +3,203 @@ import CoreLocation
 import Foundation
 import Observation
 import UIKit
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+@MainActor
+@Observable
+final class VernierSharedSettings {
+    static let shared = VernierSharedSettings()
+
+    var dataSourceMode: WeatherDataSourceMode {
+        didSet {
+            guard dataSourceMode != oldValue else { return }
+            defaults.set(dataSourceMode.rawValue, forKey: Keys.dataSourceMode)
+            settingsRevision &+= 1
+        }
+    }
+
+    var qweatherAuthMode: QWeatherAuthMode {
+        didSet {
+            guard qweatherAuthMode != oldValue else { return }
+            defaults.set(qweatherAuthMode.rawValue, forKey: Keys.qweatherAuthMode)
+            settingsRevision &+= 1
+        }
+    }
+
+    var qweatherHost: String {
+        didSet {
+            guard qweatherHost != oldValue else { return }
+            defaults.set(qweatherHost, forKey: Keys.qweatherHost)
+            settingsRevision &+= 1
+        }
+    }
+
+    var qweatherLanguage: String {
+        didSet {
+            guard qweatherLanguage != oldValue else { return }
+            defaults.set(qweatherLanguage, forKey: Keys.qweatherLanguage)
+            settingsRevision &+= 1
+        }
+    }
+
+    var refreshPolicy: WeatherRefreshPolicy {
+        didSet {
+            guard refreshPolicy != oldValue else { return }
+            defaults.set(refreshPolicy.rawValue, forKey: Keys.refreshPolicy)
+            settingsRevision &+= 1
+        }
+    }
+
+    private(set) var hasApiKey: Bool
+    private(set) var hasJwtCredentials: Bool
+    private(set) var settingsRevision: Int = 0
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let keychain: VernierKeychainStore
+
+    private enum Keys {
+        static let dataSourceMode = "vernier.provider.mode"
+        static let qweatherAuthMode = "vernier.qweather.authMode"
+        static let qweatherHost = "vernier.qweather.host"
+        static let qweatherLanguage = "vernier.qweather.language"
+        static let refreshPolicy = "vernier.provider.refreshPolicy"
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        keychain: VernierKeychainStore = VernierKeychainStore()
+    ) {
+        self.defaults = defaults
+        self.keychain = keychain
+        self.dataSourceMode = defaults.string(forKey: Keys.dataSourceMode)
+            .flatMap(WeatherDataSourceMode.init(rawValue:)) ?? .openMeteoOnly
+        self.qweatherAuthMode = defaults.string(forKey: Keys.qweatherAuthMode)
+            .flatMap(QWeatherAuthMode.init(rawValue:)) ?? .apiKey
+        self.qweatherHost = defaults.string(forKey: Keys.qweatherHost) ?? ""
+        self.qweatherLanguage = defaults.string(forKey: Keys.qweatherLanguage) ?? "zh"
+        self.refreshPolicy = defaults.string(forKey: Keys.refreshPolicy)
+            .flatMap(WeatherRefreshPolicy.init(rawValue:)) ?? .minutes15
+        self.hasApiKey = keychain.hasApiKey()
+        self.hasJwtCredentials = keychain.hasJwtCredentials()
+    }
+
+    var isQWeatherConfigured: Bool {
+        guard case .success = QWeatherHostValidator.validateAndNormalize(qweatherHost) else {
+            return false
+        }
+        switch qweatherAuthMode {
+        case .apiKey:
+            return hasApiKey
+        case .jwtEd25519:
+            return hasJwtCredentials
+        }
+    }
+
+    func refreshKeychainStatus() {
+        hasApiKey = keychain.hasApiKey()
+        hasJwtCredentials = keychain.hasJwtCredentials()
+    }
+
+    @discardableResult
+    func saveQWeatherHost(_ raw: String) -> Result<String, QWeatherHostValidationError> {
+        let result = QWeatherHostValidator.validateAndNormalize(raw)
+        if case .success(let normalized) = result {
+            qweatherHost = normalized
+        }
+        return result
+    }
+
+    func saveQWeatherApiKey(_ rawKey: String) throws {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            keychain.delete(.apiKey)
+        } else {
+            try keychain.save(trimmed, for: .apiKey)
+        }
+        hasApiKey = keychain.hasApiKey()
+        settingsRevision &+= 1
+    }
+
+    func saveQWeatherJwtCredentials(
+        keyId: String,
+        projectId: String,
+        privateKeyPem: String
+    ) throws {
+        // Validate PEM / key format and OID before persisting to Keychain.
+        let signer = try QWeatherJWTSigner(
+            keyId: keyId,
+            projectId: projectId,
+            privateKeyPem: privateKeyPem
+        )
+        try keychain.save(signer.keyId, for: .jwtKeyId)
+        try keychain.save(signer.projectId, for: .jwtProjectId)
+        try keychain.save(privateKeyPem.trimmingCharacters(in: .whitespacesAndNewlines), for: .jwtPrivateKeyPem)
+        hasJwtCredentials = keychain.hasJwtCredentials()
+        settingsRevision &+= 1
+    }
+
+    func clearQWeatherCredentials() {
+        keychain.clearAll()
+        hasApiKey = false
+        hasJwtCredentials = false
+        qweatherHost = ""
+        dataSourceMode = .openMeteoOnly
+        settingsRevision &+= 1
+    }
+
+    func makeQWeatherProvider() -> QWeatherProvider {
+        let config = QWeatherConfiguration(
+            apiHost: qweatherHost,
+            language: qweatherLanguage,
+            useLocalTime: false
+        )
+        let authProvider: (any QWeatherAuthProvider)?
+        switch qweatherAuthMode {
+        case .apiKey:
+            authProvider = keychain.hasApiKey()
+                ? QWeatherAPIKeyAuthProvider(keychain: keychain)
+                : nil
+        case .jwtEd25519:
+            authProvider = keychain.hasJwtCredentials()
+                ? QWeatherJWTAuthProvider(keychain: keychain)
+                : nil
+        }
+        return QWeatherProvider(
+            configuration: config.isValid ? config : nil,
+            authProvider: authProvider
+        )
+    }
+
+    func makeProvider() -> CompositeWeatherProvider {
+        CompositeWeatherProvider(
+            mode: dataSourceMode,
+            openMeteo: OpenMeteoWeatherProvider(),
+            qweather: makeQWeatherProvider(),
+            coordinator: .shared
+        )
+    }
+}
+
+struct VernierWidgetSnapshot: Codable, Equatable, Sendable {
+    let cityId: String
+    let cityName: String
+    let timezone: String
+    let updatedAt: Date
+    let temperatureC: Double?
+    let feelsLikeC: Double?
+    let highC: Double?
+    let lowC: Double?
+    let weatherCode: Int?
+    let isDay: Bool
+    let conditionLabel: String
+    let aqi: Int?
+    let aqiCategory: String?
+    let providerName: String
+    let minutelySummary: String?
+    let alertHeadline: String?
+}
 
 @MainActor
 @Observable
@@ -17,6 +214,7 @@ final class WeatherStore {
     private(set) var toastActionTitle: String?
     private(set) var provenance: WeatherDataProvenance?
     private(set) var activeAlerts: [WeatherAlertItem] = []
+    private(set) var fallbackNotice: String?
 
     var selectedTime: Date?
     var previewIndex: Double?
@@ -44,7 +242,34 @@ final class WeatherStore {
     let api = WeatherAPI()
     let location = LocationLookup()
     private(set) var activeProvider: any WeatherProvider
+    let settings: VernierSharedSettings
 
+    var dataSourceMode: WeatherDataSourceMode {
+        if usesSharedSettings {
+            return settings.dataSourceMode
+        }
+        return activeProvider.id == .qweather ? .qweatherPrimary : .openMeteoOnly
+    }
+
+    var refreshPolicy: WeatherRefreshPolicy {
+        settings.refreshPolicy
+    }
+
+    var minutelySummary: String? {
+        forecast?.minutelySummary
+    }
+
+    var minutelyPrecipitation: [MinutelyPrecipitationPoint] {
+        forecast?.minutely ?? []
+    }
+
+    var lifestyleIndices: [LifestyleIndexItem] {
+        forecast?.lifestyleIndices ?? []
+    }
+
+    @ObservationIgnored private let usesSharedSettings: Bool
+    @ObservationIgnored private var observedSettingsRevision: Int
+    @ObservationIgnored private let coordinator = WeatherRequestCoordinator.shared
     @ObservationIgnored private let radarPipeline = RadarPipeline()
     @ObservationIgnored private var pendingToastAction: (() -> Void)?
     @ObservationIgnored private var loadID = UUID()
@@ -55,10 +280,21 @@ final class WeatherStore {
     @ObservationIgnored private var manualRefreshTask: Task<Void, Error>?
     @ObservationIgnored private var manualRefreshToken: UUID?
     @ObservationIgnored private let defaults = UserDefaults.standard
-    @ObservationIgnored private let cache = ForecastCache()
+    @ObservationIgnored private let cache = ForecastCache.shared
 
-    init(provider: any WeatherProvider = OpenMeteoWeatherProvider()) {
-        self.activeProvider = provider
+    init(
+        provider: (any WeatherProvider)? = nil,
+        settings: VernierSharedSettings = .shared
+    ) {
+        self.settings = settings
+        self.observedSettingsRevision = settings.settingsRevision
+        if let provider {
+            self.activeProvider = provider
+            self.usesSharedSettings = false
+        } else {
+            self.activeProvider = settings.makeProvider()
+            self.usesSharedSettings = true
+        }
         let stored = UserDefaults.standard
         let decoded = stored.data(forKey: "vernier.cities").flatMap { try? JSONDecoder().decode([City].self, from: $0) }
         let cities = decoded.flatMap { $0.isEmpty ? nil : $0 } ?? [.shanghai]
@@ -105,6 +341,7 @@ final class WeatherStore {
             forecast = nil
             provenance = nil
             activeAlerts = []
+            fallbackNotice = nil
             lastUpdatedAt = nil
             issue = nil
             radarTimeline = nil
@@ -140,6 +377,68 @@ final class WeatherStore {
         action?()
     }
 
+    // MARK: - Provider Reconfiguration & Diagnostics
+
+    func testQWeatherConnection() async -> ProviderConnectionTestResult {
+        let qw = settings.makeQWeatherProvider()
+        let result = await qw.testConnection(for: city)
+        if result.ok {
+            await coordinator.resetCircuitBreaker(for: .qweather)
+        }
+        return result
+    }
+
+    func reconfigureProvider() async {
+        manualRefreshTask?.cancel()
+        loadID = UUID()
+        if usesSharedSettings {
+            activeProvider = settings.makeProvider()
+            observedSettingsRevision = settings.settingsRevision
+        }
+        await coordinator.resetCircuitBreaker(for: .qweather)
+
+        selectedTime = nil
+        previewIndex = nil
+        skyFrames = []
+        currentSky = nil
+        forecast = nil
+        provenance = nil
+        activeAlerts = []
+        fallbackNotice = nil
+        lastUpdatedAt = nil
+        issue = nil
+        citySummaries.removeAll()
+        staleCityIDs.removeAll()
+        citySummaryIssues.removeAll()
+
+        await reload(userInitiated: true)
+    }
+
+    func searchCities(_ query: String) async throws -> [City] {
+        syncSharedProviderIfNeeded()
+        do {
+            return try await activeProvider.searchCities(query)
+        } catch WeatherProviderError.unsupportedCapability {
+            return try await api.search(query)
+        }
+    }
+
+    private func syncSharedProviderIfNeeded() {
+        guard usesSharedSettings, settings.settingsRevision != observedSettingsRevision else {
+            return
+        }
+        observedSettingsRevision = settings.settingsRevision
+        activeProvider = settings.makeProvider()
+        forecast = nil
+        provenance = nil
+        activeAlerts = []
+        fallbackNotice = nil
+        lastUpdatedAt = nil
+        citySummaries.removeAll()
+        staleCityIDs.removeAll()
+        citySummaryIssues.removeAll()
+    }
+
     // MARK: - ScenePhase Lifecycle Auto-Refresh
 
     func handleSceneDidEnterBackground() {
@@ -147,6 +446,7 @@ final class WeatherStore {
     }
 
     func handleSceneDidBecomeActive(isDark: Bool) async {
+        syncSharedProviderIfNeeded()
         let now = Date()
 
         // If backgrounded >= 30 min, reset timeline back to "此刻"
@@ -160,20 +460,26 @@ final class WeatherStore {
             return
         }
 
-        let staleByTTL: Bool = {
-            guard let last = lastUpdatedAt else { return true }
-            return now.timeIntervalSince(last) >= 15 * 60
+        let crossedDayBoundary: Bool = {
+            guard let currentForecast = forecast else { return false }
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = currentForecast.zone
+            return !cal.isDate(currentForecast.fetched, inSameDayAs: now)
         }()
 
-        let crossedHourBoundary: Bool = {
-            guard let last = lastUpdatedAt else { return true }
-            let cal = Calendar.current
-            return cal.component(.hour, from: last) != cal.component(.hour, from: now)
-                || !cal.isDate(last, inSameDayAs: now)
-        }()
+        let needsRefresh: Bool
+        if let currentForecast = forecast {
+            needsRefresh = !WeatherRequestCoordinator.isCacheValid(
+                currentForecast,
+                policy: refreshPolicy,
+                now: now
+            )
+        } else {
+            needsRefresh = true
+        }
 
-        if staleByTTL || crossedHourBoundary {
-            if crossedHourBoundary {
+        if needsRefresh {
+            if crossedDayBoundary {
                 selectedTime = nil
                 previewIndex = nil
             }
@@ -233,6 +539,7 @@ final class WeatherStore {
     }
 
     func reload(userInitiated: Bool = false) async {
+        syncSharedProviderIfNeeded()
         let place = city
         let token = UUID()
         loadID = token
@@ -243,9 +550,9 @@ final class WeatherStore {
         if forecast == nil {
             let key = cacheKey(place)
             var cached = await cache.load(key)
-            // Legacy entries predate provider namespaces and contain Open-Meteo only.
-            if cached == nil && activeProvider.id == .openMeteo {
-                cached = await cache.load(legacyCacheKey(place))
+            // Legacy entries predate mode/provider namespaces and contain Open-Meteo only.
+            if cached == nil && activeProvider.id == .openMeteo && dataSourceMode == .openMeteoOnly {
+                cached = await cache.load(providerOnlyCacheKey(place)) ?? await cache.load(legacyCacheKey(place))
                 if let migrated = cached {
                     let saved = await cache.save(migrated, for: key)
                     if saved { cacheSaveFailedCityIDs.remove(place.id) }
@@ -253,7 +560,7 @@ final class WeatherStore {
                 }
             }
             if let cached, !Task.isCancelled, loadID == token, city == place {
-                if activeProvider.id == .openMeteo {
+                if activeProvider.id == .openMeteo && dataSourceMode == .openMeteoOnly {
                     provenance = .openMeteo(fetchedAt: cached.fetched)
                 }
                 apply(cached, for: place)
@@ -262,11 +569,17 @@ final class WeatherStore {
         guard !Task.isCancelled, loadID == token, city == place else { return }
 
         do {
-            let bundle = try await activeProvider.fetchForecast(for: place)
+            let revision = "\(dataSourceMode.rawValue)|\(usesSharedSettings ? settings.settingsRevision : 0)"
+            let bundle = try await coordinator.fetchForecast(
+                using: activeProvider,
+                for: place,
+                revision: revision
+            )
             let fresh = bundle.forecast
             guard !Task.isCancelled, loadID == token, city == place else { return }
             provenance = bundle.provenance
             activeAlerts = bundle.alerts
+            fallbackNotice = bundle.provenance.fieldProvenance?.fallbackReason
             apply(fresh, for: place)
             lastUpdatedAt = fresh.fetched
             let saved = await cache.save(fresh, for: cacheKey(place))
@@ -277,9 +590,13 @@ final class WeatherStore {
                 if userInitiated { showToast("缓存写入失败，已保留当前实况") }
             }
             updateSummaryCache(from: fresh, for: place)
+            await writeWidgetSnapshot(from: bundle, for: place)
             if userInitiated {
                 VernierHaptics.shared.confirm()
             }
+        } catch let error as CancellationError {
+            _ = error
+            return
         } catch {
             guard !Task.isCancelled, loadID == token, city == place else { return }
             if forecast == nil {
@@ -348,14 +665,20 @@ final class WeatherStore {
 
     // MARK: - City Summaries
 
-    func refreshCitySummaries() async {
+    func refreshCitySummaries(userInitiated: Bool = false) async {
         if Task.isCancelled { return }
+        syncSharedProviderIfNeeded()
+        // Protect paid QWeather quota: never auto-refresh all saved cities in background when QWeather is primary.
+        if !userInitiated && dataSourceMode == .qweatherPrimary {
+            return
+        }
         let targets = saved
+        let provider = activeProvider
         await withTaskGroup(of: (String, Result<CityWeatherSummary, Error>).self) { group in
             for place in targets {
                 group.addTask {
                     do {
-                        let summary = try await self.activeProvider.fetchQuickSummary(for: place)
+                        let summary = try await provider.fetchQuickSummary(for: place)
                         return (place.id, .success(summary))
                     } catch {
                         return (place.id, .failure(error))
@@ -397,6 +720,35 @@ final class WeatherStore {
         )
     }
 
+    private func writeWidgetSnapshot(from bundle: WeatherProviderBundle, for place: City) async {
+        let forecast = bundle.forecast
+        let today = forecast.day(for: forecast.current.time) ?? forecast.days.first
+        let snapshot = VernierWidgetSnapshot(
+            cityId: place.id,
+            cityName: place.name,
+            timezone: forecast.timezone,
+            updatedAt: forecast.fetched,
+            temperatureC: forecast.current.temperature,
+            feelsLikeC: forecast.current.feelsLike,
+            highC: today?.high,
+            lowC: today?.low,
+            weatherCode: forecast.current.code,
+            isDay: forecast.current.day,
+            conditionLabel: forecast.current.weather.label,
+            aqi: forecast.aqi,
+            aqiCategory: forecast.aqiCategory ?? forecast.aqiLevelLabel(),
+            providerName: bundle.provenance.displayName,
+            minutelySummary: forecast.minutelySummary,
+            alertHeadline: bundle.alerts.first?.headline
+        )
+        let unitPref = defaults.string(forKey: "vernier.units") ?? "c"
+        UserDefaults(suiteName: "group.com.vernierweather.app")?.set(unitPref, forKey: "vernier.units")
+        await cache.saveWidgetSnapshot(snapshot)
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
+    }
+
     private func apply(_ forecast: Forecast, for city: City) {
         previewIndex = nil
         if let selectedTime, !forecast.hours.contains(where: { $0.time == selectedTime }) {
@@ -427,8 +779,12 @@ final class WeatherStore {
         }
     }
 
-    /// Provider-isolated cache key so Open-Meteo and QWeather entries can never collide.
+    /// Provider-and-mode-isolated cache key so Open-Meteo, QWeather, and Hybrid entries never collide.
     private func cacheKey(_ place: City) -> String {
+        "\(activeProvider.id.rawValue)-\(dataSourceMode.rawValue)-\(legacyCacheKey(place))"
+    }
+
+    private func providerOnlyCacheKey(_ place: City) -> String {
         "\(activeProvider.id.rawValue)-\(legacyCacheKey(place))"
     }
 
@@ -445,6 +801,8 @@ final class WeatherStore {
 }
 
 private actor ForecastCache {
+    static let shared = ForecastCache()
+
     /// Collision-free filename escaping. Historical filenames stripped every
     /// `_`, so `hong_kong` and `hongkong` collided. `-` and `_` are escaped
     /// (`-d`, `-u`), and any other non-identifier scalar is hex-escaped.
@@ -495,6 +853,37 @@ private actor ForecastCache {
             return true
         } catch {
             return false
+        }
+    }
+
+    func saveWidgetSnapshot(_ snapshot: VernierWidgetSnapshot) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshot) else { return }
+
+        var destinations: [URL] = []
+        if let appGroupRoot = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.com.vernierweather.app"
+        ) {
+            destinations.append(appGroupRoot.appendingPathComponent("VernierWidget", isDirectory: true))
+        }
+        if let cachesRoot = try? FileManager.default.url(
+            for: .cachesDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) {
+            destinations.append(cachesRoot.appendingPathComponent("VernierWidget", isDirectory: true))
+        }
+
+        for directory in destinations {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let path = directory.appendingPathComponent("snapshot.json")
+                try data.write(to: path, options: .atomic)
+            } catch {
+                // Best-effort snapshot write; never blocks forecast presentation.
+            }
         }
     }
 }
@@ -606,4 +995,3 @@ final class LocationLookup: NSObject, CLLocationManagerDelegate {
         completion = nil
     }
 }
-

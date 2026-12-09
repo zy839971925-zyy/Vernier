@@ -78,6 +78,15 @@ struct City: Codable, Identifiable, Equatable, Hashable, Sendable {
     )
 }
 
+struct LifestyleIndexItem: Codable, Identifiable, Equatable, Sendable {
+    var id: String { type }
+    let type: String
+    let name: String
+    let level: String
+    let category: String
+    let text: String
+}
+
 struct Reading: Codable, Identifiable, Equatable, Sendable {
     let time: Date
     let temperature: Double?
@@ -97,6 +106,8 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
     let cloudCover: Int?
     let snowfall: Double?
     let shortwave: Double?
+    let precipType: String?
+    let solarRadiation: Double?
 
     var id: Date { time }
     var weather: WeatherKind { WeatherKind(wmo: code, day: day) }
@@ -119,7 +130,9 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
         windGusts: Double? = nil,
         cloudCover: Int? = nil,
         snowfall: Double? = nil,
-        shortwave: Double? = nil
+        shortwave: Double? = nil,
+        precipType: String? = nil,
+        solarRadiation: Double? = nil
     ) {
         self.time = time
         self.temperature = temperature
@@ -138,7 +151,59 @@ struct Reading: Codable, Identifiable, Equatable, Sendable {
         self.windGusts = windGusts
         self.cloudCover = cloudCover
         self.snowfall = snowfall
-        self.shortwave = shortwave
+        let syncedSolar = solarRadiation ?? shortwave
+        self.shortwave = shortwave ?? syncedSolar
+        self.precipType = precipType
+        self.solarRadiation = syncedSolar
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case time
+        case temperature
+        case feelsLike
+        case humidity
+        case wind
+        case code
+        case day
+        case rainChance
+        case rain
+        case uv
+        case windDirection
+        case pressure
+        case visibility
+        case dewPoint
+        case windGusts
+        case cloudCover
+        case snowfall
+        case shortwave
+        case precipType
+        case solarRadiation
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        time = try container.decode(Date.self, forKey: .time)
+        temperature = try container.decodeIfPresent(Double.self, forKey: .temperature)
+        feelsLike = try container.decodeIfPresent(Double.self, forKey: .feelsLike)
+        humidity = try container.decodeIfPresent(Int.self, forKey: .humidity)
+        wind = try container.decodeIfPresent(Double.self, forKey: .wind)
+        code = try container.decodeIfPresent(Int.self, forKey: .code)
+        day = try container.decode(Bool.self, forKey: .day)
+        rainChance = try container.decodeIfPresent(Int.self, forKey: .rainChance)
+        rain = try container.decodeIfPresent(Double.self, forKey: .rain)
+        uv = try container.decodeIfPresent(Double.self, forKey: .uv)
+        windDirection = try container.decodeIfPresent(Double.self, forKey: .windDirection)
+        pressure = try container.decodeIfPresent(Double.self, forKey: .pressure)
+        visibility = try container.decodeIfPresent(Double.self, forKey: .visibility)
+        dewPoint = try container.decodeIfPresent(Double.self, forKey: .dewPoint)
+        windGusts = try container.decodeIfPresent(Double.self, forKey: .windGusts)
+        cloudCover = try container.decodeIfPresent(Int.self, forKey: .cloudCover)
+        snowfall = try container.decodeIfPresent(Double.self, forKey: .snowfall)
+        let decodedShortwave = try container.decodeIfPresent(Double.self, forKey: .shortwave)
+        let decodedSolar = try container.decodeIfPresent(Double.self, forKey: .solarRadiation)
+        shortwave = decodedShortwave ?? decodedSolar
+        solarRadiation = decodedSolar ?? decodedShortwave
+        precipType = try container.decodeIfPresent(String.self, forKey: .precipType)
     }
 }
 
@@ -156,6 +221,9 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
     let snowfallSum: Double?
     let precipitationHours: Double?
     let windGustsMax: Double?
+    let moonPhaseName: String?
+    let moonrise: Date?
+    let moonset: Date?
 
     var id: Date { time }
 
@@ -172,7 +240,10 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
         windMax: Double? = nil,
         snowfallSum: Double? = nil,
         precipitationHours: Double? = nil,
-        windGustsMax: Double? = nil
+        windGustsMax: Double? = nil,
+        moonPhaseName: String? = nil,
+        moonrise: Date? = nil,
+        moonset: Date? = nil
     ) {
         self.time = time
         self.sunrise = sunrise
@@ -187,6 +258,48 @@ struct DayForecast: Codable, Identifiable, Equatable, Sendable {
         self.snowfallSum = snowfallSum
         self.precipitationHours = precipitationHours
         self.windGustsMax = windGustsMax
+        self.moonPhaseName = moonPhaseName
+        self.moonrise = moonrise
+        self.moonset = moonset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case time
+        case sunrise
+        case sunset
+        case high
+        case low
+        case code
+        case rainChanceMax
+        case rainSum
+        case uvMax
+        case windMax
+        case snowfallSum
+        case precipitationHours
+        case windGustsMax
+        case moonPhaseName
+        case moonrise
+        case moonset
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        time = try container.decode(Date.self, forKey: .time)
+        sunrise = try container.decodeIfPresent(Date.self, forKey: .sunrise)
+        sunset = try container.decodeIfPresent(Date.self, forKey: .sunset)
+        high = try container.decodeIfPresent(Double.self, forKey: .high)
+        low = try container.decodeIfPresent(Double.self, forKey: .low)
+        code = try container.decodeIfPresent(Int.self, forKey: .code)
+        rainChanceMax = try container.decodeIfPresent(Int.self, forKey: .rainChanceMax)
+        rainSum = try container.decodeIfPresent(Double.self, forKey: .rainSum)
+        uvMax = try container.decodeIfPresent(Double.self, forKey: .uvMax)
+        windMax = try container.decodeIfPresent(Double.self, forKey: .windMax)
+        snowfallSum = try container.decodeIfPresent(Double.self, forKey: .snowfallSum)
+        precipitationHours = try container.decodeIfPresent(Double.self, forKey: .precipitationHours)
+        windGustsMax = try container.decodeIfPresent(Double.self, forKey: .windGustsMax)
+        moonPhaseName = try container.decodeIfPresent(String.self, forKey: .moonPhaseName)
+        moonrise = try container.decodeIfPresent(Date.self, forKey: .moonrise)
+        moonset = try container.decodeIfPresent(Date.self, forKey: .moonset)
     }
 }
 
@@ -204,6 +317,18 @@ struct Forecast: Codable, Equatable, Sendable {
     let no2: Double?
     let so2: Double?
     let o3: Double?
+    let aqiStandard: String?
+    let aqiCategory: String?
+    let primaryPollutant: String?
+    let aqiObservedAt: Date?
+    let minutelySummary: String?
+    let minutely: [MinutelyPrecipitationPoint]
+    let lifestyleIndices: [LifestyleIndexItem]
+
+    var dataRevision: String {
+        let aqiPart = aqi.map(String.init) ?? "nil"
+        return "\(Int64(fetched.timeIntervalSince1970))|\(timezone)|\(Int64(current.time.timeIntervalSince1970))|\(hours.count)|\(aqiPart)"
+    }
 
     init(
         fetched: Date,
@@ -218,7 +343,14 @@ struct Forecast: Codable, Equatable, Sendable {
         co: Double? = nil,
         no2: Double? = nil,
         so2: Double? = nil,
-        o3: Double? = nil
+        o3: Double? = nil,
+        aqiStandard: String? = nil,
+        aqiCategory: String? = nil,
+        primaryPollutant: String? = nil,
+        aqiObservedAt: Date? = nil,
+        minutelySummary: String? = nil,
+        minutely: [MinutelyPrecipitationPoint] = [],
+        lifestyleIndices: [LifestyleIndexItem] = []
     ) {
         self.fetched = fetched
         self.timezone = timezone
@@ -233,6 +365,60 @@ struct Forecast: Codable, Equatable, Sendable {
         self.no2 = no2
         self.so2 = so2
         self.o3 = o3
+        self.aqiStandard = aqiStandard
+        self.aqiCategory = aqiCategory
+        self.primaryPollutant = primaryPollutant
+        self.aqiObservedAt = aqiObservedAt
+        self.minutelySummary = minutelySummary
+        self.minutely = minutely
+        self.lifestyleIndices = lifestyleIndices
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fetched
+        case timezone
+        case current
+        case hours
+        case days
+        case aqi
+        case pm25
+        case pm10
+        case europeanAqi
+        case co
+        case no2
+        case so2
+        case o3
+        case aqiStandard
+        case aqiCategory
+        case primaryPollutant
+        case aqiObservedAt
+        case minutelySummary
+        case minutely
+        case lifestyleIndices
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fetched = try container.decode(Date.self, forKey: .fetched)
+        timezone = try container.decode(String.self, forKey: .timezone)
+        current = try container.decode(Reading.self, forKey: .current)
+        hours = try container.decode([Reading].self, forKey: .hours)
+        days = try container.decode([DayForecast].self, forKey: .days)
+        aqi = try container.decodeIfPresent(Int.self, forKey: .aqi)
+        pm25 = try container.decodeIfPresent(Double.self, forKey: .pm25)
+        pm10 = try container.decodeIfPresent(Double.self, forKey: .pm10)
+        europeanAqi = try container.decodeIfPresent(Int.self, forKey: .europeanAqi)
+        co = try container.decodeIfPresent(Double.self, forKey: .co)
+        no2 = try container.decodeIfPresent(Double.self, forKey: .no2)
+        so2 = try container.decodeIfPresent(Double.self, forKey: .so2)
+        o3 = try container.decodeIfPresent(Double.self, forKey: .o3)
+        aqiStandard = try container.decodeIfPresent(String.self, forKey: .aqiStandard)
+        aqiCategory = try container.decodeIfPresent(String.self, forKey: .aqiCategory)
+        primaryPollutant = try container.decodeIfPresent(String.self, forKey: .primaryPollutant)
+        aqiObservedAt = try container.decodeIfPresent(Date.self, forKey: .aqiObservedAt)
+        minutelySummary = try container.decodeIfPresent(String.self, forKey: .minutelySummary)
+        minutely = try container.decodeIfPresent([MinutelyPrecipitationPoint].self, forKey: .minutely) ?? []
+        lifestyleIndices = try container.decodeIfPresent([LifestyleIndexItem].self, forKey: .lifestyleIndices) ?? []
     }
 
     /// Last-resort zone when the stored identifier is somehow invalid.
@@ -517,7 +703,8 @@ struct WeatherAPI: Sendable {
             co: airReply?.current.co,
             no2: airReply?.current.no2,
             so2: airReply?.current.so2,
-            o3: airReply?.current.o3
+            o3: airReply?.current.o3,
+            aqiStandard: airReply?.current.us_aqi != nil ? "US AQI" : nil
         )
     }
 

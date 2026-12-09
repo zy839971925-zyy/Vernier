@@ -2,7 +2,7 @@
 
 Vernier 是单仓库双原生应用：Android（Kotlin + Jetpack Compose）和 iOS（Swift + SwiftUI）各有独立运行时，不使用跨端框架，也不共享业务代码。双端共享的是仪表设计语言、点阵字体与图案资产、数据接口约定（Open-Meteo / RainViewer）以及刻度/阈值校准；UI、状态管理、存储与渲染都按各平台原生实现。
 
-当前生产版本：Android 6.2.1（versionCode 26）与 iOS 1.4.1（build 9），均在 `main`。`ios` 分支已冻结（停在 1.1.0），只作历史保留。
+当前生产基线为 Vernier 7.0：Android `7.0.0-Vernier`（`versionCode 27`）与 iOS `7.0.0`（`CURRENT_PROJECT_VERSION 10`），均在 `main`。`ios` 分支已冻结（停在 1.1.0），只作历史保留。
 
 ## 总体结构
 
@@ -11,35 +11,37 @@ flowchart LR
     subgraph AND [Android / app/]
         A1[Kotlin + Compose + Material 3] --> A2[WeatherViewModel / StateFlow]
         A2 --> A3[WeatherRepository]
-        A3 --> A4[OkHttp: Open-Meteo / RainViewer]
-        A3 --> A5[WeatherCacheStore 缓存]
+        A3 --> A4[OkHttp: Open-Meteo / 和风天气 / RainViewer]
+        A3 --> A5[WeatherCacheStore 隔离命名空间]
+        A8[SecureCredentialStore Keystore / Ed25519] --> A4
         A6[NativeLocationProvider] --> A3
     end
     subgraph IOS [iOS / ios/]
-        I1[SwiftUI + Observation] --> I2[WeatherStore]
+        I1[SwiftUI + Observation] --> I2[WeatherStore / SceneHost]
         I2 --> I3[URLSession async/await]
-        I3 --> I4[Open-Meteo / RainViewer]
+        I3 --> I4[Open-Meteo / 和风天气 / RainViewer]
+        I6[VernierKeychainStore Keychain / Ed25519] --> I4
         I5[CoreLocation + CLGeocoder] --> I2
     end
-    A4 <--->|字段与时区约定| I4
+    A4 <--->|多数据源统一语义| I4
     A3 -.->|未来降水网格| I3
-    A1 -->|点阵引擎| A7[VernierMatrix 资源]
-    I1 -->|VMA 光强帧| A7
+    A1 -->|AGSL 2.0 / HDR| A7[VernierMatrix 资源]
+    I1 -->|Metal EDR / FP16| A7
 ```
 
 ### 双端运行时对照
 
 | 方面 | Android | iOS |
 | --- | --- | --- |
-| 语言与 UI | Kotlin 2.1.0，Jetpack Compose + Material 3，单 Activity | Swift，SwiftUI，Observation |
-| 状态 | `WeatherViewModel` 持有 `StateFlow<KonghouUiState>`，UI 订阅 | `@Observable WeatherStore` / `VernierApp`，SwiftUI 直接绑定 |
-| 异步 | Coroutines（`Dispatchers.IO`），`viewModelScope` | Swift Concurrency（`async/await`，`Task`，取消与 15 秒定位超时） |
-| 网络 | OkHttp 4.12.0 + kotlinx.serialization | `URLSession`（async/await） |
-| 存储 | DataStore 偏好 + 应用目录天气缓存（`WeatherCacheStore`） | 内存缓存 + 系统缓存，`URLCache` 底图/瓦片 |
+| 语言与 UI | Kotlin 2.1.0，Jetpack Compose + Material 3，单 Activity | Swift，SwiftUI，Observation，多窗口独立 `VernierSceneHost` |
+| 状态 | `WeatherViewModel` 持有 `StateFlow<KonghouUiState>`，UI 订阅 | `@Observable WeatherStore` + `WeatherRequestCoordinator`（单飞去重 + 熔断） |
+| 异步 | Coroutines（`Dispatchers.IO`），`WeatherRequestCoordinator` 单飞 + 熔断 | Swift Concurrency（`async/await`，actor 协调器，定位 15 秒超时） |
+| 网络 | OkHttp 4.12.0 + kotlinx.serialization（Open-Meteo + 和风天气 v7/v1 + RainViewer） | `URLSession`（async/await，Open-Meteo + 和风天气 v7/v1 + RainViewer） |
+| 存储与凭据 | DataStore 偏好、按源隔离 `WeatherCacheFileStore`、`AndroidKeyStore` AES-GCM 凭据 | App Group 镜像 + `WeatherStore` 缓存、iOS `Keychain` 凭据 |
 | 定位 | `LocationManager`（FUSED/GPS/NETWORK），Geocoder | `CLLocationManager`（`kCLLocationAccuracyNearestTenMeters`）+ `CLGeocoder` |
-| 天空与粒子 | Compose Canvas 环境光学帧 | Metal 物理天光 shader + SwiftUI Canvas 粒子 |
-| 玻璃 | Haze 1.6.10 模糊 + 自绘玻璃材质 | `GlassEffectContainer`（iOS 26 Liquid Glass），旧系统材质回退 |
-| 小组件 | Glance 桌面小组件（读本地缓存，随选城刷新） | 暂无桌面小组件（平台差异，非未完成项） |
+| 天空与 HDR | AGSL 2.0 散射/体积感云层 + `AndroidDisplayHdrController` + `AtmosphereScheduler` | `VernierMetalSkyView`（`CAMetalLayer` `.rgba16Float` + `extendedLinearDisplayP3` + 场景级 EDR）+ `AtmosphereEngine2.metal` |
+| 玻璃 | Haze 1.6.10 模糊 + 自绘玻璃材质 | `GlassEffectContainer`（iOS 26 真正液态玻璃形变），iOS 17–25 材质回退 |
+| 小组件与系统能力 | Glance 桌面小组件（读本地缓存，随选城刷新） | `AppIntents` 快捷指令已入主工程；`ios/WidgetExtension/VernierWidgets.swift` 预置源码待配置独立描述文件后启用 |
 
 ## 阅读状态生命周期
 
@@ -79,17 +81,18 @@ flowchart LR
 
 ## iOS 结构
 
-入口：`ios/project.yml`（XcodeGen），源码 `ios/Sources/`（23 个 Swift/Metal 文件）。
+入口：`ios/project.yml`（XcodeGen），源码 `ios/Sources/` 与扩展预置 `ios/WidgetExtension/`。
 
 | 文件 | 职责 |
 | --- | --- |
-| `VernierApp.swift` | 根视图、方向切页、玻璃导航、原生设置 |
-| `WeatherStore.swift` | 选城、缓存、任务隔离/取消、系统定位与触觉 |
-| `WeatherData.swift` | Open-Meteo / RainViewer 请求与响应模型 |
-| `WeatherPage.swift`、`WeatherDial.swift`、`LayoutMetrics.swift`、`VernierMaterials.swift` | 天气页、四档自适应布局、拨盘、玻璃材质 |
+| `VernierApp.swift` | 根 `GeometryReader` + `LayoutTierAnchor`、多窗口 `VernierSceneHost`、`VernierCommands` 快捷键、液态玻璃导航 |
+| `LayoutMetrics.swift`、`VernierAdaptiveContainer.swift` | 父容器空间驱动布局断档与 `VernierCockpitLayout` |
+| `WeatherStore.swift`、`WeatherProvider.swift` | 选城、App Group 快照、单飞/熔断协调器、系统定位 |
+| `WeatherData.swift`、`QWeatherProvider.swift`、`QWeatherJWT.swift`、`VernierKeychainStore.swift` | 多数据源模型、和风天气 v7/v1 BYOK、Ed25519 JWT、Keychain 存储 |
+| `WeatherPage.swift`、`WeatherDial.swift`、`VernierHaptics.swift`、`VernierSettingsView.swift` | 天气页、拨盘、`CoreHaptics`、原生数据源与渲染设置 |
 | `RadarPage.swift`、`RadarPipeline.swift`、`RadarBasemapRepository.swift` | 雷达页面、实况/推演管线、底图 |
-| `CitiesPage.swift` | 城市搜索、收藏、当前位置入口 |
-| `SkyPalette.swift`、`WeatherAtmosphere.swift`、`AtmosphericSkyShader.metal` | 光学天光、粒子、Metal 全屏着色器 |
+| `CitiesPage.swift`、`VernierAppIntents.swift` | 城市搜索/收藏与 Siri App Intents |
+| `SkyPalette.swift`、`WeatherAtmosphere.swift`、`VernierMetalSkyView.swift`、`AtmosphereEngine2.metal`、`AtmosphericSkyShader.metal` | Scene 级 EDR、FP16 Metal 渲染表面、Atmosphere Engine 2.0 散射/云层/HDR 与粒子调度 |
 | `WeatherMatrix.swift` | 点阵解码与光强帧插值 |
 
 ### 状态与任务

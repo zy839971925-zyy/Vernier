@@ -19,6 +19,9 @@ struct WeatherPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
+    @State private var scrollAnchorID: String? = "weather-header"
+    @State private var showAlertSheet = false
+
     private var animate: Bool { isActive && motion && !reduceMotion }
     private var gap: CGFloat { 20 } // Flat instrument section spacing (Fig 2)
 
@@ -29,6 +32,9 @@ struct WeatherPage: View {
             } else {
                 singleColumnScrollBody
             }
+        }
+        .sheet(isPresented: $showAlertSheet) {
+            WeatherAlertsSheet(alerts: store.activeAlerts, forecast: store.forecast)
         }
     }
 
@@ -60,6 +66,23 @@ struct WeatherPage: View {
                 // Right Bento Instrument Deck (Full 1:1 Android Dot-Matrix & Physical Micro-Gauges)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 16) {
+                        if !store.activeAlerts.isEmpty {
+                            WeatherAlertBanner(alerts: store.activeAlerts) {
+                                showAlertSheet = true
+                                if feedback { VernierHaptics.shared.buttonFeedback() }
+                            }
+                            .id("weather-alerts")
+                        }
+
+                        if !store.minutelyPrecipitation.isEmpty {
+                            MinutelyPrecipStrip(
+                                forecast: forecast,
+                                points: store.minutelyPrecipitation,
+                                summary: store.minutelySummary
+                            )
+                            .id("weather-minutely")
+                        }
+
                         // Band 1: Side-by-side Weather Details + 180° Celestial Horizon on wide screens
                         if metrics.topBandSideBySide {
                             HStack(alignment: .top, spacing: 16) {
@@ -73,19 +96,24 @@ struct WeatherPage: View {
                                 )
                                 .frame(maxWidth: .infinity)
                             }
+                            .id("weather-details")
                         } else {
                             detailsCard(forecast, reading)
+                                .id("weather-details")
                             SolarHorizonCard(
                                 forecast: forecast,
                                 reading: reading,
                                 isScrubbing: store.previewIndex != nil,
                                 animate: animate
                             )
+                            .id("weather-solar")
                         }
 
                         // Band 2: 24-Hour Strip + Conditional 12-Hour Precipitation Rhythm
                         hourlyCard(forecast)
+                            .id("weather-hourly")
                         PrecipRhythmCard(forecast: forecast, selectedTime: $store.selectedTime, feedback: feedback)
+                            .id("weather-precip")
 
                         // Band 3: 3x2 (Ultra-Wide) or 2x3 (Standard) Animated Dot-Matrix Sensor Array
                         AtmosphericSensorsCard(
@@ -97,6 +125,7 @@ struct WeatherPage: View {
                             isScrubbing: store.previewIndex != nil,
                             animate: animate
                         )
+                        .id("weather-sensors")
 
                         // Band 4: 7-Day Precision Micro-Tick Range Forecast
                         SevenDayForecastCard(
@@ -104,11 +133,28 @@ struct WeatherPage: View {
                             reading: reading,
                             unit: units,
                             animate: animate,
-                            feedback: feedback
+                            feedback: feedback,
+                            provenance: store.provenance
                         )
+                        .id("weather-sevenday")
+
+                        if !store.lifestyleIndices.isEmpty {
+                            LifestyleIndicesStrip(indices: store.lifestyleIndices)
+                                .id("weather-indices")
+                        }
+
+                        DataProvenanceFooter(
+                            mode: store.dataSourceMode,
+                            provenance: store.provenance,
+                            fallbackNotice: store.fallbackNotice,
+                            updatedText: updatedStatusText(forecast)
+                        )
+                        .id("weather-provenance")
                     }
+                    .scrollTargetLayout()
                     .padding(.bottom, 28)
                 }
+                .scrollPosition(id: $scrollAnchorID, anchor: .top)
                 .id("weather-right-scroll")
                 .refreshable { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
                 .frame(maxWidth: .infinity)
@@ -133,18 +179,41 @@ struct WeatherPage: View {
                     let upcoming12 = Array(forecast.hours.dropFirst(min(forecast.hours.count, selectedIdx + 1)).prefix(12))
 
                     header(forecast: forecast, reading: reading)
+                        .id("weather-header")
+                    if !store.activeAlerts.isEmpty {
+                        WeatherAlertBanner(alerts: store.activeAlerts) {
+                            showAlertSheet = true
+                            if feedback { VernierHaptics.shared.buttonFeedback() }
+                        }
+                        .id("weather-alerts")
+                    }
                     instrument(forecast, reading)
+                        .id("weather-instrument")
                     timelineCard(forecast, reading, upcoming12: upcoming12)
+                        .id("weather-timeline")
+                    if !store.minutelyPrecipitation.isEmpty {
+                        MinutelyPrecipStrip(
+                            forecast: forecast,
+                            points: store.minutelyPrecipitation,
+                            summary: store.minutelySummary
+                        )
+                        .id("weather-minutely")
+                    }
                     detailsCard(forecast, reading)
+                        .id("weather-details")
                     DailyAdviceCard(forecast: forecast, reading: reading, upcoming12: upcoming12)
+                        .id("weather-advice")
                     PrecipRhythmCard(forecast: forecast, selectedTime: $store.selectedTime, feedback: feedback)
+                        .id("weather-precip")
                     hourlyCard(forecast)
+                        .id("weather-hourly")
                     SolarHorizonCard(
                         forecast: forecast,
                         reading: reading,
                         isScrubbing: store.previewIndex != nil,
                         animate: animate
                     )
+                    .id("weather-solar")
                     AtmosphericSensorsCard(
                         forecast: forecast,
                         reading: reading,
@@ -154,15 +223,30 @@ struct WeatherPage: View {
                         isScrubbing: store.previewIndex != nil,
                         animate: animate
                     )
+                    .id("weather-sensors")
                     SevenDayForecastCard(
                         forecast: forecast,
                         reading: reading,
                         unit: units,
                         animate: animate,
-                        feedback: feedback
+                        feedback: feedback,
+                        provenance: store.provenance
                     )
+                    .id("weather-sevenday")
+                    if !store.lifestyleIndices.isEmpty {
+                        LifestyleIndicesStrip(indices: store.lifestyleIndices)
+                            .id("weather-indices")
+                    }
+                    DataProvenanceFooter(
+                        mode: store.dataSourceMode,
+                        provenance: store.provenance,
+                        fallbackNotice: store.fallbackNotice,
+                        updatedText: updatedStatusText(forecast)
+                    )
+                    .id("weather-provenance")
                 } else {
                     header(forecast: nil, reading: nil)
+                        .id("weather-header")
                     if store.refreshing {
                         ProgressView("正在读取天气").frame(maxWidth: .infinity, minHeight: 210)
                     } else {
@@ -179,12 +263,14 @@ struct WeatherPage: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .frame(maxWidth: metrics.tier == .medium ? 680 : .infinity)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, metrics.horizontalPadding)
             .padding(.top, 10)
             .padding(.bottom, metrics.tier == .compact ? 88 : 28)
         }
+        .scrollPosition(id: $scrollAnchorID, anchor: .top)
         .id("weather-main-scroll")
         .refreshable { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
     }
@@ -211,6 +297,26 @@ struct WeatherPage: View {
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("切换城市，当前\(store.city.name)")
+                .contextMenu {
+                    Button {
+                        store.location.locate { place in store.choose(place) }
+                        if feedback { VernierHaptics.shared.confirm() }
+                    } label: {
+                        Label("定位当前位置", systemImage: "location")
+                    }
+                    Button {
+                        if feedback { VernierHaptics.shared.buttonFeedback() }
+                        Task { await store.manualRefresh(includeRadar: false, isDark: scheme == .dark) }
+                    } label: {
+                        Label("手动刷新", systemImage: "arrow.clockwise")
+                    }
+                    Button(action: selectCities) {
+                        Label("切换城市", systemImage: "map")
+                    }
+                    Button(action: openSettings) {
+                        Label("打开设置", systemImage: "gearshape")
+                    }
+                }
 
                 Text(store.issue ?? store.city.detail)
                     .font(.subheadline.weight(.medium))
@@ -626,6 +732,352 @@ private struct HourlyStrip: View {
                 if let target = date ?? anchor {
                     withAnimation(.easeOut(duration: 0.22)) {
                         proxy.scrollTo(target, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// MARK: - Weather Alert Banner & Detail Sheet
+
+private struct WeatherAlertBanner: View {
+    let alerts: [WeatherAlertItem]
+    let onTap: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var primaryAlert: WeatherAlertItem? { alerts.first }
+
+    private var severityColor: Color {
+        let sev = primaryAlert?.severity?.lowercased() ?? ""
+        if sev.contains("red") || sev.contains("extreme") || sev.contains("红") {
+            return .red
+        }
+        if sev.contains("orange") || sev.contains("severe") || sev.contains("橙") {
+            return VernierPalette.signalOrange(for: scheme)
+        }
+        if sev.contains("yellow") || sev.contains("moderate") || sev.contains("黄") {
+            return .yellow
+        }
+        return VernierPalette.signalOrange(for: scheme)
+    }
+
+    var body: some View {
+        if let alert = primaryAlert {
+            Button(action: onTap) {
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.18))
+                        .frame(height: 0.5)
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(severityColor)
+                            .frame(width: 7, height: 7)
+                        Text(alert.headline)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if alerts.count > 1 {
+                            Text("共 \(alerts.count) 条")
+                                .font(.caption2.monospacedDigit().weight(.medium))
+                                .foregroundStyle(.primary.opacity(0.70))
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.58))
+                    }
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.18))
+                        .frame(height: 0.5)
+                }
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel("气象预警：\(alert.headline)，点按查看详情")
+        }
+    }
+}
+
+private struct WeatherAlertsSheet: View {
+    let alerts: [WeatherAlertItem]
+    let forecast: Forecast?
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(alerts) { alert in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(alert.headline)
+                            .font(.headline)
+                        Spacer()
+                        if let severity = alert.severity, !severity.isEmpty {
+                            Text(severity)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.orange.opacity(0.18), in: Capsule())
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        if let eventType = alert.eventType, !eventType.isEmpty {
+                            Label(eventType, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let sender = alert.senderName, !sender.isEmpty {
+                            Text("发布：\(sender)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if alert.issuedAt != nil || alert.expiresAt != nil {
+                        HStack(spacing: 12) {
+                            if let issued = alert.issuedAt {
+                                Text("发布时间：\(formatAlertTime(issued))")
+                            }
+                            if let expires = alert.expiresAt {
+                                Text("有效期至：\(formatAlertTime(expires))")
+                            }
+                        }
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+
+                    if let description = alert.description, !description.isEmpty {
+                        Text(description)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .navigationTitle("气象灾害预警")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func formatAlertTime(_ date: Date) -> String {
+        if let forecast {
+            return "\(forecast.shortDateLabel(for: date)) \(forecast.clock(date))"
+        }
+        return date.formatted(.dateTime.month().day().hour().minute())
+    }
+}
+
+// MARK: - 2-Hour 5-Min Minutely Precipitation Strip
+
+private struct MinutelyPrecipStrip: View {
+    let forecast: Forecast
+    let points: [MinutelyPrecipitationPoint]
+    let summary: String?
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let orange = VernierPalette.signalOrange(for: scheme)
+        let peakMm = max(0.2, points.map(\.precipMm).max() ?? 0.2)
+
+        WeatherInstrumentSection("分钟级临近预报 · 未来 2 小时", trailing: peakMm > 0.05 ? String(format: "峰值 %.1f mm", peakMm) : "平稳") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.86))
+                }
+
+                Canvas { context, size in
+                    let count = max(1, points.count)
+                    let baseY = size.height - 4.0
+                    let maxH = max(6.0, size.height - 10.0)
+                    let step = size.width / CGFloat(count)
+
+                    var baseline = Path()
+                    baseline.move(to: CGPoint(x: 0, y: baseY))
+                    baseline.addLine(to: CGPoint(x: size.width, y: baseY))
+                    context.stroke(baseline, with: .color(.primary.opacity(0.20)), style: StrokeStyle(lineWidth: 0.5))
+
+                    for (index, point) in points.enumerated() {
+                        let x = step * (CGFloat(index) + 0.5)
+                        let mm = max(0, point.precipMm)
+                        let norm = mm > 0.01 ? min(1.0, max(0.16, mm / max(1.0, peakMm))) : 0.06
+                        let barH = max(2.0, maxH * CGFloat(norm))
+                        var bar = Path()
+                        bar.move(to: CGPoint(x: x, y: baseY))
+                        bar.addLine(to: CGPoint(x: x, y: baseY - barH))
+
+                        let color: Color = mm >= 0.4
+                            ? orange.opacity(0.92)
+                            : (mm >= 0.05 ? Color.primary.opacity(0.75) : Color.primary.opacity(0.20))
+                        context.stroke(bar, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, min(3.2, step * 0.55)), lineCap: .round))
+                    }
+                }
+                .frame(height: 44)
+                .accessibilityHidden(true)
+
+                HStack {
+                    Text(points.first.map { forecast.clock($0.time) } ?? "现在")
+                    Spacer()
+                    Text("+30m")
+                    Spacer()
+                    Text("+60m")
+                    Spacer()
+                    Text("+90m")
+                    Spacer()
+                    Text(points.last.map { forecast.clock($0.time) } ?? "+2h")
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.primary.opacity(0.62))
+            }
+        }
+    }
+}
+
+// MARK: - Lifestyle Indices Strip
+
+private struct LifestyleIndicesStrip: View {
+    let indices: [LifestyleIndexItem]
+
+    @State private var selectedIndexID: String?
+
+    private var selectedItem: LifestyleIndexItem? {
+        guard let selectedIndexID else { return nil }
+        return indices.first { $0.id == selectedIndexID }
+    }
+
+    var body: some View {
+        WeatherInstrumentSection("生活指数") {
+            VStack(alignment: .leading, spacing: 10) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(indices) { item in
+                            let selected = item.id == selectedIndexID
+                            Button {
+                                selectedIndexID = selected ? nil : item.id
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(item.name)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.primary.opacity(0.72))
+                                    Text(item.category)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(selected ? Color.primary.opacity(0.10) : Color.clear)
+                                .overlay(
+                                    Rectangle()
+                                        .strokeBorder(Color.primary.opacity(selected ? 0.42 : 0.18), lineWidth: 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.highlight)
+                        }
+                    }
+                }
+
+                if let selectedItem, !selectedItem.text.isEmpty {
+                    Text("\(selectedItem.name)：\(selectedItem.text)")
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.78))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Data Provenance & Attribution Footer
+
+private struct DataProvenanceFooter: View {
+    let mode: WeatherDataSourceMode
+    let provenance: WeatherDataProvenance?
+    let fallbackNotice: String?
+    let updatedText: String
+
+    private var activeSourceLabel: String {
+        switch mode {
+        case .openMeteoOnly:
+            return "Open-Meteo"
+        case .qweatherPrimary:
+            if provenance?.providerId == .openMeteo {
+                return "Open-Meteo（已回退）"
+            }
+            return "和风天气"
+        case .hybridSupplement:
+            return "智能补充"
+        }
+    }
+
+    var body: some View {
+        InstrumentPane {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("数据源 · \(activeSourceLabel)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary.opacity(0.82))
+                    Spacer()
+                    Text(updatedText)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.primary.opacity(0.64))
+                }
+
+                if let fallbackNotice, !fallbackNotice.isEmpty {
+                    Label(fallbackNotice, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+
+                let extraAttributions = (provenance?.attributions ?? []).filter { item in
+                    let lower = item.lowercased()
+                    return !lower.contains("open-meteo.com")
+                        && !lower.contains("rainviewer.com")
+                        && !lower.contains("dev.qweather.com")
+                }
+
+                HStack(spacing: 12) {
+                    if mode == .openMeteoOnly || mode == .hybridSupplement || provenance?.providerId == .openMeteo {
+                        Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
+                    }
+                    Link("RainViewer", destination: URL(string: "https://www.rainviewer.com/")!)
+                    if mode != .openMeteoOnly || provenance?.providerId == .qweather {
+                        Link("和风天气 QWeather", destination: URL(string: "https://dev.qweather.com/")!)
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.primary.opacity(0.62))
+                .underline()
+
+                if !extraAttributions.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(extraAttributions, id: \.self) { entry in
+                            if let url = URL(string: entry),
+                               url.scheme?.lowercased() == "https" {
+                                Link(entry, destination: url)
+                                    .font(.caption2)
+                                    .foregroundStyle(.primary.opacity(0.56))
+                                    .underline()
+                                    .lineLimit(1)
+                            } else {
+                                Text(entry)
+                                    .font(.caption2)
+                                    .foregroundStyle(.primary.opacity(0.56))
+                                    .lineLimit(2)
+                            }
+                        }
                     }
                 }
             }

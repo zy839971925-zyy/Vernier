@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vernierweather.app.core.feedback.DialFeedbackEvent
+import com.vernierweather.app.core.optics.rememberDisplayHdrHeadroom
 import com.vernierweather.app.data.location.NativeLocationProvider
 import com.vernierweather.app.domain.model.AppTab
 import com.vernierweather.app.domain.model.ColorMode
@@ -89,7 +90,8 @@ class MainActivity : ComponentActivity() {
             prefsStore = app.preferencesStore,
             locationProvider = app.locationProvider,
             hapticEngine = app.hapticEngine,
-            soundEngine = app.soundEngine
+            soundEngine = app.soundEngine,
+            credentialStore = app.credentialStore
         )
     }
 
@@ -170,6 +172,11 @@ class MainActivity : ComponentActivity() {
             val skyChrome = remember { SkyOverlayChromeState() }
             val skyHazeState = rememberHazeState()
             val contentHazeState = rememberHazeState()
+            val hdrHeadroom = rememberDisplayHdrHeadroom(
+                activity = this@MainActivity,
+                physicalSkyActive = state.preferences.colorMode == ColorMode.PHYSICAL_SKY,
+                isPowerSaveMode = powerSaveMode
+            )
             val isPhysicalNow = state.preferences.colorMode == ColorMode.PHYSICAL_SKY &&
                 skyChrome.activeFrame != null
 
@@ -257,7 +264,8 @@ class MainActivity : ComponentActivity() {
                                             viewModel = viewModel,
                                             skyChrome = skyChrome,
                                             onRequestLocate = requestLocateAction,
-                                            isForeground = foreground
+                                            isForeground = foreground,
+                                            hdrHeadroom = hdrHeadroom
                                         )
                                         AppTab.RADAR -> CompositionLocalProvider(LocalKonghouColors provides tabColors) {
                                             RadarScreen(state = state, viewModel = viewModel)
@@ -314,6 +322,7 @@ class MainActivity : ComponentActivity() {
                             SettingsSheet(
                                 prefs = state.preferences,
                                 viewModel = viewModel,
+                                uiState = state,
                                 onDismiss = { viewModel.setShowSettings(false) }
                             )
                         }

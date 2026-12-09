@@ -1,6 +1,10 @@
 package com.vernierweather.app
 
+import com.vernierweather.app.core.optics.AtmosphereDemand
+import com.vernierweather.app.core.optics.AtmosphereScheduler
 import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
+import com.vernierweather.app.core.optics.HdrCapabilityResolver
+import com.vernierweather.app.core.optics.StormFlashTimeline
 import com.vernierweather.app.core.optics.WeatherPrecipitationKind
 import com.vernierweather.app.core.optics.WeatherRenderState
 import com.vernierweather.app.data.provider.QWeatherAirCurrentDto
@@ -142,7 +146,7 @@ class WeatherProviderAndLayoutTests {
         assertEquals(WeatherProviderId.QWEATHER, result.provenance.providerId)
         assertEquals(31.7, result.bundle.currentTempC, 0.01)
         assertEquals(69, result.bundle.currentHumidity)
-        assertEquals(18.0, result.bundle.currentWindKmh, 0.01) // 5.0 m/s * 3.6
+        assertEquals(18.0, result.bundle.currentWindKmh!!, 0.01) // 5.0 m/s * 3.6
         assertEquals(1, result.bundle.currentWeatherCode)       // 102 -> WMO 1
         assertEquals(95, result.bundle.hourlySlots.first().weatherCode) // 302 -> WMO 95
         assertEquals(48, result.bundle.airQuality?.usAqi)
@@ -431,5 +435,101 @@ class WeatherProviderAndLayoutTests {
                 assertTrue(layout.dialMaxDiameterDp.value <= cellWidth)
             }
         }
+    }
+
+    @Test
+    fun hdrCapabilityResolverFallsBackToSdrOnGuards() {
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(35, true, 2.5f, isPowerSave = true, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(35, false, 2.5f, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(33, true, 2.5f, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(34, true, 1.14f, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(34, true, Float.NaN, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(34, true, Float.POSITIVE_INFINITY, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(35, true, 2.5f, isPowerSave = false, thermalStatus = 4), 0.0001f)
+        assertEquals(1.0f, HdrCapabilityResolver.resolveHdrHeadroom(35, true, 2.5f, isPowerSave = false, thermalStatus = 5), 0.0001f)
+    }
+
+    @Test
+    fun hdrCapabilityResolverCapsByThermalAndUiSafetyLimit() {
+        assertEquals(2.4f, HdrCapabilityResolver.resolveHdrHeadroom(34, true, 4.0f, isPowerSave = false, thermalStatus = 0), 0.0001f)
+        assertEquals(1.85f, HdrCapabilityResolver.resolveHdrHeadroom(34, true, 1.85f, isPowerSave = false, thermalStatus = 1), 0.0001f)
+        assertEquals(1.5f, HdrCapabilityResolver.resolveHdrHeadroom(35, true, 2.4f, isPowerSave = false, thermalStatus = 3), 0.0001f)
+        assertEquals(1.3f, HdrCapabilityResolver.resolveHdrHeadroom(35, true, 1.3f, isPowerSave = false, thermalStatus = 3), 0.0001f)
+    }
+
+    @Test
+    fun stormFlashTimelineIsNonPeriodicBoundedAndMultiStroke() {
+        val seedA = 0.27
+        val seedB = 0.73
+        assertNotEquals(
+            StormFlashTimeline.strikeTimeSec(0L, seedA),
+            StormFlashTimeline.strikeTimeSec(0L, seedB),
+            0.0001
+        )
+
+        val gaps = mutableListOf<Double>()
+        for (k in 0L until 30L) {
+            val t0 = StormFlashTimeline.strikeTimeSec(k, seedA)
+            val t1 = StormFlashTimeline.strikeTimeSec(k + 1L, seedA)
+            val gap = t1 - t0
+            assertTrue("Inter-strike gap $gap must be in [4.8, 13.5]", gap in 4.8..13.5)
+            gaps.add((gap * 100.0).toInt() / 100.0)
+        }
+        assertTrue("Intervals must be non-periodic across strikes", gaps.toSet().size > 5)
+
+        // Multi-stroke behavior around strike 0
+        val onset = StormFlashTimeline.strikeTimeSec(0L, seedA)
+        val primary = StormFlashTimeline.sample(onset + 0.025, seedA)
+        assertTrue("Primary stroke must light clouds", primary.cloudGlow > 0.5f)
+        assertTrue("Primary stroke must reveal lightning fork", primary.forkAlpha > 0.4f)
+        assertTrue(primary.forkSeed in 0f..1f)
+
+        // Quiet period strictly between strike 0 and strike 1
+        val quiet = StormFlashTimeline.sample(onset + 2.0, seedA)
+        assertEquals(0f, quiet.cloudGlow, 0.0001f)
+        assertEquals(0f, quiet.forkAlpha, 0.0001f)
+
+        // Guard against negative or non-finite elapsed time
+        val neg = StormFlashTimeline.sample(-1.0, seedA)
+        val nan = StormFlashTimeline.sample(Double.NaN, seedA)
+        assertEquals(0f, neg.cloudGlow, 0f)
+        assertEquals(0f, nan.cloudGlow, 0f)
+        assertEquals(0f, nan.forkAlpha, 0f)
+    }
+
+    @Test
+    fun atmosphereFrameBudgetAdaptsToDemandThermalAndFreezeGuards() {
+        assertEquals(AtmosphereDemand.STORM, AtmosphereScheduler.resolveDemand(WeatherGlyphType.THUNDERSTORM, motionEnabled = true, isPaused = false))
+        assertEquals(AtmosphereDemand.ACTIVE_PRECIP, AtmosphereScheduler.resolveDemand(WeatherGlyphType.HEAVY_RAIN, motionEnabled = true, isPaused = false))
+        assertEquals(AtmosphereDemand.ACTIVE_PRECIP, AtmosphereScheduler.resolveDemand(WeatherGlyphType.SNOW, motionEnabled = true, isPaused = false))
+        assertEquals(AtmosphereDemand.CALM, AtmosphereScheduler.resolveDemand(WeatherGlyphType.CLEAR_DAY, motionEnabled = true, isPaused = false))
+        assertEquals(AtmosphereDemand.FROZEN, AtmosphereScheduler.resolveDemand(WeatherGlyphType.THUNDERSTORM, motionEnabled = false, isPaused = false))
+        assertEquals(AtmosphereDemand.FROZEN, AtmosphereScheduler.resolveDemand(WeatherGlyphType.HEAVY_RAIN, motionEnabled = true, isPaused = true))
+
+        val stormNominal = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.STORM, thermalStatus = 0, isPowerSaveMode = false, isPaused = false)
+        assertFalse(stormNominal.isFrozen)
+        assertEquals(16_666_666L, stormNominal.minIntervalNanos)
+
+        val precipLightThermal = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.ACTIVE_PRECIP, thermalStatus = 1, isPowerSaveMode = false, isPaused = false)
+        assertFalse(precipLightThermal.isFrozen)
+        assertEquals(16_666_666L, precipLightThermal.minIntervalNanos)
+
+        val calmNominal = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.CALM, thermalStatus = 0, isPowerSaveMode = false, isPaused = false)
+        assertFalse(calmNominal.isFrozen)
+        assertEquals(32_000_000L, calmNominal.minIntervalNanos)
+
+        val stormModerateThermal = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.STORM, thermalStatus = 2, isPowerSaveMode = false, isPaused = false)
+        assertFalse(stormModerateThermal.isFrozen)
+        assertEquals(32_000_000L, stormModerateThermal.minIntervalNanos)
+
+        val stormSevereThermal = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.STORM, thermalStatus = 3, isPowerSaveMode = false, isPaused = false)
+        assertFalse(stormSevereThermal.isFrozen)
+        assertEquals(50_000_000L, stormSevereThermal.minIntervalNanos)
+
+        val powerSaveFrozen = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.STORM, thermalStatus = 0, isPowerSaveMode = true, isPaused = false)
+        assertTrue(powerSaveFrozen.isFrozen)
+
+        val pausedFrozen = AtmosphereScheduler.computeFrameBudget(AtmosphereDemand.ACTIVE_PRECIP, thermalStatus = 0, isPowerSaveMode = false, isPaused = true)
+        assertTrue(pausedFrozen.isFrozen)
     }
 }

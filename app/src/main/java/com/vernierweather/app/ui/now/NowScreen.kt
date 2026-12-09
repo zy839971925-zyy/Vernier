@@ -49,8 +49,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -97,6 +97,7 @@ import com.vernierweather.app.core.matrix.WeatherVisualParams
 import com.vernierweather.app.core.motion.KonghouMotionTokens
 import com.vernierweather.app.core.motion.instrumentPressScale
 import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
+import com.vernierweather.app.core.optics.HdrCapabilityResolver
 import com.vernierweather.app.core.optics.WeatherRenderState
 import com.vernierweather.app.ui.theme.VernierAndroidLayoutTier
 import com.vernierweather.app.ui.theme.VernierWindowLayout
@@ -111,8 +112,10 @@ import com.vernierweather.app.ui.components.DailyAdviceStrip
 import com.vernierweather.app.ui.components.HourlyGlanceStrip
 import com.vernierweather.app.ui.components.KonghouDial
 import com.vernierweather.app.ui.components.LiveWeatherAtmosphereLayer
+import com.vernierweather.app.ui.components.MinutelyPrecipStrip
 import com.vernierweather.app.ui.components.MultiDayTimeTape
 import com.vernierweather.app.ui.components.OdometerTempText
+import com.vernierweather.app.ui.components.WeatherAlertBanner
 import com.vernierweather.app.ui.components.WeatherInstrumentCell
 import com.vernierweather.app.ui.components.WeatherInstrumentSection
 import com.vernierweather.app.ui.components.navigationContentClearance
@@ -141,12 +144,13 @@ fun NowScreen(
     skyChrome: SkyOverlayChromeState = remember { SkyOverlayChromeState() },
     onRequestLocate: () -> Unit = {},
     modifier: Modifier = Modifier,
-    isForeground: Boolean = true
+    isForeground: Boolean = true,
+    hdrHeadroom: Float = HdrCapabilityResolver.SDR_HEADROOM
 ) {
     val baseColors = KonghouTheme.colors
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberLazyGridState()
+    val scrollState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
     val bundle = state.weatherBundle
     // A non-null bundle with no hourly payload is unrenderable: show the same
     // retry empty state as a null bundle instead of a blank page.
@@ -207,11 +211,11 @@ fun NowScreen(
                 tempC = bundle.currentTempC,
                 apparentTempC = bundle.currentApparentC,
                 humidityPercent = bundle.currentHumidity,
-                precipMm = bundle.currentPrecipMm,
+                precipMm = bundle.currentPrecipMm ?: rawSlot.precipMm,
                 weatherCode = bundle.currentWeatherCode,
                 isDay = bundle.currentIsDay,
-                windSpeedKmh = bundle.currentWindKmh,
-                windDirDeg = bundle.currentWindDirDeg,
+                windSpeedKmh = bundle.currentWindKmh ?: rawSlot.windSpeedKmh,
+                windDirDeg = bundle.currentWindDirDeg ?: rawSlot.windDirDeg,
                 surfacePressureHpa = bundle.currentPressureHpa,
                 windGustsKmh = bundle.currentWindGustsKmh ?: rawSlot.windGustsKmh,
                 cloudCoverPercent = bundle.currentCloudCoverPercent ?: rawSlot.cloudCoverPercent,
@@ -277,8 +281,8 @@ fun NowScreen(
                 slot.copy(
                     weatherCode = bundle.currentWeatherCode,
                     isDay = bundle.currentIsDay,
-                    windSpeedKmh = bundle.currentWindKmh,
-                    precipMm = bundle.currentPrecipMm
+                    windSpeedKmh = bundle.currentWindKmh ?: slot.windSpeedKmh,
+                    precipMm = bundle.currentPrecipMm ?: slot.precipMm
                 )
             } else slot
             val gType = WmoWeatherMapper.toGlyphType(
@@ -395,8 +399,8 @@ fun NowScreen(
     }
     val dayHighC = activeDaySummary?.tempMaxC ?: bundle.todayHighC
     val dayLowC = activeDaySummary?.tempMinC ?: bundle.todayLowC
-    val highDisplay = WmoWeatherMapper.formatTempNumber(dayHighC, state.preferences.tempUnit)
-    val lowDisplay = WmoWeatherMapper.formatTempNumber(dayLowC, state.preferences.tempUnit)
+    val highDisplay = dayHighC?.let { WmoWeatherMapper.formatTempNumber(it, state.preferences.tempUnit) }
+    val lowDisplay = dayLowC?.let { WmoWeatherMapper.formatTempNumber(it, state.preferences.tempUnit) }
     val apparentDisplay = WmoWeatherMapper.formatTempNumber(activeSlot.apparentTempC, state.preferences.tempUnit)
     val windDisplay = WmoWeatherMapper.formatWind(activeSlot.windSpeedKmh, activeSlot.windDirDeg, state.preferences.windUnit)
 
@@ -449,8 +453,12 @@ fun NowScreen(
     }
 
     val pullState = rememberPullToRefreshState()
-    val animateBackdrop by remember(scrollState) {
-        derivedStateOf { scrollState.firstVisibleItemIndex == 0 }
+    val hasActiveAlerts = bundle.activeAlerts.isNotEmpty()
+    val animateBackdrop by remember(scrollState, hasActiveAlerts) {
+        derivedStateOf {
+            val overviewIdx = if (hasActiveAlerts) 1 else 0
+            scrollState.firstVisibleItemIndex <= overviewIdx
+        }
     }
 
     CompositionLocalProvider(LocalKonghouColors provides atmosphericColors) {
@@ -483,21 +491,6 @@ fun NowScreen(
             val viewportH = maxHeight
             val safeDialSize = remember(windowLayout) { windowLayout.dialMaxDiameterDp }
 
-            if (usePhysicalSky && chromeFrame.isDarkTop && chromeFrame.colorAt(0).luminance() >= 0.08f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color(0xFF0B1320).copy(alpha = 0.62f),
-                                0.48f to Color(0xFF0B1320).copy(alpha = 0.32f),
-                                1.0f to Color.Transparent
-                            )
-                        )
-                )
-            }
-
             if (usePhysicalSky) {
                 val renderState = remember(bundle.city.id, activeSlot, decorGlyph, chromeFrame, state.preferences.thunderFlashEnabled, state.preferences.motionEnabled) {
                     WeatherRenderState.resolve(
@@ -517,7 +510,23 @@ fun NowScreen(
                     pauseMotion = !isForeground || !animateBackdrop || scrubbing,
                     renderState = renderState,
                     skyFrame = chromeFrame,
+                    hdrHeadroom = hdrHeadroom,
                     modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (usePhysicalSky && chromeFrame.isDarkTop && chromeFrame.colorAt(0).luminance() >= 0.08f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF0B1320).copy(alpha = 0.62f),
+                                0.48f to Color(0xFF0B1320).copy(alpha = 0.32f),
+                                1.0f to Color.Transparent
+                            )
+                        )
                 )
             }
 
@@ -555,6 +564,15 @@ fun NowScreen(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
+                if (hasActiveAlerts) {
+                    item("alerts", span = { GridItemSpan(maxLineSpan) }) {
+                        WeatherAlertBanner(
+                            alerts = bundle.activeAlerts,
+                            timezoneId = bundle.timezoneId,
+                            accentColor = weatherAccent
+                        )
+                    }
+                }
                 item("overview") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -727,9 +745,9 @@ fun NowScreen(
                                 windSpeedKmh = activeSlot.windSpeedKmh.toFloat(),
                                 windDirDeg = activeSlot.windDirDeg.toFloat(),
                                 precipMmHr = activeSlot.precipMm.toFloat(),
-                                precipProb = activeSlot.precipProbPercent / 100f,
+                                precipProb = (activeSlot.precipProbPercent ?: 0) / 100f,
                                 isHeavySnow = activeSlot.weatherCode == 75 || activeSlot.weatherCode == 86,
-                                isDust = activeSlot.windSpeedKmh >= 42.0 && activeSlot.precipProbPercent < 15
+                                isDust = activeSlot.windSpeedKmh >= 42.0 && (activeSlot.precipProbPercent ?: 0) < 15
                             ),
                             flowDir = state.flowDir,
                             motionEnabled = state.preferences.motionEnabled,
@@ -765,7 +783,7 @@ fun NowScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(text = "最高", fontSize = 11.sp, color = colors.sub)
                                 Text(
-                                    text = "${highDisplay}°",
+                                    text = highDisplay?.let { "${it}°" } ?: "—",
                                     style = KonghouTheme.tabularNumberStyle.copy(
                                         fontSize = 19.sp,
                                         fontWeight = FontWeight.Bold,
@@ -776,7 +794,7 @@ fun NowScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(text = "最低", fontSize = 11.sp, color = colors.sub)
                                 Text(
-                                    text = "${lowDisplay}°",
+                                    text = lowDisplay?.let { "${it}°" } ?: "—",
                                     style = KonghouTheme.tabularNumberStyle.copy(
                                         fontSize = 19.sp,
                                         fontWeight = FontWeight.Bold,
@@ -831,14 +849,15 @@ fun NowScreen(
                             WeatherInstrumentCell(
                                 title = "降水概率",
                                 subTag = "",
-                                value = "$probPct",
-                                unit = "%",
+                                value = probPct?.toString() ?: "—",
+                                unit = if (probPct != null) "%" else "",
                                 note = when {
+                                    probPct == null -> "待同步"
                                     probPct >= 70 -> "高概率 · 备雨具"
                                     probPct >= 40 -> "中概率 · 备雨具"
                                     else -> "偏低 · 维持晴好"
                                 },
-                                fraction = (probPct / 100f).coerceIn(0f, 1f),
+                                fraction = ((probPct ?: 0) / 100f).coerceIn(0f, 1f),
                                 modifier = Modifier.weight(1f)
                             )
                             WeatherInstrumentCell(
@@ -894,6 +913,18 @@ fun NowScreen(
                     }
                     }
                 }
+                if (hasWeatherData && bundle.minutelyPrecipitation.isNotEmpty()) {
+                    item("minutely") {
+                        WeatherInstrumentSection {
+                            MinutelyPrecipStrip(
+                                summary = bundle.minutelySummary,
+                                points = bundle.minutelyPrecipitation,
+                                timezoneId = bundle.timezoneId,
+                                accentColor = weatherAccent
+                            )
+                        }
+                    }
+                }
                 if (hasWeatherData) item("precipitation") {
                     WeatherInstrumentSection {
                     PrecipRhythmCard(
@@ -935,7 +966,12 @@ fun NowScreen(
                             isNow = isNow,
                             stepOffset = selectedIdx - bundle.nowSlotIndex,
                             isScrubbing = scrubbing,
-                            accentColor = weatherAccent
+                            accentColor = weatherAccent,
+                            lifestyleIndices = bundle.lifestyleIndices,
+                            provenance = bundle.provenance ?: state.activeProvenance,
+                            dataSourceMode = state.preferences.dataSourceMode,
+                            fetchedAtEpochSeconds = bundle.fetchedAtEpochSeconds,
+                            isCachedOffline = bundle.isCachedOffline
                         )
                     }
                 }

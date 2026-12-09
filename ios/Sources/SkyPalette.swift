@@ -101,6 +101,8 @@ struct VernierDynamicRange: Equatable, Sendable {
     static let minimumPotentialHeadroom: Double = 1.5
     static let minimumCurrentHeadroom: Double = 1.2
     static let maximumHighlightPeak: Double = 4.0
+    static let nominalHighlightPeakCap: Double = 3.5
+    static let seriousThermalHighlightPeakCap: Double = 1.8
 
     let potentialHeadroom: Double
     let currentHeadroom: Double
@@ -115,12 +117,44 @@ struct VernierDynamicRange: Equatable, Sendable {
     }
 
     static func resolve(potentialHeadroom: Double, currentHeadroom: Double) -> Self {
+        resolve(
+            potentialHeadroom: potentialHeadroom,
+            currentHeadroom: currentHeadroom,
+            isLowPower: false,
+            thermalState: .nominal
+        )
+    }
+
+    static func resolve(
+        potentialHeadroom: Double,
+        currentHeadroom: Double,
+        thermalState: ProcessInfo.ThermalState
+    ) -> Self {
+        resolve(
+            potentialHeadroom: potentialHeadroom,
+            currentHeadroom: currentHeadroom,
+            isLowPower: false,
+            thermalState: thermalState
+        )
+    }
+
+    static func resolve(
+        potentialHeadroom: Double,
+        currentHeadroom: Double,
+        isLowPower: Bool,
+        thermalState: ProcessInfo.ThermalState = .nominal
+    ) -> Self {
+        guard !isLowPower, thermalState != .critical else {
+            return .sdrFallback
+        }
         let potential = potentialHeadroom.isFinite ? max(0, potentialHeadroom) : 1.0
         let current = currentHeadroom.isFinite ? max(0, currentHeadroom) : 1.0
         guard potential >= minimumPotentialHeadroom, current >= minimumCurrentHeadroom else {
             return .sdrFallback
         }
-        let peak = min(maximumHighlightPeak, max(1.0, current))
+        let thermalCap = thermalState == .serious ? seriousThermalHighlightPeakCap : nominalHighlightPeakCap
+        let cap = min(maximumHighlightPeak, thermalCap)
+        let peak = min(cap, max(1.0, current))
         return Self(
             potentialHeadroom: potential,
             currentHeadroom: current,
@@ -129,15 +163,39 @@ struct VernierDynamicRange: Equatable, Sendable {
         )
     }
 
+#if canImport(UIKit)
+    /// Scene-local EDR resolution reading the screen hosting `window`.
+    @MainActor
+    static func current(for window: UIWindow?) -> Self {
+        guard #available(iOS 16.0, *),
+              let screen = window?.windowScene?.screen else {
+            return .sdrFallback
+        }
+        let processInfo = ProcessInfo.processInfo
+        return resolve(
+            potentialHeadroom: Double(screen.potentialEDRHeadroom),
+            currentHeadroom: Double(screen.currentEDRHeadroom),
+            isLowPower: processInfo.isLowPowerModeEnabled,
+            thermalState: processInfo.thermalState
+        )
+    }
+#endif
+
+    /// Legacy helper for non-view contexts; iterates active foreground `UIWindowScene`s.
+    @MainActor
     static func current() -> Self {
 #if canImport(UIKit)
         guard #available(iOS 16.0, *) else { return .sdrFallback }
-        guard let screen = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first?.screen else { return .sdrFallback }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let foregroundScene = scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first { $0.activationState == .foregroundInactive }
+        guard let screen = foregroundScene?.screen else { return .sdrFallback }
+        let processInfo = ProcessInfo.processInfo
         return resolve(
             potentialHeadroom: Double(screen.potentialEDRHeadroom),
-            currentHeadroom: Double(screen.currentEDRHeadroom)
+            currentHeadroom: Double(screen.currentEDRHeadroom),
+            isLowPower: processInfo.isLowPowerModeEnabled,
+            thermalState: processInfo.thermalState
         )
 #else
         return .sdrFallback
@@ -361,7 +419,11 @@ enum SkyPalette {
         }
     }
 
-    static func frame(for city: City, reading: Reading) -> OpticalSky {
+    static func frame(
+        for city: City,
+        reading: Reading,
+        dynamicRange: VernierDynamicRange = .sdrFallback
+    ) -> OpticalSky {
         let sun = solarElevation(date: reading.time, city: city)
         let kind = AtmosphericKind(reading)
         let model = mods[kind]!
@@ -372,7 +434,6 @@ enum SkyPalette {
         let total = max(0.00001, wn + wb + wg + wd)
         wn /= total; wb /= total; wg /= total; wd /= total
 
-        let dynamicRange = VernierDynamicRange.current()
         var stops = (0..<5).map { i -> SkyRGB in
             let base = night[i] * wn + blue[i] * wb + gold[i] * wg + day[i] * wd
             let target = model.target * (0.72 + 0.38 * Double(i) / 4)

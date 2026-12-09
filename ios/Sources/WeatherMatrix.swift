@@ -11,8 +11,9 @@ private struct MatrixAtlas {
     /// main thread never blocks on first frame. Header validation (VMA1) is unchanged.
     @MainActor static var shared: Self? = nil
 
-    private static var loadStarted = false
+    @MainActor private static var loadStarted = false
 
+    @MainActor
     static func loadAsyncIfNeeded() {
         guard !loadStarted else { return }
         loadStarted = true

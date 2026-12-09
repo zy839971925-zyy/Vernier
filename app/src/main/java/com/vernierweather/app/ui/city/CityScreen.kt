@@ -197,9 +197,15 @@ fun CityScreen(
                                 "${WmoWeatherMapper.formatTempNumber(it.currentTempC, state.preferences.tempUnit)}°"
                             } ?: "--°",
                             rangeText = summary?.let {
-                                val hi = WmoWeatherMapper.formatTempNumber(it.todayHighC, state.preferences.tempUnit)
-                                val lo = WmoWeatherMapper.formatTempNumber(it.todayLowC, state.preferences.tempUnit)
-                                "${lo}° / ${hi}°"
+                                val hiVal = it.todayHighC
+                                val loVal = it.todayLowC
+                                if (hiVal != null && loVal != null) {
+                                    val hi = WmoWeatherMapper.formatTempNumber(hiVal, state.preferences.tempUnit)
+                                    val lo = WmoWeatherMapper.formatTempNumber(loVal, state.preferences.tempUnit)
+                                    "${lo}° / ${hi}°"
+                                } else {
+                                    "实况"
+                                }
                             } ?: "同步中",
                             condText = summary?.let {
                                 WmoWeatherMapper.toChineseShortName(it.currentWeatherCode, it.currentIsDay)
@@ -214,8 +220,17 @@ fun CityScreen(
 
                 item {
                     Spacer(modifier = Modifier.height(18.dp))
+                    val sourceText = when (state.preferences.dataSourceMode) {
+                        com.vernierweather.app.domain.model.WeatherDataSourceMode.OPEN_METEO_ONLY ->
+                            "Open-Meteo、RainViewer"
+                        com.vernierweather.app.domain.model.WeatherDataSourceMode.QWEATHER_PRIMARY ->
+                            state.activeProvenance?.displayName?.takeIf { it.isNotBlank() }?.let { "$it、RainViewer" }
+                                ?: "和风天气、RainViewer"
+                        com.vernierweather.app.domain.model.WeatherDataSourceMode.HYBRID_SUPPLEMENT ->
+                            "Open-Meteo、和风天气、RainViewer"
+                    }
                     Text(
-                        text = "数据来源：Open-Meteo、RainViewer。极端天气请以当地气象台发布为准。",
+                        text = "数据来源：$sourceText。极端天气请以当地气象台发布为准。",
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = colors.sub.copy(alpha = 0.78f)

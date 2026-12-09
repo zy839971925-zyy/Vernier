@@ -16,3 +16,6 @@ key.properties
 *.pem
 release/*.apk
 release/SHA256SUMS
+__pycache__/
+*.pyc
+.DS_Store

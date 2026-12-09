@@ -5,15 +5,19 @@ struct RadarPage: View {
     let animate: Bool
     let feedback: Bool
     let swipe: (Int) -> Void
+    var isActive: Bool = true
+    var playbackToggleRevision: Int = 0
 
     @Environment(\.layoutMetrics) private var metrics
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var visualPos: Double = 0
     @State private var dragging = false
     @State private var playing = false
     @State private var playStartPos: Double = 0
     @State private var playStartTime: Date = .now
+    @State private var scrollAnchorID: String? = "radar-header"
     // R09-08: stored tasks so basemap/refresh work can be cancelled.
     @State private var basemapTask: Task<Void, Never>?
     @State private var reloadTask: Task<Void, Never>?
@@ -40,7 +44,7 @@ struct RadarPage: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !playing || frames.count < 2)) { timeline in
+        TimelineView(.animation(minimumInterval: nil, paused: !playing || !isActive || scenePhase != .active || frames.count < 2)) { timeline in
             let activePos = resolvedPlaybackPosition(at: timeline.date)
             Group {
                 if metrics.usesSplitColumns {
@@ -50,7 +54,9 @@ struct RadarPage: View {
                 }
             }
             .onChange(of: timeline.date) { _, date in
-                if playing { visualPos = resolvedPlaybackPosition(at: date) }
+                if playing && isActive && scenePhase == .active {
+                    visualPos = resolvedPlaybackPosition(at: date)
+                }
             }
         }
         .task(id: store.city.id) {
@@ -60,11 +66,23 @@ struct RadarPage: View {
         .onChange(of: store.radarTimeline) { _, _ in
             if !dragging && !playing { syncVisualPosToNow() }
         }
+        .onChange(of: isActive) { _, active in
+            if !active { pausePlaybackIfNeeded() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pausePlaybackIfNeeded() }
+        }
+        .onChange(of: playbackToggleRevision) { _, _ in
+            if isActive && scenePhase == .active {
+                togglePlayback()
+            }
+        }
         .onChange(of: scheme) { _, newScheme in
             basemapTask?.cancel()
             basemapTask = Task { await store.updateRadarBasemap(isDark: newScheme == .dark) }
         }
         .onDisappear {
+            pausePlaybackIfNeeded()
             basemapTask?.cancel()
             reloadTask?.cancel()
         }
@@ -73,72 +91,121 @@ struct RadarPage: View {
     // MARK: - Expanded iPadOS / iPhone Duo Landscape Layout (Zero Bottom Void!)
 
     private func expandedInstrumentLayout(pos: Double) -> some View {
-        // Short windows (landscape phone / short iPad split): shrink the dial
-        // and let content scroll instead of clipping.
-        // 横屏仪表占横向主宽（iPad 横屏雷达显著放大）：宽度预算取窗口宽 0.52、上限 620。
-        // 高度预算连续线性（max(220, h − 190)），550pt 处无 260 上限的跳变；
-        // 宽度档位复用 LayoutMetrics 的 tier/hysteresis，不另设断点。
-        let shortWindow = metrics.size.height < 550
-        let contentWidth = max(1, min(1240, metrics.size.width) - metrics.horizontalPadding * 2)
-        let spacing: CGFloat = 24
-        let rightDeckTarget = min(520, max(0, (contentWidth - spacing) * 0.46))
-        let leftBudget = max(1, contentWidth - spacing - rightDeckTarget)
-        let heightBudget = max(160, metrics.size.height - 190)
-        let fittedDialSize = min(leftBudget, 620, heightBudget)
-        let content = VStack(alignment: .leading, spacing: 18) {
-            radarHeader
-            Spacer(minLength: 0)
-            HStack(alignment: .center, spacing: spacing) {
-                VStack(spacing: 16) {
-                    radarDial(pos: pos)
-                        .frame(width: fittedDialSize, height: fittedDialSize)
-                    summaryPill
-                }
-                .frame(maxWidth: .infinity)
+        GeometryReader { proxy in
+            let maxContentWidth: CGFloat = 1240
+            let outerWidth = min(maxContentWidth, proxy.size.width)
+            let availWidth = max(1, outerWidth - metrics.horizontalPadding * 2)
+            let availHeight = max(1, proxy.size.height)
+            let spacing: CGFloat = 24
+            let shortWindow = availHeight < 500
+            let splitPrimaryWidth = min(560, max(200, (availWidth - spacing) * 0.50))
 
-                VStack(alignment: .leading, spacing: 16) {
-                    clockAndModeRow
-                    waveformCard(pos: pos)
-                    metricsAndLegendCard
-                }
-                .frame(width: rightDeckTarget)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, metrics.horizontalPadding)
-        .frame(maxWidth: 1240)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.top, 8)
-        .padding(.bottom, 20)
-        return Group {
-            if metrics.hasActiveDivision {
-                VStack(alignment: .leading, spacing: 8) {
-                    radarHeader
-                    VernierAdaptiveSplitContainer(spacing: spacing, primaryWidth: fittedDialSize) {
-                        ScrollView {
-                            VStack(spacing: 16) {
-                                radarDial(pos: pos)
-                                    .frame(maxWidth: min(fittedDialSize, metrics.dialMaxDiameter * 1.35))
-                                summaryPill
+            Group {
+                if metrics.hasActiveDivision {
+                    VStack(alignment: .leading, spacing: 8) {
+                        radarHeader
+                        VernierAdaptiveSplitContainer(spacing: spacing, primaryWidth: splitPrimaryWidth) {
+                            ScrollView {
+                                GeometryReader { dialProxy in
+                                    let side = max(140, min(dialProxy.size.width, max(140, availHeight - 180)))
+                                    VStack(spacing: 16) {
+                                        radarDial(pos: pos)
+                                            .aspectRatio(1, contentMode: .fit)
+                                            .frame(width: side, height: side)
+                                        summaryPill
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .frame(minHeight: max(220, availHeight - 160))
                             }
-                        }
-                    } secondary: {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 16) {
-                                clockAndModeRow
-                                waveformCard(pos: pos)
-                                metricsAndLegendCard
+                        } secondary: {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    clockAndModeRow
+                                    waveformCard(pos: pos)
+                                    metricsAndLegendCard
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }
+                    .padding(.horizontal, metrics.horizontalPadding)
+                    .padding(.bottom, 88)
+                } else if shortWindow {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            radarHeader
+                                .id("radar-header")
+                            VernierAdaptiveSplitContainer(
+                                spacing: spacing,
+                                primaryWidth: min(availWidth * 0.44, max(160, availHeight - 120)),
+                                splitEnabled: availWidth >= 520
+                            ) {
+                                VStack(spacing: 12) {
+                                    let maxShortDial = max(150, min(availWidth * 0.42, availHeight - 140))
+                                    radarDial(pos: pos)
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .frame(maxWidth: maxShortDial)
+                                    summaryPill
+                                }
+                                .frame(maxWidth: .infinity)
+                            } secondary: {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    clockAndModeRow
+                                    waveformCard(pos: pos)
+                                    metricsAndLegendCard
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .id("radar-instrument")
+                        }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, metrics.horizontalPadding)
+                        .padding(.top, 8)
+                        .padding(.bottom, 20)
+                    }
+                    .scrollPosition(id: $scrollAnchorID, anchor: .top)
+                    .frame(maxWidth: maxContentWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: 16) {
+                        radarHeader
+                        VernierAdaptiveSplitContainer(
+                            spacing: spacing,
+                            primaryWidth: splitPrimaryWidth,
+                            splitEnabled: true
+                        ) {
+                            GeometryReader { dialProxy in
+                                let side = max(160, min(dialProxy.size.width, max(160, dialProxy.size.height - 76)))
+                                VStack(spacing: 16) {
+                                    Spacer(minLength: 0)
+                                    radarDial(pos: pos)
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .frame(width: side, height: side)
+                                    summaryPill
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(width: dialProxy.size.width, height: dialProxy.size.height)
+                            }
+                        } secondary: {
+                            ScrollView(.vertical, showsIndicators: false) {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    clockAndModeRow
+                                    waveformCard(pos: pos)
+                                    metricsAndLegendCard
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        }
+                    }
+                    .padding(.horizontal, metrics.horizontalPadding)
+                    .frame(maxWidth: maxContentWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, metrics.horizontalPadding)
-                .padding(.bottom, 88)
-            } else if shortWindow {
-                ScrollView { content }
-                .id("radar-expanded-scroll")
-            } else {
-                content
             }
         }
     }
@@ -146,32 +213,48 @@ struct RadarPage: View {
     // MARK: - Compact & Medium Vertical Layout (1:1 Android Rhythm)
 
     private func verticalInstrumentLayout(pos: Double) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                radarHeader
-                radarDial(pos: pos)
-                    .frame(maxWidth: min(metrics.size.width - metrics.horizontalPadding * 2, 560))
-                    .frame(maxWidth: .infinity)
-                summaryPill.frame(maxWidth: .infinity)
-                clockAndModeRow
-                waveformCard(pos: pos)
-                legendRow
-                Text("默认锚定「此刻」，向右滑动波形或顺时针旋转外圈直看未来 6 小时，向左可回看实况。")
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.68))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        GeometryReader { proxy in
+            let availWidth = max(1, proxy.size.width - metrics.horizontalPadding * 2)
+            let dialCap = max(160, min(availWidth, max(160, proxy.size.height * 0.58), 560))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    radarHeader
+                        .id("radar-header")
+                    radarDial(pos: pos)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: dialCap)
+                        .frame(maxWidth: .infinity)
+                        .id("radar-dial")
+                    summaryPill
+                        .frame(maxWidth: .infinity)
+                        .id("radar-summary")
+                    clockAndModeRow
+                        .id("radar-clock")
+                    waveformCard(pos: pos)
+                        .id("radar-waveform")
+                    legendRow
+                        .id("radar-legend")
+                    Text("默认锚定「此刻」，向右滑动波形或顺时针旋转外圈直看未来 6 小时，向左可回看实况。")
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.68))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id("radar-note")
+                }
+                .scrollTargetLayout()
+                .frame(maxWidth: metrics.tier == .medium ? 640 : .infinity)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, metrics.horizontalPadding)
+                .padding(.top, 10)
+                .padding(.bottom, metrics.tier == .compact ? 88 : 28)
             }
-            .frame(maxWidth: metrics.tier == .medium ? 640 : .infinity)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, metrics.horizontalPadding)
-            .padding(.top, 10)
-            .padding(.bottom, metrics.tier == .compact ? 88 : 28)
-        }
-        .id("radar-main-scroll")
-        .refreshable {
-            playing = false
-            await store.reloadRadar(force: true, isDark: scheme == .dark)
-            syncVisualPosToNow()
+            .scrollPosition(id: $scrollAnchorID, anchor: .top)
+            .id("radar-main-scroll")
+            .refreshable {
+                playing = false
+                await store.reloadRadar(force: true, isDark: scheme == .dark)
+                syncVisualPosToNow()
+            }
         }
     }
 
@@ -492,6 +575,12 @@ struct RadarPage: View {
             return min(maxIdx, Double(nowIndex) + phase / stepDuration)
         }
         return maxIdx
+    }
+
+    private func pausePlaybackIfNeeded() {
+        guard playing else { return }
+        playing = false
+        visualPos = visualPos.rounded()
     }
 
     private func syncVisualPosToNow() {

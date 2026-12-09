@@ -24,6 +24,26 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+-keep,includedescriptorclasses class com.vernierweather.app.data.provider.**$$serializer { *; }
+-keepclassmembers class com.vernierweather.app.data.provider.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.vernierweather.app.data.provider.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers enum com.vernierweather.app.data.provider.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+-keep,includedescriptorclasses class com.vernierweather.app.data.local.**$$serializer { *; }
+-keepclassmembers class com.vernierweather.app.data.local.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.vernierweather.app.data.local.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
 # Jetpack Glance AppWidget & ActionCallback (prevent R8 obfuscation from breaking updateAll)
 -keep class * extends androidx.glance.appwidget.GlanceAppWidget
 -keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver

@@ -14,13 +14,19 @@ import com.vernierweather.app.core.feedback.KonghouHapticEngine
 import com.vernierweather.app.core.feedback.KonghouSoundEngine
 import com.vernierweather.app.data.local.CityCatalog
 import com.vernierweather.app.data.local.PreferencesStore
+import com.vernierweather.app.data.local.QWeatherHostValidator
+import com.vernierweather.app.data.local.QWeatherStoredCredentials
+import com.vernierweather.app.data.local.SecureCredentialStore
 import com.vernierweather.app.data.location.NativeLocationProvider
 import com.vernierweather.app.data.location.NativeLocationResult
+import com.vernierweather.app.data.provider.ProviderConnectionTestResult
+import com.vernierweather.app.data.provider.WeatherDataProvenance
 import com.vernierweather.app.data.repository.WeatherRepository
 import com.vernierweather.app.domain.model.AppTab
 import com.vernierweather.app.domain.model.CityRecord
 import com.vernierweather.app.domain.model.ColorMode
 import com.vernierweather.app.domain.model.GlassLevel
+import com.vernierweather.app.domain.model.QWeatherAuthMode
 import com.vernierweather.app.domain.model.selectionAfterRefresh
 import com.vernierweather.app.domain.model.RadarFrameSample
 import com.vernierweather.app.domain.model.RadarLayerMode
@@ -30,6 +36,8 @@ import com.vernierweather.app.domain.model.ThemePreference
 import com.vernierweather.app.domain.model.TypographyStyle
 import com.vernierweather.app.domain.model.UserPreferences
 import com.vernierweather.app.domain.model.WeatherBundle
+import com.vernierweather.app.domain.model.WeatherDataSourceMode
+import com.vernierweather.app.domain.model.WeatherRefreshPolicy
 import com.vernierweather.app.domain.model.WindUnit
 import com.vernierweather.app.widget.KonghouWidgetUpdater
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +55,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
+
+sealed interface ProviderConnectionTestState {
+    data object Idle : ProviderConnectionTestState
+    data object Testing : ProviderConnectionTestState
+    data class Completed(val result: ProviderConnectionTestResult) : ProviderConnectionTestState
+}
 
 data class KonghouUiState(
     val isPrefsLoaded: Boolean = false,
@@ -73,7 +87,11 @@ data class KonghouUiState(
     val isSearching: Boolean = false,
     val isLocating: Boolean = false,
     val citySummaries: Map<String, WeatherBundle> = emptyMap(),
-    val showSettings: Boolean = false
+    val showSettings: Boolean = false,
+    val activeProvenance: WeatherDataProvenance? = null,
+    val connectionTestState: ProviderConnectionTestState = ProviderConnectionTestState.Idle,
+    val hasQWeatherApiKey: Boolean = false,
+    val hasQWeatherJwtCredentials: Boolean = false
 )
 
 private data class RadarTimelineCacheEntry(
@@ -87,7 +105,8 @@ class WeatherViewModel(
     private val prefsStore: PreferencesStore,
     private val locationProvider: NativeLocationProvider,
     private val hapticEngine: KonghouHapticEngine,
-    private val soundEngine: KonghouSoundEngine
+    private val soundEngine: KonghouSoundEngine,
+    private val credentialStore: SecureCredentialStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(KonghouUiState())
@@ -104,6 +123,7 @@ class WeatherViewModel(
     private var cityWarmJob: Job? = null
     private var searchJob: Job? = null
     private var toastJob: Job? = null
+    private var connectionTestJob: Job? = null
     private var previewCity: CityRecord? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkAvailable: Boolean = true
@@ -113,12 +133,30 @@ class WeatherViewModel(
 
     init {
         viewModelScope.launch { soundEngine.warmUp() }
+        refreshCredentialFlags()
         registerNetworkReconnectCallback()
 
         viewModelScope.launch {
             combine(prefsStore.preferencesFlow, prefsStore.savedCitiesFlow) { prefs, cities ->
                 prefs to cities
             }.collect { (prefs, cities) ->
+                val prevPrefs = _uiState.value.preferences
+                val wasLoaded = _uiState.value.isPrefsLoaded
+                val dataSourceChanged = !wasLoaded ||
+                    prevPrefs.dataSourceMode != prefs.dataSourceMode ||
+                    prevPrefs.qweatherHost != prefs.qweatherHost ||
+                    prevPrefs.qweatherAuthMode != prefs.qweatherAuthMode ||
+                    prevPrefs.refreshPolicy != prefs.refreshPolicy
+
+                if (dataSourceChanged) {
+                    repository.updateDataSource(
+                        mode = prefs.dataSourceMode,
+                        qweatherHost = prefs.qweatherHost,
+                        authMode = prefs.qweatherAuthMode,
+                        refreshPolicy = prefs.refreshPolicy
+                    )
+                }
+
                 val active = previewCity
                     ?: cities.firstOrNull { it.id == prefs.activeCityId }
                     ?: cities.first()
@@ -126,7 +164,12 @@ class WeatherViewModel(
                 val cityChanged = cur.id != active.id ||
                     cur.latitude != active.latitude ||
                     cur.longitude != active.longitude
-                val shouldLoad = _uiState.value.weatherBundle == null || cityChanged
+                val providerSwitched = wasLoaded && (
+                    prevPrefs.dataSourceMode != prefs.dataSourceMode ||
+                        prevPrefs.qweatherHost != prefs.qweatherHost ||
+                        prevPrefs.qweatherAuthMode != prefs.qweatherAuthMode
+                    )
+                val shouldLoad = _uiState.value.weatherBundle == null || cityChanged || providerSwitched
 
                 _uiState.update {
                     it.copy(
@@ -138,7 +181,7 @@ class WeatherViewModel(
                 }
                 if (shouldLoad) {
                     val epoch = cityEpoch.incrementAndGet()
-                    loadCityWeather(active, forceNetwork = false)
+                    loadCityWeather(active, forceNetwork = providerSwitched)
                     scheduleBackgroundPreload(active, lastKnownDark, epoch)
                 }
             }
@@ -173,7 +216,7 @@ class WeatherViewModel(
                 launch {
                     delay(450)
                     if (cityEpoch.get() == epoch) {
-                        warmSavedCitySummaries(limit = 4)
+                        warmSavedCitySummaries(limit = 4, isUserInitiated = false)
                     }
                 }
             }
@@ -204,7 +247,9 @@ class WeatherViewModel(
                     viewModelScope.launch {
                         val st = _uiState.value
                         val b = st.weatherBundle
-                        if (b == null || b.isCachedOffline || !repository.isCacheFresh(b)) {
+                        if (st.preferences.refreshPolicy != WeatherRefreshPolicy.MANUAL_ONLY &&
+                            (b == null || b.isCachedOffline || !repository.isCacheFresh(b))
+                        ) {
                             loadCityWeather(st.activeCity, forceNetwork = true)
                         }
                         if (st.isRadarFallback || st.radarFrames.isEmpty()) {
@@ -274,7 +319,7 @@ class WeatherViewModel(
                 ensureRadarBasemap(st.activeCity, lastKnownDark, cityEpoch.get())
             }
         } else if (tab == AppTab.CITIES) {
-            warmSavedCitySummaries(limit = 12)
+            warmSavedCitySummaries(limit = 12, isUserInitiated = true)
         }
     }
 
@@ -557,6 +602,109 @@ class WeatherViewModel(
         if (enabled) soundEngine.play(DialFeedbackEvent.CONTROL_TOGGLE, true)
     }
 
+    fun updateDataSourceConfig(
+        mode: WeatherDataSourceMode,
+        host: String,
+        authMode: QWeatherAuthMode,
+        refreshPolicy: WeatherRefreshPolicy,
+        apiKey: String? = null,
+        jwtKeyId: String? = null,
+        jwtProjectId: String? = null,
+        jwtPrivateKeyPem: String? = null,
+        hostView: View? = null
+    ) {
+        dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
+        viewModelScope.launch {
+            val normalizedHost = if (host.isNotBlank() || mode != WeatherDataSourceMode.OPEN_METEO_ONLY) {
+                val res = QWeatherHostValidator.validateAndNormalize(host)
+                if (res.isFailure) {
+                    showToast(res.exceptionOrNull()?.message ?: "和风天气 API Host 无效")
+                    return@launch
+                }
+                res.getOrThrow()
+            } else {
+                ""
+            }
+
+            if (credentialStore != null &&
+                (apiKey != null || jwtKeyId != null || jwtProjectId != null || jwtPrivateKeyPem != null)
+            ) {
+                val savedCreds = withContext(Dispatchers.IO) {
+                    val existing = credentialStore.load()
+                    val updated = QWeatherStoredCredentials(
+                        apiKey = apiKey?.trim() ?: existing.apiKey,
+                        jwtKeyId = jwtKeyId?.trim() ?: existing.jwtKeyId,
+                        jwtProjectId = jwtProjectId?.trim() ?: existing.jwtProjectId,
+                        jwtPrivateKeyPem = jwtPrivateKeyPem?.trim() ?: existing.jwtPrivateKeyPem
+                    )
+                    credentialStore.save(updated)
+                    updated
+                }
+                _uiState.update {
+                    it.copy(
+                        hasQWeatherApiKey = savedCreds.hasApiKey(),
+                        hasQWeatherJwtCredentials = savedCreds.hasJwtCredentials()
+                    )
+                }
+            }
+
+            repository.resetQWeatherAuthState()
+            repository.updateDataSource(mode, normalizedHost, authMode, refreshPolicy)
+            prefsStore.updateDataSourceConfig(mode, normalizedHost, authMode, refreshPolicy)
+            _uiState.update { it.copy(connectionTestState = ProviderConnectionTestState.Idle) }
+            loadCityWeather(_uiState.value.activeCity, forceNetwork = true)
+            KonghouWidgetUpdater.refreshAll(appContext)
+        }
+    }
+
+    fun clearQWeatherCredentials(hostView: View? = null) {
+        dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                credentialStore?.clear()
+            }
+            repository.resetQWeatherAuthState()
+            _uiState.update {
+                it.copy(
+                    hasQWeatherApiKey = false,
+                    hasQWeatherJwtCredentials = false,
+                    connectionTestState = ProviderConnectionTestState.Idle
+                )
+            }
+            showToast("已清除和风天气安全凭据")
+            if (_uiState.value.preferences.dataSourceMode != WeatherDataSourceMode.OPEN_METEO_ONLY) {
+                loadCityWeather(_uiState.value.activeCity, forceNetwork = true)
+            }
+        }
+    }
+
+    fun testQWeatherConnection(hostView: View? = null) {
+        dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
+        connectionTestJob?.cancel()
+        connectionTestJob = viewModelScope.launch {
+            _uiState.update { it.copy(connectionTestState = ProviderConnectionTestState.Testing) }
+            val result = repository.testQWeatherConnection(_uiState.value.activeCity)
+            _uiState.update { it.copy(connectionTestState = ProviderConnectionTestState.Completed(result)) }
+        }
+    }
+
+    fun resetConnectionTestState() {
+        _uiState.update { it.copy(connectionTestState = ProviderConnectionTestState.Idle) }
+    }
+
+    private fun refreshCredentialFlags() {
+        val store = credentialStore ?: return
+        viewModelScope.launch {
+            val creds = withContext(Dispatchers.IO) { store.load() }
+            _uiState.update {
+                it.copy(
+                    hasQWeatherApiKey = creds.hasApiKey(),
+                    hasQWeatherJwtCredentials = creds.hasJwtCredentials()
+                )
+            }
+        }
+    }
+
     private fun loadCityWeather(city: CityRecord, forceNetwork: Boolean) {
         weatherJob?.cancel()
         weatherJob = viewModelScope.launch {
@@ -579,7 +727,8 @@ class WeatherViewModel(
                     weatherBundle = visible,
                     selectedSlotIndex = visible?.selectionAfterRefresh(previous, state.selectedSlotIndex) ?: 0,
                     isRefreshing = needNetwork,
-                    citySummaries = nextSummaries
+                    citySummaries = nextSummaries,
+                    activeProvenance = visible?.provenance ?: state.activeProvenance
                 )
             }
             if (!needNetwork) return@launch
@@ -592,7 +741,8 @@ class WeatherViewModel(
                         weatherBundle = fresh,
                         selectedSlotIndex = fresh.selectionAfterRefresh(it.weatherBundle, it.selectedSlotIndex),
                         isRefreshing = false,
-                        citySummaries = it.citySummaries + (city.id to fresh)
+                        citySummaries = it.citySummaries + (city.id to fresh),
+                        activeProvenance = fresh.provenance ?: repository.lastProvenance
                     )
                 }
                 KonghouWidgetUpdater.refreshAll(appContext)
@@ -661,11 +811,12 @@ class WeatherViewModel(
         }
     }
 
-    private fun warmSavedCitySummaries(limit: Int = 12) {
+    private fun warmSavedCitySummaries(limit: Int = 12, isUserInitiated: Boolean = false) {
         // The active city is refreshed by loadCityWeather; warming it here with
         // a concurrent refreshWeather would race on the same cache file.
         val activeId = _uiState.value.activeCity.id
         val cities = _uiState.value.savedCities.filterNot { it.id == activeId }.take(limit)
+        val prefs = _uiState.value.preferences
         cityWarmJob?.cancel()
         cityWarmJob = viewModelScope.launch {
             val cachedMap = withContext(Dispatchers.IO) {
@@ -673,6 +824,13 @@ class WeatherViewModel(
             }
             if (cachedMap.isNotEmpty()) {
                 _uiState.update { it.copy(citySummaries = it.citySummaries + cachedMap) }
+            }
+            if (!isUserInitiated && prefs.dataSourceMode == WeatherDataSourceMode.QWEATHER_PRIMARY) {
+                // Protect QWeather API quota: skip background warming unless user opens Cities or manually refreshes.
+                return@launch
+            }
+            if (!isUserInitiated && prefs.refreshPolicy == WeatherRefreshPolicy.MANUAL_ONLY) {
+                return@launch
             }
             val staleCities = cities.filter { c ->
                 val b = cachedMap[c.id] ?: _uiState.value.citySummaries[c.id]
@@ -682,6 +840,24 @@ class WeatherViewModel(
             supervisorScope {
                 staleCities.map { city ->
                     async(cityWarmDispatcher) {
+                        if (prefs.dataSourceMode == WeatherDataSourceMode.QWEATHER_PRIMARY) {
+                            val quick = repository.fetchQuickSummary(city)
+                            if (quick != null) {
+                                val prev = cachedMap[city.id] ?: _uiState.value.citySummaries[city.id]
+                                val merged = if (prev != null) {
+                                    quick.copy(
+                                        todayHighC = quick.todayHighC ?: prev.todayHighC,
+                                        todayLowC = quick.todayLowC ?: prev.todayLowC
+                                    )
+                                } else {
+                                    quick
+                                }
+                                _uiState.update { st ->
+                                    st.copy(citySummaries = st.citySummaries + (city.id to merged))
+                                }
+                                return@async
+                            }
+                        }
                         repository.refreshWeather(city).onSuccess { fresh ->
                             _uiState.update { st ->
                                 st.copy(citySummaries = st.citySummaries + (city.id to fresh))
@@ -699,7 +875,8 @@ class WeatherViewModel(
         private val prefsStore: PreferencesStore,
         private val locationProvider: NativeLocationProvider,
         private val hapticEngine: KonghouHapticEngine,
-        private val soundEngine: KonghouSoundEngine
+        private val soundEngine: KonghouSoundEngine,
+        private val credentialStore: SecureCredentialStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -709,7 +886,8 @@ class WeatherViewModel(
                 prefsStore = prefsStore,
                 locationProvider = locationProvider,
                 hapticEngine = hapticEngine,
-                soundEngine = soundEngine
+                soundEngine = soundEngine,
+                credentialStore = credentialStore
             ) as T
         }
     }

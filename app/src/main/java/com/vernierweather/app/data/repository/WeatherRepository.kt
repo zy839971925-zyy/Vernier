@@ -7,18 +7,32 @@ import android.location.Geocoder
 import android.location.LocationManager
 import android.os.Build
 import com.vernierweather.app.data.local.CityCatalog
+import com.vernierweather.app.data.local.QWeatherHostValidator
+import com.vernierweather.app.data.local.SecureCredentialStore
 import com.vernierweather.app.data.local.WeatherCacheStore
+import com.vernierweather.app.data.provider.CompositeWeatherProvider
 import com.vernierweather.app.data.provider.OpenMeteoWeatherProvider
+import com.vernierweather.app.data.provider.ProviderConnectionTestResult
+import com.vernierweather.app.data.provider.QWeatherAuthHeader
+import com.vernierweather.app.data.provider.QWeatherAuthProvider
+import com.vernierweather.app.data.provider.QWeatherConfig
+import com.vernierweather.app.data.provider.QWeatherJwtSigner
+import com.vernierweather.app.data.provider.QWeatherProvider
 import com.vernierweather.app.data.provider.WeatherDataProvenance
 import android.util.Log
 import com.vernierweather.app.data.provider.WeatherProvider
 import com.vernierweather.app.data.provider.WeatherProviderCapability
+import com.vernierweather.app.data.provider.WeatherProviderId
+import com.vernierweather.app.data.provider.WeatherProviderNotConfiguredException
+import com.vernierweather.app.data.provider.WeatherRequestCoordinator
+import com.vernierweather.app.domain.model.QWeatherAuthMode
+import com.vernierweather.app.domain.model.WeatherDataSourceMode
+import com.vernierweather.app.domain.model.WeatherRefreshPolicy
 import com.vernierweather.app.domain.model.isFreshAt
 import com.vernierweather.app.data.remote.OpenMeteoApi
 import com.vernierweather.app.data.remote.RadarBasemapRepository
 import com.vernierweather.app.data.remote.RainViewerApi
 import com.vernierweather.app.domain.model.CityRecord
-import com.vernierweather.app.domain.model.HourlyWeatherSlot
 import com.vernierweather.app.domain.model.RadarFrameSample
 import com.vernierweather.app.domain.model.RadarTimeline
 import com.vernierweather.app.domain.model.WeatherBundle
@@ -27,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -42,8 +57,33 @@ class WeatherRepository(
     private val rainViewerApi: RainViewerApi,
     private val radarBasemapRepository: RadarBasemapRepository,
     private val cacheStore: WeatherCacheStore,
-    private val weatherProvider: WeatherProvider = OpenMeteoWeatherProvider(openMeteoApi)
+    private val weatherProvider: WeatherProvider = OpenMeteoWeatherProvider(openMeteoApi),
+    private val okHttpClient: OkHttpClient? = null,
+    private val credentialStore: SecureCredentialStore? = null,
+    private val jwtSigner: QWeatherJwtSigner = QWeatherJwtSigner(),
+    private val coordinator: WeatherRequestCoordinator = WeatherRequestCoordinator()
 ) {
+    private val configLock = Any()
+    private val openMeteoProvider = OpenMeteoWeatherProvider(openMeteoApi)
+
+    @Volatile
+    private var dataSourceMode: WeatherDataSourceMode = WeatherDataSourceMode.OPEN_METEO_ONLY
+
+    @Volatile
+    private var qweatherHost: String = ""
+
+    @Volatile
+    private var qweatherAuthMode: QWeatherAuthMode = QWeatherAuthMode.API_KEY
+
+    @Volatile
+    private var refreshPolicy: WeatherRefreshPolicy = WeatherRefreshPolicy.MINUTES_15
+
+    @Volatile
+    private var activeCompositeProvider: WeatherProvider = weatherProvider
+
+    @Volatile
+    private var hasDynamicConfig: Boolean = false
+
     @Volatile
     var lastProvenance: WeatherDataProvenance? = null
         private set
@@ -52,41 +92,158 @@ class WeatherRepository(
     var lastCacheWriteFailed: Boolean = false
         private set
 
-    val activeProviderId get() = weatherProvider.id
+    val activeProviderId: WeatherProviderId
+        get() = activeCompositeProvider.id
+
+    val activeDataSourceMode: WeatherDataSourceMode
+        get() = dataSourceMode
+
+    fun updateDataSource(
+        mode: WeatherDataSourceMode,
+        qweatherHost: String,
+        authMode: QWeatherAuthMode,
+        refreshPolicy: WeatherRefreshPolicy
+    ) = synchronized(configLock) {
+        val normalizedHost = QWeatherHostValidator.validateAndNormalize(qweatherHost).getOrElse { qweatherHost.trim() }
+        val configChanged = dataSourceMode != mode ||
+            this.qweatherHost != normalizedHost ||
+            qweatherAuthMode != authMode
+        this.dataSourceMode = mode
+        this.qweatherHost = normalizedHost
+        this.qweatherAuthMode = authMode
+        this.refreshPolicy = refreshPolicy
+        this.hasDynamicConfig = true
+        if (configChanged) {
+            jwtSigner.invalidate()
+            coordinator.resetCircuitBreaker()
+        }
+        rebuildProviderLocked()
+    }
+
+    fun resetQWeatherAuthState() = synchronized(configLock) {
+        jwtSigner.invalidate()
+        coordinator.resetCircuitBreaker()
+        if (hasDynamicConfig) {
+            rebuildProviderLocked()
+        }
+    }
+
+    private fun rebuildProviderLocked() {
+        val qw = buildQWeatherProvider(qweatherHost, qweatherAuthMode)
+        activeCompositeProvider = CompositeWeatherProvider(
+            openMeteo = openMeteoProvider,
+            qweather = qw,
+            mode = dataSourceMode,
+            circuitBreaker = coordinator.circuitBreaker
+        )
+    }
+
+    private fun buildQWeatherProvider(host: String, authMode: QWeatherAuthMode): QWeatherProvider? {
+        val http = okHttpClient ?: return null
+        val credsStore = credentialStore ?: return null
+        val validatedHost = QWeatherHostValidator.validateAndNormalize(host).getOrNull() ?: return QWeatherProvider(http)
+        val creds = credsStore.load()
+        val hasCreds = when (authMode) {
+            QWeatherAuthMode.API_KEY -> creds.hasApiKey()
+            QWeatherAuthMode.JWT_ED25519 -> creds.hasJwtCredentials()
+        }
+        if (!hasCreds) return QWeatherProvider(http, config = QWeatherConfig(apiHost = validatedHost), authProvider = null)
+
+        val authProvider = QWeatherAuthProvider {
+            val latest = credsStore.load()
+            when (authMode) {
+                QWeatherAuthMode.API_KEY -> {
+                    val key = latest.apiKey.trim()
+                    if (key.isEmpty()) throw WeatherProviderNotConfiguredException(WeatherProviderId.QWEATHER)
+                    QWeatherAuthHeader.ApiKey(key)
+                }
+                QWeatherAuthMode.JWT_ED25519 -> {
+                    if (!latest.hasJwtCredentials()) {
+                        throw WeatherProviderNotConfiguredException(WeatherProviderId.QWEATHER)
+                    }
+                    val token = jwtSigner.signJwt(
+                        keyId = latest.jwtKeyId,
+                        projectId = latest.jwtProjectId,
+                        privateKeyPem = latest.jwtPrivateKeyPem
+                    )
+                    QWeatherAuthHeader.JwtBearer(token)
+                }
+            }
+        }
+        return QWeatherProvider(
+            okHttp = http,
+            config = QWeatherConfig(apiHost = validatedHost),
+            authProvider = authProvider
+        )
+    }
+
+    suspend fun testQWeatherConnection(city: CityRecord): ProviderConnectionTestResult {
+        val hostResult = QWeatherHostValidator.validateAndNormalize(qweatherHost)
+        val validHost = hostResult.getOrElse { err ->
+            return ProviderConnectionTestResult(
+                ok = false,
+                httpStatus = null,
+                latencyMs = 0L,
+                message = err.message ?: "请填写有效的 .qweatherapi.com API Host"
+            )
+        }
+        val qw = buildQWeatherProvider(validHost, qweatherAuthMode)
+            ?: return ProviderConnectionTestResult(
+                ok = false,
+                httpStatus = null,
+                latencyMs = 0L,
+                message = "安全凭据组件未就绪"
+            )
+        val result = qw.testConnection(city)
+        if (result.ok) {
+            coordinator.resetCircuitBreaker()
+        }
+        return result
+    }
+
+    suspend fun fetchQuickSummary(city: CityRecord): WeatherBundle? =
+        activeCompositeProvider.fetchQuickSummary(city)
 
     fun loadCachedOnly(city: CityRecord): WeatherBundle? {
-        val cached = cacheStore.loadBundle(city.id, weatherProvider.id) ?: return null
+        val providerId = activeCompositeProvider.id
+        val mode = dataSourceMode
+        val cached = cacheStore.loadBundle(city.id, providerId, mode) ?: return null
         if (!isBundleRenderable(cached)) return null
         return cached.copy(isCachedOffline = !isCacheFresh(cached))
     }
 
-    fun isCacheFresh(bundle: WeatherBundle): Boolean {
-        val ageSeconds = Instant.now().epochSecond - bundle.fetchedAtEpochSeconds
-        return bundle.fetchedAtEpochSeconds > 0L && ageSeconds in 0L until 15L * 60L
-    }
+    fun isCacheFresh(bundle: WeatherBundle): Boolean =
+        coordinator.isCacheValid(bundle, refreshPolicy)
 
     suspend fun getRadarBasemap(lat: Double, lon: Double, isDark: Boolean): Bitmap? =
         radarBasemapRepository.getBasemap(lat, lon, isDark)
 
     suspend fun refreshWeather(city: CityRecord): Result<WeatherBundle> = try {
+        val provider = activeCompositeProvider
+        val mode = dataSourceMode
         // Cache JSON read belongs on IO (never the main thread) and only a
         // fresh (<= 30 min) AQI snapshot may be reused as the fallback.
         val previousAqi = withContext(Dispatchers.IO) {
-            runCatching { cacheStore.loadBundle(city.id, weatherProvider.id)?.airQuality }
+            runCatching { cacheStore.loadBundle(city.id, provider.id, mode)?.airQuality }
                 .getOrNull()
                 ?.takeIf { it.isFreshAt(Instant.now().epochSecond) }
         }
-        val providerResult = weatherProvider.fetchWeather(city, previousAqiFallback = previousAqi)
-        val bundle = providerResult.bundle
+        val requestKey = "${provider.id.wireKey}:${mode.name}:${city.id}"
+        val providerResult = coordinator.execute(requestKey) {
+            provider.fetchWeather(city, previousAqiFallback = previousAqi)
+        }
+        val bundle = providerResult.bundle.copy(
+            provenance = providerResult.bundle.provenance ?: providerResult.provenance
+        )
         lastProvenance = providerResult.provenance
         val savedOk = withContext(Dispatchers.IO) {
-            cacheStore.saveBundle(bundle, weatherProvider.id)
+            cacheStore.saveBundle(bundle, provider.id, mode)
         }
         lastCacheWriteFailed = !savedOk
         if (!savedOk) {
             Log.w(
                 "WeatherRepository",
-                "cache save failed for ${weatherProvider.id} ${city.id}; serving fresh data uncached"
+                "cache save failed for ${provider.id} (${mode.name}) ${city.id}; serving fresh data uncached"
             )
         }
         Result.success(bundle)
@@ -97,10 +254,11 @@ class WeatherRepository(
     }
 
     suspend fun searchCities(query: String): List<CityRecord> {
+        val provider = activeCompositeProvider
         val localMatches = CityCatalog.searchLocal(query)
-        val canSearchRemote = weatherProvider.isConfigured &&
-            WeatherProviderCapability.CITY_SEARCH in weatherProvider.capabilities
-        val remoteMatches = if (canSearchRemote) weatherProvider.searchCities(query) else emptyList()
+        val canSearchRemote = provider.isConfigured &&
+            WeatherProviderCapability.CITY_SEARCH in provider.capabilities
+        val remoteMatches = if (canSearchRemote) provider.searchCities(query) else emptyList()
         val merged = LinkedHashMap<String, CityRecord>()
         for (c in localMatches) merged["${c.name}_${c.admin1}_${c.country}"] = c
         for (c in remoteMatches) {

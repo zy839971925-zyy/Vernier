@@ -106,9 +106,34 @@ def check_ios_sources(proj: pathlib.Path, errors: list[str]) -> tuple[int, int]:
         clean = strip_c_like(raw)
         if clean.count("{") != clean.count("}"):
             errors.append(f"Metal brace mismatch in {mf.relative_to(proj)}")
-        if "[[ stitchable ]]" not in raw:
-            errors.append(f"Metal shader missing [[ stitchable ]] entry in {mf.relative_to(proj)}")
+        has_stitchable = "[[ stitchable ]]" in raw
+        has_render_pipeline = ("vertex " in raw and "fragment " in raw)
+        if not (has_stitchable or has_render_pipeline):
+            errors.append(f"Metal shader missing [[ stitchable ]] or vertex/fragment entry in {mf.relative_to(proj)}")
     return len(swifts), len(metals)
+
+
+def check_vernier_7_architecture(proj: pathlib.Path, errors: list[str]) -> None:
+    metal_view = (proj / "ios/Sources/VernierMetalSkyView.swift").read_text(encoding="utf-8")
+    metal_shader = (proj / "ios/Sources/AtmosphereEngine2.metal").read_text(encoding="utf-8")
+    sky_palette = (proj / "ios/Sources/SkyPalette.swift").read_text(encoding="utf-8")
+    render_state_swift = (proj / "ios/Sources/WeatherRenderState.swift").read_text(encoding="utf-8")
+    android_hdr = (proj / "app/src/main/java/com/vernierweather/app/core/optics/AndroidDisplayHdrController.kt").read_text(encoding="utf-8")
+    android_sched = (proj / "app/src/main/java/com/vernierweather/app/core/optics/AtmosphereScheduler.kt").read_text(encoding="utf-8")
+
+    for req in ["wantsExtendedDynamicRangeContent", "rgba16Float", "extendedLinearDisplayP3", "window?.windowScene?.screen"]:
+        if req not in metal_view:
+            errors.append(f"VernierMetalSkyView.swift missing real Metal EDR contract '{req}'")
+    if "vertex SkyVertexOut vernierSkyVertex" not in metal_shader or "fragment float4 vernierSkyFragment" not in metal_shader:
+        errors.append("AtmosphereEngine2.metal missing vernierSkyVertex/vernierSkyFragment entry points")
+    if "connectedScenes\n            .compactMap({ $0 as? UIWindowScene })\n            .first?.screen" in sky_palette:
+        errors.append("SkyPalette.swift must not regress to connectedScenes.first EDR query")
+    if "AtmosphereRenderDemand" not in render_state_swift:
+        errors.append("WeatherRenderState.swift missing adaptive AtmosphereRenderDemand")
+    if "HdrCapabilityResolver" not in android_hdr or "COLOR_MODE_HDR" not in android_hdr:
+        errors.append("AndroidDisplayHdrController.kt missing HdrCapabilityResolver/COLOR_MODE_HDR")
+    if "AtmosphereScheduler" not in android_sched:
+        errors.append("AtmosphereScheduler.kt missing adaptive frame scheduler")
 
 
 def check_motion_and_stage_manager_guards(proj: pathlib.Path, errors: list[str]) -> None:
@@ -116,8 +141,12 @@ def check_motion_and_stage_manager_guards(proj: pathlib.Path, errors: list[str])
     atmo_swift = (proj / "ios/Sources/WeatherAtmosphere.swift").read_text(encoding="utf-8")
     atmo_kt = (proj / "app/src/main/java/com/vernierweather/app/ui/components/LiveWeatherAtmosphereLayer.kt").read_text(encoding="utf-8")
 
-    if "liveViewportSize" not in app_swift or "isResizingRenderSurface" not in app_swift:
-        errors.append("VernierApp.swift must decouple liveViewportSize from isResizingRenderSurface")
+    if "GeometryReader" not in app_swift or "VernierLayoutMetrics.resolve" not in app_swift:
+        errors.append("VernierApp.swift must resolve layout metrics directly from parent GeometryReader")
+    if "@State private var liveViewportSize" in app_swift or "onGeometryChange(for: CGSize.self)" in app_swift:
+        errors.append("VernierApp.swift must not re-introduce onGeometryChange -> @State liveViewportSize feedback loop")
+    if ".ignoresSafeArea(.all)" not in app_swift:
+        errors.append("VernierApp.swift must decouple full-screen background via .ignoresSafeArea(.all)")
     if "1.0 / 30.0" not in atmo_swift:
         errors.append("WeatherAtmosphere.swift missing 30Hz TimelineView cap (1.0 / 30.0)")
     if "MIN_FRAME_INTERVAL_NANOS" not in atmo_kt:
@@ -129,6 +158,8 @@ def check_secret_leaks(proj: pathlib.Path, errors: list[str]) -> None:
         (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "Embedded private key"),
         (re.compile(r"X-QW-Api-Key[\"']?\s*[:=]\s*[\"'][A-Za-z0-9]{16,}[\"']"), "Hardcoded QWeather API key"),
         (re.compile(r"storePassword\s*=\s*[\"'][^\"']{4,}[\"']"), "Hardcoded keystore password"),
+        (re.compile(r"URLQueryItem\s*\(\s*name:\s*\"key\""), "Forbidden QWeather URL query API key parameter"),
+        (re.compile(r"addQueryParameter\s*\(\s*\"key\""), "Forbidden QWeather URL query API key parameter"),
     ]
     scan_roots = [proj / "app/src", proj / "ios/Sources", proj / "ios/Tests"]
     for root in scan_roots:
@@ -213,6 +244,7 @@ def run_preflight(root: pathlib.Path, check_env: bool = True) -> int:
     check_dual_platform_weather_parity(proj, errors)
     check_vma_atlas(proj, errors)
     check_motion_and_stage_manager_guards(proj, errors)
+    check_vernier_7_architecture(proj, errors)
     check_secret_leaks(proj, errors)
     check_markdown_links(proj, errors)
 

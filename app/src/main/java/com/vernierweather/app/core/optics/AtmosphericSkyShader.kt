@@ -3,12 +3,16 @@ package com.vernierweather.app.core.optics
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.ui.graphics.ShaderBrush
 import kotlin.math.exp
 import kotlin.math.pow
 
 /**
- * Android 13+ (API 33+) AGSL physical sky shader mirroring iOS `AtmosphericSkyShader.metal`.
+ * Android 13+ (API 33+) AGSL Atmosphere Engine 2.0 physical sky shader mirroring iOS
+ * `AtmosphericSkyShader.metal`, with linear-light color mixing, Rayleigh/Mie turbidity
+ * scattering, 3-layer perspective clouds with directional Beer-Lambert self-shadowing,
+ * spectral stars, 3D phased moon with Earthshine, stochastic StormFlashTimeline lighting,
+ * display-referred HDR tone mapping (`uHdrHeadroom`), and triangular dithering.
+ *
  * Older devices (API 26-32) and Power Save Mode cleanly skip AGSL and use the existing
  * zero-allocation 6-stop vertical gradient path.
  */
@@ -31,6 +35,9 @@ object AtmosphericSkyShader {
         uniform float uNightWeight;
         uniform float uLunarPhase;
         uniform float uMoonVisibility;
+        uniform float uHdrHeadroom;
+        uniform float uSeed;
+        uniform float uRainIntensity;
 
         float hash21(float2 p) {
             p = fract(p * float2(123.34, 456.21));
@@ -49,6 +56,14 @@ object AtmosphericSkyShader {
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
+        float3 srgbToLinear(float3 c) {
+            return pow(max(c, float3(0.0001)), float3(2.2));
+        }
+
+        float3 linearToSrgb(float3 c) {
+            return pow(max(c, float3(0.0001)), float3(1.0 / 2.2));
+        }
+
         float cloudFBM(float2 uv, float2 vel, float t, float stratus) {
             float v = 0.0;
             float amp = 0.52;
@@ -64,58 +79,93 @@ object AtmosphericSkyShader {
             return smoothstep(lowEdge, 0.84, v);
         }
 
-        float starField(float2 uv, float aspect, float t) {
-            float2 grid = float2(uv.x * aspect * 44.0, uv.y * 44.0);
+        float3 spectralStarField(float2 uv, float aspect, float t, float seed) {
+            float2 grid = float2(uv.x * aspect * 46.0, uv.y * 46.0);
             float2 cell = floor(grid);
             float2 f = fract(grid) - 0.5;
-            float rnd = hash21(cell);
-            if (rnd < 0.966) return 0.0;
+            float rnd = hash21(cell + float2(seed * 11.3, seed * 5.7));
+            if (rnd < 0.962) return float3(0.0);
+
             float2 jitter = float2(hash21(cell + 13.7), hash21(cell + 29.3)) - 0.5;
             float d = length(f - jitter * 0.55);
             float core = 1.0 - smoothstep(0.015, 0.11, d);
-            float twinkle = 0.58 + 0.42 * sin(t * (1.2 + fract(rnd * 37.0) * 1.8) + rnd * 62.83);
+            float altScintillation = 0.45 + 0.55 * smoothstep(0.05, 0.70, uv.y);
+            float twinkle = 0.58 + 0.42 * sin(t * (1.2 + fract(rnd * 37.0) * 2.0) * altScintillation + rnd * 62.83);
             float horizonFade = 1.0 - smoothstep(0.06, 0.72, uv.y);
-            return core * twinkle * horizonFade * (0.45 + 0.55 * fract(rnd * 91.0));
+
+            float temp = fract(rnd * 73.1);
+            float3 coolStar = float3(0.66, 0.80, 1.0);
+            float3 neutralStar = float3(0.95, 0.97, 1.0);
+            float3 warmStar = float3(1.0, 0.86, 0.68);
+            float3 starColor = temp < 0.45
+                ? mix(coolStar, neutralStar, temp / 0.45)
+                : mix(neutralStar, warmStar, (temp - 0.45) / 0.55);
+
+            return starColor * core * twinkle * horizonFade * (0.45 + 0.55 * fract(rnd * 91.0));
         }
 
-        float3 softToneMapSky(float3 c) {
-            c = clamp(c, float3(0.0), float3(4.0));
-            float l = dot(c, float3(0.2126, 0.7152, 0.0722));
-            float knee = 0.70;
+        float3 softToneMapSky(float3 cLinear, float hdrHeadroom) {
+            cLinear = clamp(cLinear, float3(0.0), float3(6.0));
+            float l = dot(cLinear, float3(0.2126, 0.7152, 0.0722));
+            float linearPeak = pow(max(hdrHeadroom, 1.0), 2.2);
+            float knee = 0.68;
             float over = max(l - knee, 0.0);
-            float shoulder = knee + over / (1.0 + over * 1.55);
-            float amount = mix(1.0, shoulder / max(l, 0.0001), smoothstep(knee, 1.05, l));
-            return c * amount;
+            float span = max(linearPeak - knee, 0.12);
+            float shoulder = knee + (over * span) / (over + span * 1.35);
+            float amount = mix(1.0, shoulder / max(l, 0.0001), smoothstep(knee, knee + 0.35, l));
+            float3 mapped = linearToSrgb(cLinear * amount);
+            return clamp(mapped, float3(0.0), float3(hdrHeadroom));
         }
 
         half4 main(float2 fragCoord) {
             float2 safeSize = max(uResolution, float2(1.0));
             float2 uv = fragCoord / safeSize;
             float aspect = safeSize.x / safeSize.y;
+            float safeHeadroom = clamp(uHdrHeadroom, 1.0, 2.4);
+            float safeCloud = clamp(uCloudCover, 0.0, 1.0);
+            float safeStratus = clamp(uStratusRatio, 0.0, 1.0);
+            float safeHaze = clamp(uHaze, 0.0, 1.0);
+            float safeRain = clamp(uRainIntensity, 0.0, 1.0);
+            float safeDay = clamp(uDayWeight, 0.0, 1.0);
+            float safeNight = clamp(uNightWeight, 0.0, 1.0);
 
+            float3 zenithLin = srgbToLinear(clamp(uZenithRGB, float3(0.0), float3(1.0)));
+            float3 midLin = srgbToLinear(clamp(uMidRGB, float3(0.0), float3(1.0)));
+            float3 horizonLin = srgbToLinear(clamp(uHorizonRGB, float3(0.0), float3(1.0)));
+            float3 sunGlowLin = srgbToLinear(clamp(uSunGlowRGB, float3(0.0), float3(1.0)));
+
+            // 1. Linear-light non-linear optical airmass sky gradient
             float tUpper = smoothstep(0.0, 0.56, uv.y);
             float tLower = smoothstep(0.42, 1.0, uv.y);
-            float3 sky = mix(uZenithRGB, uMidRGB, tUpper);
-            sky = mix(sky, uHorizonRGB, pow(tLower, 1.20));
+            float3 sky = mix(zenithLin, midLin, tUpper);
+            sky = mix(sky, horizonLin, pow(max(tLower, 0.0001), 1.20));
 
-            if (uDayWeight > 0.01) {
+            // 2. Analytical Rayleigh/Mie solar scattering scaled by haze/visibility turbidity
+            if (safeDay > 0.01) {
                 float2 delta = (uv - uSunAnchor) * float2(aspect, 1.0);
                 float dist = length(delta);
-                float clearFactor = (1.0 - uCloudCover * 0.62) * uDayWeight;
-                float coreGlow = exp(-dist * 5.6) * 0.28 * clearFactor;
-                float midScatter = exp(-dist * 2.1) * 0.19 * clearFactor;
-                float wideWash = exp(-dist * 0.85) * 0.10 * clearFactor;
-                sky += uSunGlowRGB * (coreGlow + midScatter + wideWash);
+                float turbidity = 1.0 + safeHaze * 1.45;
+                float clearFactor = (1.0 - safeCloud * 0.62) * safeDay;
 
-                float horizonBand = exp(-pow((uv.y - 0.86) / 0.23, 2.0));
+                float sunCore = exp(-dist * (14.5 / turbidity)) * 0.36 * clearFactor;
+                float coreGlow = exp(-dist * (5.2 / turbidity)) * 0.24 * clearFactor;
+                float midScatter = exp(-dist * 2.0) * 0.16 * clearFactor;
+                float wideWash = exp(-dist * 0.85) * 0.08 * clearFactor;
+
+                // Only localized solar core/aureole expand into HDR headroom; sky wash stays SDR-safe.
+                float hdrSunGain = 1.0 + (safeHeadroom - 1.0) * 0.72;
+                sky += sunGlowLin * ((sunCore + coreGlow) * hdrSunGain + midScatter + wideWash);
+
+                float horizonBand = exp(-pow(abs(uv.y - 0.86) / 0.23, 2.0));
                 float horizBias = exp(-abs(uv.x - uSunAnchor.x) * 1.35);
-                sky += uSunGlowRGB * horizonBand * (0.06 + 0.13 * horizBias) * clearFactor;
+                sky += sunGlowLin * horizonBand * (0.05 + 0.11 * horizBias) * clearFactor;
             }
 
-            float nightClear = uNightWeight * (1.0 - uCloudCover * 0.82) * (1.0 - uHaze * 0.65);
+            // 3. Spectral twinkling stars + 3D phased moon with Earthshine & soft halo
+            float nightClear = safeNight * (1.0 - safeCloud * 0.82) * (1.0 - safeHaze * 0.65);
             if (nightClear > 0.04) {
-                float stars = starField(uv, aspect, uTime);
-                sky += float3(0.86, 0.91, 1.0) * stars * nightClear * 0.62;
+                float3 stars = spectralStarField(uv, aspect, uTime, uSeed);
+                sky += stars * nightClear * 0.65;
             }
 
             if (uMoonVisibility > 0.05) {
@@ -123,8 +173,8 @@ object AtmosphericSkyShader {
                 float2 md = (uv - moonCenter) * float2(aspect, 1.0);
                 float mDist = length(md);
                 float moonR = 0.028;
-                float halo = exp(-mDist * 7.5) * 0.14 * uMoonVisibility;
-                sky += float3(0.74, 0.82, 0.96) * halo;
+                float halo = exp(-mDist * (7.5 - safeHaze * 2.4)) * (0.13 + 0.07 * safeHaze) * uMoonVisibility;
+                sky += float3(0.54, 0.68, 0.92) * halo;
 
                 float disc = 1.0 - smoothstep(moonR - 0.002, moonR + 0.003, mDist);
                 if (disc > 0.001) {
@@ -134,42 +184,70 @@ object AtmosphericSkyShader {
                     float3 normal = float3(normP.x, normP.y, zSphere);
                     float3 lightDir = normalize(float3(sin(phaseAngle), 0.12, -cos(phaseAngle)));
                     float lit = smoothstep(-0.08, 0.14, dot(normal, lightDir));
-                    float3 moonColor = mix(uZenithRGB * 1.35, float3(0.93, 0.95, 0.98), lit);
+                    float mare = valueNoise(normP * 3.8 + float2(2.4, 5.1));
+                    float3 earthshine = zenithLin * 1.45 + float3(0.012, 0.018, 0.032);
+                    float3 sunlit = float3(0.88, 0.91, 0.96) * (0.86 + 0.14 * mare) * (1.0 + (safeHeadroom - 1.0) * 0.28);
+                    float3 moonColor = mix(earthshine, sunlit, lit);
                     sky = mix(sky, moonColor, disc * uMoonVisibility * 0.92);
                 }
             }
 
-            if (uCloudCover > 0.05) {
+            // 4. 3-layer perspective clouds with directional Beer-Lambert self-shadowing & silver lining
+            if (safeCloud > 0.05) {
                 float windVel = clamp(uWindVectorX, -1.0, 1.0) * 0.022;
-                float2 baseUV = float2(uv.x * aspect * 1.28, uv.y * 2.10);
-                float mainCloud = cloudFBM(baseUV, float2(windVel, 0.0025), uTime, uStratusRatio);
-                float highCloud = cloudFBM(baseUV * 1.75 + float2(7.3, 4.1), float2(windVel * 1.45, 0.0015), uTime, 0.25);
-                float combinedCloud = clamp(mainCloud * 0.78 + highCloud * 0.34, 0.0, 1.0);
+                float persp = 1.0 + smoothstep(0.0, 0.88, uv.y) * 0.85;
+                float2 perspUV = float2(
+                    (uv.x - 0.5) * aspect * persp + 0.5,
+                    uv.y * 2.10 * (0.85 + 0.35 * uv.y)
+                ) + float2(uSeed * 13.7, uSeed * 7.3);
+
+                float cirrus = cloudFBM(perspUV * 1.85 + float2(7.3, 4.1), float2(windVel * 1.55, 0.0014), uTime, 0.22);
+                float cumulus = cloudFBM(perspUV, float2(windVel, 0.0024), uTime, safeStratus * 0.72);
+                float nimbus = cloudFBM(perspUV * 0.78 + float2(3.1, 11.7), float2(windVel * 0.72, 0.0032), uTime, max(safeStratus, 0.75));
+
+                float2 sunDir2D = normalize((uSunAnchor - uv) * float2(aspect, 1.0) + float2(0.0001, -0.0001));
+                float cumulusSunSample = cloudFBM(perspUV + sunDir2D * 0.085, float2(windVel, 0.0024), uTime, safeStratus * 0.72);
+                float opticalTau = cumulusSunSample * (1.15 + safeCloud * 1.35 + safeRain * 0.85);
+                float selfShadow = exp(-opticalTau);
+                float powder = 1.0 - exp(-cumulus * 3.0);
+
+                float combinedCloud = clamp(cumulus * 0.62 + cirrus * 0.24 + nimbus * (0.20 + 0.26 * safeStratus), 0.0, 1.0);
                 float verticalMask = 1.0 - smoothstep(0.08, 0.96, uv.y);
+
                 float2 sunDelta = (uv - uSunAnchor) * float2(aspect, 1.0);
-                float sunSilver = exp(-length(sunDelta) * 2.6) * uDayWeight * (1.0 - uStratusRatio * 0.65);
-                float3 cloudDay = mix(float3(0.94, 0.96, 0.99), uMidRGB * 0.80, uCloudCover * 0.60) + uSunGlowRGB * sunSilver * 0.22;
-                float3 cloudNight = mix(uMidRGB * 0.92, uHorizonRGB * 0.85, 0.35);
-                float3 cloudTint = mix(cloudDay, cloudNight, uNightWeight);
-                sky = mix(sky, cloudTint, combinedCloud * uCloudCover * verticalMask * mix(0.28, 0.44, uStratusRatio));
+                float sunSilver = exp(-length(sunDelta) * 2.7) * safeDay * (1.0 - safeStratus * 0.58) * (1.0 + (safeHeadroom - 1.0) * 0.48);
+
+                float3 cloudBaseDay = mix(midLin * 0.58, float3(0.88, 0.92, 0.98), selfShadow * powder);
+                cloudBaseDay = mix(cloudBaseDay, midLin * 0.28, safeRain * 0.68);
+                cloudBaseDay += sunGlowLin * sunSilver * 0.26 * (1.0 - cumulus * 0.42);
+                float3 cloudNight = mix(midLin * 0.86, horizonLin * 0.76, 0.35);
+                float3 cloudTint = mix(cloudBaseDay, cloudNight, safeNight);
+
+                sky = mix(sky, cloudTint, combinedCloud * safeCloud * verticalMask * mix(0.28, 0.46, safeStratus));
             }
 
-            if (uHaze > 0.04) {
-                float opticalDepth = uHaze * (0.25 + 0.75 * smoothstep(0.25, 1.0, uv.y));
-                float transmittance = exp(-opticalDepth * 0.78);
-                float3 fogColor = mix(uHorizonRGB * 1.04, uMidRGB * 0.96, 0.25);
+            // 5. Beer-Lambert fog/haze extinction strata
+            if (safeHaze > 0.04) {
+                float opticalDepth = safeHaze * (0.25 + 0.75 * smoothstep(0.22, 1.0, uv.y));
+                float transmittance = exp(-opticalDepth * 0.82);
+                float3 fogColor = mix(horizonLin * 1.04, midLin * 0.94, 0.25);
                 sky = mix(fogColor, sky, transmittance);
             }
 
+            // 6. Stochastic StormFlashTimeline cloud-internal illumination
             if (uThunder > 0.01) {
-                float upperFlash = 1.0 - smoothstep(0.02, 0.62, uv.y);
-                float localCloud = valueNoise(float2(uv.x * aspect * 2.4 + 3.1, uv.y * 2.8));
-                sky += float3(0.72, 0.82, 1.0) * uThunder * upperFlash * (0.55 + 0.45 * localCloud) * 0.26;
+                float upperFlash = 1.0 - smoothstep(0.02, 0.64, uv.y);
+                float localCloud = valueNoise(float2(uv.x * aspect * 2.6 + uSeed * 5.3, uv.y * 3.0));
+                float flashHdrGain = 1.0 + (safeHeadroom - 1.0) * 0.55;
+                sky += float3(0.56, 0.72, 1.0) * uThunder * upperFlash * (0.50 + 0.50 * localCloud) * 0.32 * flashHdrGain;
             }
 
-            sky = softToneMapSky(sky);
-            float dither = (hash21(fragCoord + fract(uTime * 0.25)) - 0.5) / 255.0;
-            sky = clamp(sky + dither, 0.0, 1.0);
+            // 7. Display-referred HDR-aware soft tone map + triangular dithering
+            sky = softToneMapSky(sky, safeHeadroom);
+            float d1 = hash21(fragCoord + fract(uTime * 0.25));
+            float d2 = hash21(fragCoord + float2(17.3, 41.9) + fract(uTime * 0.37));
+            float dither = (d1 + d2 - 1.0) / 255.0;
+            sky = clamp(sky + dither, 0.0, safeHeadroom);
             return half4(sky, 1.0);
         }
     """
@@ -186,17 +264,36 @@ object AtmosphericSkyShader {
         height: Float,
         timeSec: Float,
         skyFrame: AtmosphericOpticsEngine.SkyOpticalFrame,
-        state: WeatherRenderState
-    ): Unit {
+        state: WeatherRenderState,
+        hdrHeadroom: Float = HdrCapabilityResolver.SDR_HEADROOM,
+        thunderGlow: Float? = null
+    ) {
         val z = skyFrame.stops[0]
         val m = skyFrame.stops[2]
         val h = skyFrame.stops[4]
-        val thunder = if (state.thunderstormIntensity > 0.01f) {
-            restrainedThunderPulse(timeSec.toDouble()).toFloat() * state.thunderstormIntensity
-        } else 0f
+        val safeTime = if (timeSec.isFinite()) timeSec else 0f
+        val safeSeed = if (state.deterministicSeed.isFinite()) state.deterministicSeed else 0f
+        val safeHeadroom = if (hdrHeadroom.isFinite()) {
+            hdrHeadroom.coerceIn(HdrCapabilityResolver.SDR_HEADROOM, HdrCapabilityResolver.MAX_UI_SAFE_HEADROOM)
+        } else {
+            HdrCapabilityResolver.SDR_HEADROOM
+        }
+        val thunder = when {
+            state.thunderstormIntensity <= 0.01f -> 0f
+            thunderGlow != null && thunderGlow.isFinite() -> thunderGlow.coerceIn(0f, 1f)
+            else -> StormFlashTimeline.sample(safeTime.toDouble(), safeSeed.toDouble()).cloudGlow * state.thunderstormIntensity
+        }
+        val rainIntensity = when (state.precipitationKind) {
+            WeatherPrecipitationKind.DRIZZLE,
+            WeatherPrecipitationKind.RAIN,
+            WeatherPrecipitationKind.HEAVY_RAIN,
+            WeatherPrecipitationKind.SLEET -> state.precipitationIntensity.coerceIn(0f, 1f)
+            WeatherPrecipitationKind.NONE,
+            WeatherPrecipitationKind.SNOW -> 0f
+        }
 
         shader.setFloatUniform("uResolution", width.coerceAtLeast(1f), height.coerceAtLeast(1f))
-        shader.setFloatUniform("uTime", timeSec)
+        shader.setFloatUniform("uTime", safeTime)
         shader.setFloatUniform("uSunAnchor", state.solarAnchorX, state.solarAnchorY)
         shader.setFloatUniform("uZenithRGB", ((z ushr 16) and 0xFF) / 255f, ((z ushr 8) and 0xFF) / 255f, (z and 0xFF) / 255f)
         shader.setFloatUniform("uMidRGB", ((m ushr 16) and 0xFF) / 255f, ((m ushr 8) and 0xFF) / 255f, (m and 0xFF) / 255f)
@@ -215,6 +312,9 @@ object AtmosphericSkyShader {
         shader.setFloatUniform("uNightWeight", state.nightWeight)
         shader.setFloatUniform("uLunarPhase", state.lunarPhase)
         shader.setFloatUniform("uMoonVisibility", state.moonVisibility)
+        shader.setFloatUniform("uHdrHeadroom", safeHeadroom)
+        shader.setFloatUniform("uSeed", safeSeed)
+        shader.setFloatUniform("uRainIntensity", rainIntensity)
     }
 
     fun restrainedThunderPulse(elapsedSec: Double): Double {

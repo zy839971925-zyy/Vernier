@@ -4,22 +4,16 @@
 
 | 能力 | Android（`app/`） | iOS（`ios/`） | 状态 |
 | --- | --- | --- | --- |
-| 实况、逐时、逐日预报 | Open-Meteo `current/hourly/daily` | 同左 | 已实现 |
-| 空气质量（US AQI / EAQI / PM2.5 / PM10） | 同左（已移除 Open-Meteo 不支持的 `current=co/no2/so2/o3` 参数） | 同左 | 已实现 |
-| CO / NO₂ / SO₂ / O₃ 气体 | DTO 可空，当前不从 `current=` 请求（可后续经 `hourly` 补） | 模型可空，当前同左 | 部分实现 |
-| 湿度、海平面气压 | 可空展示，无数据占位 | 可空展示，无数据占位 | 已实现 |
-| 阵风、云量、降雪、短波辐射 | 当前 + 逐时已接 | 模型已扩展，UI 覆盖以页面为准 | 部分实现 |
-| 7 日雨量/降雪/降水时长/最大阵风 | 日尺度已接 | 模型已扩展 | 部分实现 |
-| 雷达实况 | RainViewer 过去帧 | RainViewer 过去帧 | 已实现 |
-| 雷达未来推演 | Open-Meteo 5×5 网格上采样 | Open-Meteo 5×5 网格上采样 | 已实现（推演，非实况） |
-| 雷达底图 | Esri World Light/Dark Gray + OSM 兜底 | 同左 | 已实现 |
-| 城市搜索 | 内置目录（本地可单字匹配）+ Open-Meteo 地理编码；远程查询至少 2 字 | Open-Meteo 地理编码；结果列表需输入至少 2 字才展示（`CitiesPage.swift` 的 `key.count < 2`），底层 `search(for:)` 以 1 字触发 | 已实现（路径与可见阈值不同） |
-| 定位与地名 | FUSED/GPS/NETWORK + Geocoder → Nominatim → 兜底 | CoreLocation + CLGeocoder | 已实现；精度门待验证 |
-| 温度单位 | 摄氏/华氏 | 摄氏/华氏 | 已实现 |
-| 拨盘触觉与声音 | 分档触觉 + 短音，尊重系统开关 | 触觉分档，声音层较弱 | 部分实现 |
-| 桌面小组件 | Glance 小组件（读本地缓存，随选城刷新） | 无 | 平台差异 |
-| 导航 | 浮动可展开玻璃胶囊（Haze） | 顶部液态玻璃胶囊 + 紧凑可展开（`GlassEffectContainer`） | 已实现（形态按平台原生） |
-| iPad 自适应 | 大屏双栏雷达/仪表 | 四档布局 + Stage Manager 去抖/滞回 | 已实现；真机待验证 |
+| 实况、逐时、逐日预报 | Open-Meteo（默认）或和风天气 v7/v1 | 同左 | 已实现（7.0 多源统一模型） |
+| 多数据源模式与 BYOK 凭据 | `OPEN_METEO_ONLY` / `QWEATHER_PRIMARY` / `HYBRID_SUPPLEMENT`，`AndroidKeyStore` + Ed25519 JWT | 同左，`Keychain` + CryptoKit Ed25519 | 已实现（待真机实测和风接口） |
+| 空气质量、预警、分钟降水、生活指数 | Open-Meteo AQI + 和风天气 v1/v7 增强（含归因元数据与缺字段不伪造 `null` 表达） | 同左 | 已实现 |
+| 阵风、云量、降雪、太阳辐射、月相 | 实况、逐时、逐日全量扩展并在传感阵与天体地平仪展示 | 同左 | 已实现 |
+| HDR / EDR 物理天光与大气引擎 2.0 | `COLOR_MODE_HDR` + API 34/35 headroom + AGSL 2.0 + `AtmosphereScheduler` | `CAMetalLayer` `.rgba16Float` + `extendedLinearDisplayP3` + 场景级 EDR + `AtmosphereEngine2.metal` | 已实现（待云端编译与真机验证） |
+| 雷达实况、推演与底图 | RainViewer 过去帧 + Open-Meteo 5×5 推演 + Esri/OSM 底图 | 同左 | 已实现（推演非实况） |
+| 城市搜索与定位 | 内置目录 + 地理编码；FUSED/GPS/NETWORK + Geocoder | 地理编码 + `CoreLocation` + `CLGeocoder` | 已实现 |
+| 温度/风速单位、拨盘触觉 | 分档触觉与短音，尊重系统开关 | `CoreHaptics` 分档与系统触觉联动 | 已实现 |
+| 桌面小组件与系统集成 | Glance 小组件（实时随选城刷新） | `AppIntents` 已集成；`ios/WidgetExtension/VernierWidgets.swift` 源码预置，因 CI 单描述文件签名暂未加入 `project.yml` | 平台配置差异 |
+| 导航与动态窗口 | 左下角可展开玻璃胶囊（Haze） | 顶部液态玻璃胶囊（iOS 26 `GlassEffectContainer`）+ 父容器空间驱动布局与自由窗口连续性 | 已实现（iPad/macOS/真机待验证） |
 
 ## 已实现但仍待真机确认
 

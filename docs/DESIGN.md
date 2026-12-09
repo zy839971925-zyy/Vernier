@@ -24,8 +24,8 @@ Vernier 的界面以仪表为核心：大号点阵温度、环形指针和时间
 
 ## 自适应布局与台前调度
 
-- iOS 四档布局（`LayoutMetrics`：compact / medium / expandedStandard / expandedUltra），宽屏双栏座舱、窄窗回退滚动；iPad 横屏雷达圆盘按可用高度放大，与右侧工具区平衡（参考 v6.1.4 截图）。
-- Stage Manager/自由窗口下，尺寸变化经去抖（约 150 ms）与滞回后切换布局；天幕固定 30 Hz 上限，窗口缩放时不堆积、不产生竖纹；小窗保留滚动兜底，压缩到小窗后翻转、展开回全屏均应恢复可用。
+- iOS 布局架构升级为纯父容器可用空间驱动：根 `GeometryReader` 读取当前可用尺寸与安全区后通过环境键 `LayoutTierAnchor` 向下分发，配合 `VernierCockpitLayout` 切换单/双栏座舱，彻底消除旧版 `onGeometryChange` 写 `@State` 引发的裁切与尺寸反馈环。
+- Stage Manager、分屏、滑移与自由缩放均保持当前时段、滚动位置与城市连续性，且前景色调与 GPU `VernierMetalSkyView` 渲染循环完全解耦；`AtmosphereScheduler` / `AtmosphereClockController` 按活跃状态与热降级调节帧率，不依赖固定 30 FPS 锁帧。
 - Android 拨盘顶部链路：顶罩与安全余白保证拨盘不贴状态栏边缘被矩形视口平切。
 
 ## 组件行为与状态

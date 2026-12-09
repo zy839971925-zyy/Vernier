@@ -139,15 +139,15 @@ object WmoWeatherMapper {
      */
     fun buildInstrumentNote(
         slot: HourlyWeatherSlot,
-        todayHighC: Double,
-        todayLowC: Double,
+        todayHighC: Double?,
+        todayLowC: Double?,
         unit: TempUnit,
         upcomingSlots: List<HourlyWeatherSlot> = emptyList(),
         aqi: AirQualitySnapshot? = null
     ): Pair<String, Boolean> {
         val tempDisp = formatTempNumber(slot.tempC, unit)
         val beaufort = toBeaufortScale(slot.windSpeedKmh)
-        val swing = (todayHighC - todayLowC).roundToInt()
+        val swing = if (todayHighC != null && todayLowC != null) (todayHighC - todayLowC).roundToInt() else null
         fun precipCode(code: Int) = code in 51..67 || code in 71..77 || code in 80..86 || code in 95..99
         fun dayPrefix(next: HourlyWeatherSlot) = when (next.dayOffset) {
             slot.dayOffset -> ""
@@ -159,14 +159,14 @@ object WmoWeatherMapper {
         val isRainingNow = slot.precipMm >= 0.1 || precipCode(slot.weatherCode)
 
         if (slot.weatherCode in 95..99) return "局地伴有雷电与阵风，留意躲避" to true
-        if (slot.tempC <= 1.0 && (slot.precipProbPercent >= 35 || slot.weatherCode == 48)) {
+        if (slot.tempC <= 1.0 && ((slot.precipProbPercent ?: 0) >= 35 || slot.weatherCode == 48)) {
             return "近地面 ${tempDisp}°，路面留意结冰" to true
         }
         if (slot.weatherCode in 45..48) return "能见度偏低，路面多雾留意行车" to true
 
         if (isRainingNow && upcomingSlots.isNotEmpty()) {
             val stopSlot = upcomingSlots.take(12).firstOrNull {
-                it.precipMm < 0.1 && it.precipProbPercent < 35 && !precipCode(it.weatherCode)
+                it.precipMm < 0.1 && (it.precipProbPercent ?: 0) < 35 && !precipCode(it.weatherCode)
             }
             return if (stopSlot != null) {
                 "降水预计 ${dayPrefix(stopSlot)}${stopSlot.displayTime} 前后停歇" to true
@@ -176,7 +176,7 @@ object WmoWeatherMapper {
         }
 
         val upcomingRain = upcomingSlots.take(12).firstOrNull {
-            it.precipProbPercent >= 45 || it.precipMm >= 0.2
+            (it.precipProbPercent ?: 0) >= 45 || it.precipMm >= 0.2
         }
         if (upcomingRain != null) {
             val change = if (precipCode(upcomingRain.weatherCode)) {
@@ -194,8 +194,8 @@ object WmoWeatherMapper {
         if (slot.tempC >= 28.0 && (slot.humidityPercent ?: 0) >= 70) {
             return "湿热明显，外出注意防暑补水" to false
         }
-        if (slot.uvIndex >= 7.0 && slot.isDay) return "紫外线较强，午间注意防晒" to false
-        if (swing >= 10) return "日温差 ${swing}°，早晚留意添衣" to false
+        if ((slot.uvIndex ?: 0.0) >= 7.0 && slot.isDay) return "紫外线较强，午间注意防晒" to false
+        if (swing != null && swing >= 10) return "日温差 ${swing}°，早晚留意添衣" to false
         if (upcomingSlots.isEmpty()) return "暂无后续逐时数据" to false
         return (if (slot.isDay) "未来 12 小时天气平稳，适宜出行" else "夜间天气平稳，无明显降水") to false
     }

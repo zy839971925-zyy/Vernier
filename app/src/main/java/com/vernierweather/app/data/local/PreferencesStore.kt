@@ -8,12 +8,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.vernierweather.app.domain.model.CityRecord
 import com.vernierweather.app.domain.model.ColorMode
 import com.vernierweather.app.domain.model.GlassLevel
+import com.vernierweather.app.domain.model.QWeatherAuthMode
 import com.vernierweather.app.domain.model.TempUnit
 import com.vernierweather.app.domain.model.ThemePreference
 import com.vernierweather.app.domain.model.TypographyStyle
 import com.vernierweather.app.domain.model.UserPreferences
 import com.vernierweather.app.data.provider.WeatherProviderId
 import com.vernierweather.app.domain.model.WeatherBundle
+import com.vernierweather.app.domain.model.WeatherDataSourceMode
+import com.vernierweather.app.domain.model.WeatherRefreshPolicy
 import com.vernierweather.app.domain.model.WindUnit
 import com.vernierweather.app.domain.model.deduplicateCities
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import android.util.Log
@@ -47,6 +51,10 @@ class PreferencesStore(private val context: Context) {
         val ACTIVE_CITY = stringPreferencesKey("active_city_id")
         val SAVED_CITIES = stringPreferencesKey("saved_cities_json")
         val HAS_PROMPTED_LOCATION_ONCE = booleanPreferencesKey("has_prompted_location_once")
+        val DATA_SOURCE_MODE = stringPreferencesKey("data_source_mode")
+        val QWEATHER_HOST = stringPreferencesKey("qweather_host")
+        val QWEATHER_AUTH_MODE = stringPreferencesKey("qweather_auth_mode")
+        val REFRESH_POLICY = stringPreferencesKey("refresh_policy")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.konghouDataStore.data.map { prefs ->
@@ -70,7 +78,17 @@ class PreferencesStore(private val context: Context) {
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             soundEnabled = prefs[Keys.SOUND] ?: true,
             activeCityId = prefs[Keys.ACTIVE_CITY] ?: "shanghai",
-            hasPromptedLocationOnce = prefs[Keys.HAS_PROMPTED_LOCATION_ONCE] ?: false
+            hasPromptedLocationOnce = prefs[Keys.HAS_PROMPTED_LOCATION_ONCE] ?: false,
+            dataSourceMode = prefs[Keys.DATA_SOURCE_MODE]?.let {
+                runCatching { WeatherDataSourceMode.valueOf(it) }.getOrNull()
+            } ?: WeatherDataSourceMode.OPEN_METEO_ONLY,
+            qweatherHost = prefs[Keys.QWEATHER_HOST].orEmpty(),
+            qweatherAuthMode = prefs[Keys.QWEATHER_AUTH_MODE]?.let {
+                runCatching { QWeatherAuthMode.valueOf(it) }.getOrNull()
+            } ?: QWeatherAuthMode.API_KEY,
+            refreshPolicy = prefs[Keys.REFRESH_POLICY]?.let {
+                runCatching { WeatherRefreshPolicy.valueOf(it) }.getOrNull()
+            } ?: WeatherRefreshPolicy.MINUTES_15
         )
     }
 
@@ -140,6 +158,36 @@ class PreferencesStore(private val context: Context) {
         context.konghouDataStore.edit { it[Keys.HAS_PROMPTED_LOCATION_ONCE] = true }
     }
 
+    suspend fun updateDataSourceMode(mode: WeatherDataSourceMode) {
+        context.konghouDataStore.edit { it[Keys.DATA_SOURCE_MODE] = mode.name }
+    }
+
+    suspend fun updateQWeatherHost(host: String) {
+        context.konghouDataStore.edit { it[Keys.QWEATHER_HOST] = host }
+    }
+
+    suspend fun updateQWeatherAuthMode(mode: QWeatherAuthMode) {
+        context.konghouDataStore.edit { it[Keys.QWEATHER_AUTH_MODE] = mode.name }
+    }
+
+    suspend fun updateRefreshPolicy(policy: WeatherRefreshPolicy) {
+        context.konghouDataStore.edit { it[Keys.REFRESH_POLICY] = policy.name }
+    }
+
+    suspend fun updateDataSourceConfig(
+        mode: WeatherDataSourceMode,
+        host: String,
+        authMode: QWeatherAuthMode,
+        refreshPolicy: WeatherRefreshPolicy
+    ) {
+        context.konghouDataStore.edit {
+            it[Keys.DATA_SOURCE_MODE] = mode.name
+            it[Keys.QWEATHER_HOST] = host
+            it[Keys.QWEATHER_AUTH_MODE] = authMode.name
+            it[Keys.REFRESH_POLICY] = refreshPolicy.name
+        }
+    }
+
     suspend fun setCurrentLocationCity(located: CityRecord) {
         context.konghouDataStore.edit { prefs ->
             val current = prefs[Keys.SAVED_CITIES]
@@ -172,11 +220,29 @@ class WeatherCacheStore(private val context: Context) {
     fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): Boolean =
         delegate.saveBundle(bundle, providerId)
 
+    fun saveBundle(
+        bundle: WeatherBundle,
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode
+    ): Boolean = delegate.saveBundle(bundle, providerId, mode)
+
     fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? =
         delegate.loadBundle(cityId, providerId)
 
+    fun loadBundle(
+        cityId: String,
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode
+    ): WeatherBundle? = delegate.loadBundle(cityId, providerId, mode)
+
     fun cacheKey(providerId: WeatherProviderId, cityId: String): String =
         delegate.cacheKey(providerId, cityId)
+
+    fun cacheKey(
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode,
+        cityId: String
+    ): String = delegate.cacheKey(providerId, mode, cityId)
 }
 
 /**
@@ -190,8 +256,16 @@ class WeatherCacheFileStore(cacheDir: File) {
 
     private fun lockFor(key: String): Any = locks.computeIfAbsent(key) { Any() }
 
-    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): Boolean {
-        val key = cacheKey(providerId, bundle.city.id)
+    fun saveBundle(bundle: WeatherBundle, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): Boolean =
+        saveBundleByKey(cacheKey(providerId, bundle.city.id), bundle)
+
+    fun saveBundle(
+        bundle: WeatherBundle,
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode
+    ): Boolean = saveBundleByKey(cacheKey(providerId, mode, bundle.city.id), bundle)
+
+    private fun saveBundleByKey(key: String, bundle: WeatherBundle): Boolean {
         synchronized(lockFor(key)) {
             var tmp: File? = null
             try {
@@ -210,6 +284,25 @@ class WeatherCacheFileStore(cacheDir: File) {
                 tmp?.takeIf { it.exists() }?.delete()
             }
         }
+    }
+
+    fun loadBundle(
+        cityId: String,
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode
+    ): WeatherBundle? {
+        val modeKey = cacheKey(providerId, mode, cityId)
+        val modeScoped = File(dir, "$modeKey.json")
+        if (modeScoped.exists()) {
+            val decoded = runCatching {
+                json.decodeFromString<WeatherBundle>(modeScoped.readText())
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        if (mode == WeatherDataSourceMode.OPEN_METEO_ONLY && providerId == WeatherProviderId.OPEN_METEO) {
+            return loadBundle(cityId, providerId)
+        }
+        return null
     }
 
     fun loadBundle(cityId: String, providerId: WeatherProviderId = WeatherProviderId.OPEN_METEO): WeatherBundle? {
@@ -241,6 +334,12 @@ class WeatherCacheFileStore(cacheDir: File) {
 
     fun cacheKey(providerId: WeatherProviderId, cityId: String): String =
         "${providerId.wireKey}_${sanitizeId(cityId)}"
+
+    fun cacheKey(
+        providerId: WeatherProviderId,
+        mode: WeatherDataSourceMode,
+        cityId: String
+    ): String = "${providerId.wireKey}_${mode.name.lowercase(Locale.US)}_${sanitizeId(cityId)}"
 
     private fun sanitizeId(id: String): String =
         id.replace(Regex("[^a-zA-Z0-9_-]"), "_")

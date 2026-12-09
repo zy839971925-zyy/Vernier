@@ -46,6 +46,8 @@ import com.vernierweather.app.R
 import com.vernierweather.app.domain.model.WeatherGlyphType
 import com.vernierweather.app.data.local.PreferencesStore
 import com.vernierweather.app.data.local.WeatherCacheStore
+import com.vernierweather.app.data.provider.WeatherProviderId
+import com.vernierweather.app.domain.model.WeatherDataSourceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -67,7 +69,13 @@ private object WidgetPalette {
 private suspend fun loadWidgetState(context: Context): Triple<WeatherBundle?, TempUnit, TypographyStyle> =
     withContext(Dispatchers.IO) {
         val prefs = PreferencesStore(context).preferencesFlow.first()
-        Triple(WeatherCacheStore(context).loadBundle(prefs.activeCityId), prefs.tempUnit, prefs.typographyStyle)
+        val providerId = if (prefs.dataSourceMode == WeatherDataSourceMode.QWEATHER_PRIMARY) {
+            WeatherProviderId.QWEATHER
+        } else {
+            WeatherProviderId.OPEN_METEO
+        }
+        val bundle = WeatherCacheStore(context).loadBundle(prefs.activeCityId, providerId, prefs.dataSourceMode)
+        Triple(bundle, prefs.tempUnit, prefs.typographyStyle)
     }
 
 class KonghouMatrixWidget : GlanceAppWidget() {
@@ -94,8 +102,8 @@ class KonghouMatrixWidget : GlanceAppWidget() {
 private fun KonghouMatrixWidgetContent(bundle: WeatherBundle?, tempBitmap: Bitmap, tempUnit: TempUnit, typographyStyle: TypographyStyle = TypographyStyle.MATRIX) {
     val city = bundle?.city?.name ?: "Vernier"
     val cond = bundle?.let { WmoWeatherMapper.toChineseShortName(it.currentWeatherCode, it.currentIsDay) } ?: "待同步"
-    val hi = bundle?.let { "${WmoWeatherMapper.formatTempNumber(it.todayHighC, tempUnit)}°" } ?: "--"
-    val lo = bundle?.let { "${WmoWeatherMapper.formatTempNumber(it.todayLowC, tempUnit)}°" } ?: "--"
+    val hi = bundle?.todayHighC?.let { "${WmoWeatherMapper.formatTempNumber(it, tempUnit)}°" } ?: "--"
+    val lo = bundle?.todayLowC?.let { "${WmoWeatherMapper.formatTempNumber(it, tempUnit)}°" } ?: "--"
 
     Column(
         modifier = GlanceModifier
@@ -299,7 +307,7 @@ private object WidgetDotMatrixRenderer {
 
 private fun weatherIconResource(bundle: WeatherBundle): Int = when (
     WmoWeatherMapper.toGlyphType(
-        bundle.currentWeatherCode, bundle.currentIsDay, bundle.currentWindKmh, bundle.currentPrecipMm
+        bundle.currentWeatherCode, bundle.currentIsDay, bundle.currentWindKmh ?: 0.0, bundle.currentPrecipMm ?: 0.0
     )
 ) {
     WeatherGlyphType.CLEAR_DAY -> R.drawable.ic_vernier_clear_day

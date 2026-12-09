@@ -73,6 +73,20 @@ struct SolarHorizonCard: View {
                         Text("日落 \(state.set)")
                             .font(.caption.monospacedDigit().weight(.medium))
                     }
+
+                    if let moonPhase = activeDay?.moonPhaseName, !moonPhase.isEmpty {
+                        HStack(spacing: 8) {
+                            Text("月相 · \(moonPhase)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.primary.opacity(0.72))
+                            Spacer()
+                            if let mr = activeDay?.moonrise, let ms = activeDay?.moonset {
+                                Text("月出 \(forecast.clock(mr)) · 月落 \(forecast.clock(ms))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.primary.opacity(0.62))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -233,31 +247,76 @@ struct AtmosphericSensorsCard: View {
             repeating: GridItem(.flexible(), spacing: 18, alignment: .topLeading),
             count: max(2, min(3, columns))
         )
-        let feelsDelta = (reading.feelsLike ?? reading.temperature ?? 0) - (reading.temperature ?? 0)
-        let feelsDeltaInt = Int(feelsDelta.rounded())
-        let feelsTag = feelsDeltaInt > 0 ? "+\(feelsDeltaInt)°" : (feelsDeltaInt < 0 ? "\(feelsDeltaInt)°" : "±0°")
-        let feelsNote = feelsDelta <= -1.5 ? "风寒偏冷" : (feelsDelta >= 1.5 ? "湿热偏暖" : "与实测温度接近")
+        let feelsDelta: Double? = {
+            guard let feels = reading.feelsLike, let temp = reading.temperature else { return nil }
+            return feels - temp
+        }()
+        let feelsTag: String = {
+            guard let delta = feelsDelta else { return "" }
+            let rounded = Int(delta.rounded())
+            return rounded > 0 ? "+\(rounded)°" : (rounded < 0 ? "\(rounded)°" : "±0°")
+        }()
+        let feelsNote: String = {
+            guard let delta = feelsDelta else {
+                return reading.feelsLike == nil ? "待同步" : "体感实测"
+            }
+            return delta <= -1.5 ? "风寒偏冷" : (delta >= 1.5 ? "湿热偏暖" : "与实测温度接近")
+        }()
 
-        let uv = reading.uv ?? 0
-        let uvLabel = uv >= 11 ? "极强" : uv >= 8 ? "很强" : uv >= 6 ? "强" : uv >= 3 ? "中等" : "弱"
+        let uvVal = reading.uv
+        let uvText = uvVal.map { $0 >= 11 ? "11+" : "\(Int($0.rounded()))" } ?? "—"
+        let uvLabel: String = {
+            guard let uv = uvVal else { return "" }
+            return uv >= 11 ? "极强" : uv >= 8 ? "很强" : uv >= 6 ? "强" : uv >= 3 ? "中等" : "弱"
+        }()
+        let uvNote: String = {
+            guard let uv = uvVal else { return "待同步" }
+            return uv >= 6 ? "午间减少直晒" : "日照强度适中"
+        }()
 
         let aqi = forecast.aqi
-        let pmTag = forecast.pm25.map { "PM2.5 \(Int($0.rounded()))" } ?? "PM2.5 --"
+        let aqiSubTag: String = {
+            var parts: [String] = []
+            if let std = forecast.aqiStandard, !std.isEmpty {
+                parts.append(std)
+            }
+            if let pm = forecast.pm25 {
+                parts.append("PM2.5 \(Int(pm.rounded()))")
+            }
+            return parts.joined(separator: " · ")
+        }()
+        let aqiNote: String = {
+            guard let level = forecast.aqiCategory ?? forecast.aqiLevelLabel() else { return "待同步" }
+            if let primary = forecast.primaryPollutant, !primary.isEmpty {
+                return "\(level) · 首要 \(primary)"
+            }
+            return level
+        }()
 
         let pressure = reading.pressure
-        let pText = pressure.map { "\(Int($0.rounded()))" } ?? "--"
+        let pText = pressure.map { "\(Int($0.rounded()))" } ?? "—"
         let pNote: String = {
             guard let p = pressure else { return "待同步" }
             let pInt = Int(p.rounded())
             return pInt < 1005 ? "偏低 · 气旋趋近" : (pInt > 1020 ? "偏高 · 大气稳定" : "正常 · 气压平稳")
         }()
 
-        let visKm = (reading.visibility ?? 16_000) / 1000.0
-        let visText = visKm >= 10 ? "\(Int(visKm.rounded()))" : String(format: "%.1f", visKm)
-        let visNote = visKm >= 15 ? "通透极佳" : (visKm >= 8 ? "清晰良好" : (visKm >= 3 ? "轻度朦胧" : "能见度偏低"))
+        let visKm = reading.visibility.map { $0 / 1000.0 }
+        let visText: String = {
+            guard let v = visKm else { return "—" }
+            return v >= 10 ? "\(Int(v.rounded()))" : String(format: "%.1f", v)
+        }()
+        let visNote: String = {
+            guard let v = visKm else { return "待同步" }
+            return v >= 15 ? "通透极佳" : (v >= 8 ? "清晰良好" : (v >= 3 ? "轻度朦胧" : "能见度偏低"))
+        }()
 
-        let dewC = reading.dewPoint ?? max(-10, (reading.temperature ?? 15) - 5)
-        let dewNote = dewC < 10 ? "干爽舒适" : (dewC < 16 ? "湿度适宜" : (dewC < 21 ? "微有潮感" : "闷热潮湿"))
+        let dewC = reading.dewPoint
+        let dewText = temperature(dewC, unit: unit)
+        let dewNote: String = {
+            guard let d = dewC else { return "待同步" }
+            return d < 10 ? "干爽舒适" : (d < 16 ? "湿度适宜" : (d < 21 ? "微有潮感" : "闷热潮湿"))
+        }()
 
         let gustVal = reading.windGusts
         let gustNote: String = {
@@ -269,6 +328,15 @@ struct AtmosphericSensorsCard: View {
             guard let c = cloudVal else { return "待同步" }
             return c < 20 ? "晴空" : (c < 50 ? "多云" : (c < 80 ? "多云阴" : "云蔽天"))
         }()
+        let solarVal = reading.solarRadiation ?? reading.shortwave
+        let solarText = solarVal.map { "\(Int($0.rounded()))" } ?? "—"
+        let solarNote: String = {
+            guard let s = solarVal else { return "待同步" }
+            if s < 50 { return "微弱辐射" }
+            if s < 300 { return "柔和散射" }
+            if s < 700 { return "中等日照" }
+            return "强烈日照"
+        }()
 
         WeatherInstrumentSection(
             "环境传感",
@@ -276,43 +344,48 @@ struct AtmosphericSensorsCard: View {
         ) {
             LazyVGrid(columns: gridCols, alignment: .leading, spacing: 18) {
                 sensorCell(title: "体感温度", subTag: feelsTag, value: temperature(reading.feelsLike, unit: unit), unitText: "", note: feelsNote) {
-                    FeelsLikeVernierGauge(deltaC: feelsDelta)
-                        .animation(animSpec, value: feelsDelta)
+                    FeelsLikeVernierGauge(deltaC: feelsDelta ?? 0, hasValue: feelsDelta != nil)
+                        .animation(animSpec, value: feelsDelta ?? 0)
                 }
 
-                sensorCell(title: "紫外线", subTag: "", value: uv >= 11 ? "11+" : "\(Int(uv.rounded()))", unitText: uvLabel, note: uv >= 6 ? "午间减少直晒" : "日照强度适中") {
-                    UvDotMatrixGauge(uvVal: uv)
-                        .animation(animSpec, value: uv)
+                sensorCell(title: "紫外线", subTag: "", value: uvText, unitText: uvLabel, note: uvNote) {
+                    UvDotMatrixGauge(uvVal: uvVal ?? 0, hasValue: uvVal != nil)
+                        .animation(animSpec, value: uvVal ?? 0)
                 }
 
-                sensorCell(title: "空气质量", subTag: pmTag, value: aqi.map(String.init) ?? "--", unitText: "AQI", note: forecast.aqiLevelLabel() ?? "待同步") {
+                sensorCell(title: "空气质量", subTag: aqiSubTag, value: aqi.map(String.init) ?? "—", unitText: aqi != nil ? "AQI" : "", note: aqiNote) {
                     AqiStepGauge(aqiVal: aqi.map(Double.init) ?? 0, hasValue: aqi != nil)
                         .animation(animSpec, value: aqi ?? 0)
                 }
 
-                sensorCell(title: "海平面气压", subTag: "", value: pText, unitText: "hPa", note: pNote) {
+                sensorCell(title: "海平面气压", subTag: "", value: pText, unitText: pressure != nil ? "hPa" : "", note: pNote) {
                     BarometerScaleGauge(hpa: pressure ?? 0, hasValue: pressure != nil)
                         .animation(animSpec, value: pressure ?? 0)
                 }
 
-                sensorCell(title: "能见度", subTag: "", value: visText, unitText: "km", note: visNote) {
-                    VisibilityOpticalGauge(visKm: visKm)
-                        .animation(animSpec, value: visKm)
+                sensorCell(title: "能见度", subTag: "", value: visText, unitText: visKm != nil ? "km" : "", note: visNote) {
+                    VisibilityOpticalGauge(visKm: visKm ?? 0, hasValue: visKm != nil)
+                        .animation(animSpec, value: visKm ?? 0)
                 }
 
-                sensorCell(title: "露点温度", subTag: "", value: temperature(dewC, unit: unit), unitText: "", note: dewNote) {
-                    DewPointZoneGauge(dewC: dewC)
-                        .animation(animSpec, value: dewC)
+                sensorCell(title: "露点温度", subTag: "", value: dewText, unitText: "", note: dewNote) {
+                    DewPointZoneGauge(dewC: dewC ?? 0, hasValue: dewC != nil)
+                        .animation(animSpec, value: dewC ?? 0)
                 }
 
-                sensorCell(title: "阵风", subTag: "", value: gustVal.map { "\(Int($0.rounded()))" } ?? "--", unitText: "km/h", note: gustNote) {
+                sensorCell(title: "阵风", subTag: "", value: gustVal.map { "\(Int($0.rounded()))" } ?? "—", unitText: gustVal != nil ? "km/h" : "", note: gustNote) {
                     GustScaleGauge(gustKmh: gustVal ?? 0, hasValue: gustVal != nil)
                         .animation(animSpec, value: gustVal ?? 0)
                 }
 
-                sensorCell(title: "云量", subTag: "", value: cloudVal.map(String.init) ?? "--", unitText: "%", note: cloudNote) {
+                sensorCell(title: "云量", subTag: "", value: cloudVal.map(String.init) ?? "—", unitText: cloudVal != nil ? "%" : "", note: cloudNote) {
                     CloudStepGauge(cloudPct: Double(cloudVal ?? 0), hasValue: cloudVal != nil)
                         .animation(animSpec, value: Double(cloudVal ?? 0))
+                }
+
+                sensorCell(title: "太阳辐射", subTag: "", value: solarText, unitText: solarVal != nil ? "W/m²" : "", note: solarNote) {
+                    SolarRadiationGauge(watts: solarVal ?? 0, hasValue: solarVal != nil)
+                        .animation(animSpec, value: solarVal ?? 0)
                 }
             }
         }
@@ -372,6 +445,7 @@ struct AtmosphericSensorsCard: View {
 
 private struct FeelsLikeVernierGauge: View, Animatable {
     var deltaC: Double
+    let hasValue: Bool
     var animatableData: Double { get { deltaC } set { deltaC = newValue } }
 
     var body: some View {
@@ -380,20 +454,20 @@ private struct FeelsLikeVernierGauge: View, Animatable {
             let padX: CGFloat = 2
             let cy = size.height * 0.5
             let step = (size.width - padX * 2) / CGFloat(n - 1)
-            let u = min(1, max(-1, deltaC / 6.0))
+            let u = hasValue ? min(1, max(-1, deltaC / 6.0)) : 0
             let f = Double(c) + u * Double(c)
             let xNeedle = padX + CGFloat(f) * step
             let moat: CGFloat = 2.4
 
             for i in 0..<n {
                 let x = padX + CGFloat(i) * step
-                if abs(x - xNeedle) < moat { continue }
+                if hasValue && abs(x - xNeedle) < moat { continue }
                 let isZero = i == c
-                let isAct = (u > 0 && i > c && i <= Int(floor(f))) || (u < 0 && i < c && i >= Int(ceil(f)))
+                let isAct = hasValue && ((u > 0 && i > c && i <= Int(floor(f))) || (u < 0 && i < c && i >= Int(ceil(f))))
                 var lh: CGFloat = (i == 5 || i == 15) ? 10 : 7.5
                 var lw: CGFloat = 1.2
                 var alpha: Double = (i == 5 || i == 15) ? 0.30 : 0.22
-                if isZero { lh = 15; lw = 1.45; alpha = 0.52 }
+                if isZero { lh = 15; lw = 1.45; alpha = hasValue ? 0.52 : 0.28 }
                 else if isAct {
                     let p = abs(Double(i - c)) / max(abs(f - Double(c)), 1.0)
                     lh = 9.0 + 2.2 * CGFloat(p)
@@ -405,21 +479,24 @@ private struct FeelsLikeVernierGauge: View, Animatable {
                 path.addLine(to: CGPoint(x: x, y: cy + lh * 0.5))
                 context.stroke(path, with: .color(.primary.opacity(alpha)), style: StrokeStyle(lineWidth: lw, lineCap: .round))
             }
-            var needle = Path()
-            needle.move(to: CGPoint(x: xNeedle, y: cy - 9.5))
-            needle.addLine(to: CGPoint(x: xNeedle, y: cy + 9.5))
-            context.stroke(needle, with: .color(.primary.opacity(0.96)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+            if hasValue {
+                var needle = Path()
+                needle.move(to: CGPoint(x: xNeedle, y: cy - 9.5))
+                needle.addLine(to: CGPoint(x: xNeedle, y: cy + 9.5))
+                context.stroke(needle, with: .color(.primary.opacity(0.96)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+            }
         }
     }
 }
 
 private struct UvDotMatrixGauge: View, Animatable {
     var uvVal: Double
+    let hasValue: Bool
     var animatableData: Double { get { uvVal } set { uvVal = newValue } }
 
     var body: some View {
         Canvas { context, size in
-            let uv = max(0, uvVal)
+            let uv = hasValue ? max(0, uvVal) : 0
             let rBase: CGFloat = 1.55, rMin: CGFloat = 1.85, rMax: CGFloat = 3.2
             let cy = size.height * 0.5 - 1.5
             let span = size.width - rMax * 2
@@ -433,8 +510,8 @@ private struct UvDotMatrixGauge: View, Animatable {
                 let lvl = Double(i + 1)
                 let r: CGFloat
                 let alpha: Double
-                if uv >= lvl { r = fullTarget; alpha = fullAlpha }
-                else if uv > Double(i) {
+                if hasValue && uv >= lvl { r = fullTarget; alpha = fullAlpha }
+                else if hasValue && uv > Double(i) {
                     let fr = uv - Double(i)
                     r = rBase + (fullTarget - rBase) * CGFloat(fr)
                     alpha = baseAlpha + (fullAlpha - baseAlpha) * fr
@@ -544,6 +621,7 @@ private struct BarometerScaleGauge: View, Animatable {
 
 private struct VisibilityOpticalGauge: View, Animatable {
     var visKm: Double
+    let hasValue: Bool
     var animatableData: Double { get { visKm } set { visKm = newValue } }
 
     var body: some View {
@@ -563,7 +641,10 @@ private struct VisibilityOpticalGauge: View, Animatable {
                 let x = padX + CGFloat(Double(k) / Double(count - 1)) * len
                 let alpha: Double
                 let barH: CGFloat
-                if d <= vEff {
+                if !hasValue {
+                    alpha = 0.16
+                    barH = 7.0
+                } else if d <= vEff {
                     alpha = 0.92 - 0.20 * pow(d / vEff, 1.6)
                     barH = 11.0
                 } else {
@@ -575,7 +656,7 @@ private struct VisibilityOpticalGauge: View, Animatable {
                 p.move(to: CGPoint(x: x, y: yCenter - barH * 0.5))
                 p.addLine(to: CGPoint(x: x, y: yCenter + barH * 0.5))
                 context.stroke(p, with: .color(.primary.opacity(alpha)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-                if k == frontIdx && v > 0 {
+                if hasValue && k == frontIdx && v > 0 {
                     let r: CGFloat = 1.2
                     let py = yCenter - barH * 0.5 - 2.8
                     context.fill(Path(ellipseIn: CGRect(x: x - r, y: py - r, width: r * 2, height: r * 2)),
@@ -588,6 +669,7 @@ private struct VisibilityOpticalGauge: View, Animatable {
 
 private struct DewPointZoneGauge: View, Animatable {
     var dewC: Double
+    let hasValue: Bool
     var animatableData: Double { get { dewC } set { dewC = newValue } }
 
     var body: some View {
@@ -606,7 +688,7 @@ private struct DewPointZoneGauge: View, Animatable {
 
             for g in 0..<groups {
                 let xStart = padX + CGFloat(g) * (wSeg + gap)
-                let active = g == gAct
+                let active = hasValue && g == gAct
                 var under = Path()
                 under.move(to: CGPoint(x: xStart, y: yBase + 2.8))
                 under.addLine(to: CGPoint(x: xStart + wSeg, y: yBase + 2.8))
@@ -614,7 +696,7 @@ private struct DewPointZoneGauge: View, Animatable {
 
                 for m in 0..<perGroup {
                     let x = xStart + CGFloat(m) * sIn
-                    if abs(x - xNeedle) < 2.2 { continue }
+                    if hasValue && abs(x - xNeedle) < 2.2 { continue }
                     let lh: CGFloat = active ? 11.0 : 7.5
                     let lw: CGFloat = active ? 1.35 : 1.15
                     let al: Double = !active ? 0.20 : (x < xNeedle ? 0.48 : 0.28)
@@ -624,10 +706,44 @@ private struct DewPointZoneGauge: View, Animatable {
                     context.stroke(p, with: .color(.primary.opacity(al)), style: StrokeStyle(lineWidth: lw, lineCap: .round))
                 }
             }
-            var needle = Path()
-            needle.move(to: CGPoint(x: xNeedle, y: yBase - 16.5))
-            needle.addLine(to: CGPoint(x: xNeedle, y: yBase))
-            context.stroke(needle, with: .color(.primary.opacity(0.96)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+            if hasValue {
+                var needle = Path()
+                needle.move(to: CGPoint(x: xNeedle, y: yBase - 16.5))
+                needle.addLine(to: CGPoint(x: xNeedle, y: yBase))
+                context.stroke(needle, with: .color(.primary.opacity(0.96)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+            }
+        }
+    }
+}
+
+private struct SolarRadiationGauge: View, Animatable {
+    var watts: Double
+    let hasValue: Bool
+    var animatableData: Double { get { watts } set { watts = newValue } }
+
+    var body: some View {
+        Canvas { context, size in
+            let count = 16
+            let padX: CGFloat = 2
+            let len = size.width - padX * 2
+            let yBase = size.height - 4.0
+            let norm = hasValue ? min(1.0, max(0.0, watts / 1000.0)) : 0.0
+            let filled = Int((norm * Double(count)).rounded(.down))
+
+            for i in 0..<count {
+                let x = padX + CGFloat(Double(i) / Double(count - 1)) * len
+                let ratio = Double(i + 1) / Double(count)
+                let h: CGFloat = 4.5 + 10.5 * CGFloat(pow(ratio, 0.85))
+                let active = hasValue && i <= filled && watts > 0
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: yBase))
+                p.addLine(to: CGPoint(x: x, y: yBase - h))
+                context.stroke(
+                    p,
+                    with: .color(.primary.opacity(active ? (0.42 + 0.50 * ratio) : 0.16)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                )
+            }
         }
     }
 }
@@ -710,6 +826,7 @@ struct SevenDayForecastCard: View {
     let unit: String
     let animate: Bool
     let feedback: Bool
+    var provenance: WeatherDataProvenance? = nil
 
     @Environment(\.colorScheme) private var scheme
     @State private var expandedDayID: Date?
@@ -850,10 +967,17 @@ struct SevenDayForecastCard: View {
                     .tracking(1.1)
                     .foregroundStyle(.primary.opacity(0.46))
                 Spacer()
-                Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
-                    .font(.caption2)
-                    .foregroundStyle(.primary.opacity(0.68))
-                    .underline()
+                if provenance?.providerId == .qweather {
+                    Link("和风天气 QWeather", destination: URL(string: "https://dev.qweather.com/")!)
+                        .font(.caption2)
+                        .foregroundStyle(.primary.opacity(0.68))
+                        .underline()
+                } else {
+                    Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
+                        .font(.caption2)
+                        .foregroundStyle(.primary.opacity(0.68))
+                        .underline()
+                }
             }
             .padding(.top, 8)
         }

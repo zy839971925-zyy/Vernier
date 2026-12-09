@@ -406,7 +406,7 @@ fun MultiDayTimeTape(
 
                     val isHourTick = step % 4 == 0
                     val isMidnight = isHourTick && slots[k].localHour == 0
-                    val rainProb = slots[k].precipProbPercent
+                    val rainProb = slots[k].precipProbPercent ?: 0
                     val hasRain = rainProb >= 30
 
                     val barAlpha = when {

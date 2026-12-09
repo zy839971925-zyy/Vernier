@@ -14,7 +14,7 @@
 
 </div>
 
-> **当前发布（v6.2.1）**：Android 6.2.1 + iOS 1.4.1。Android 为当前正式证书签名的 release APK（与 v6.2.0、v6.1.4 同证书，可覆盖升级 v6.2.0 / v6.1.4；从 v6.0.7 老证书升级需先卸载）；iOS 为 unsigned IPA（不能直接装真机，需要用 Apple 证书重签）。历史稳定版 v6.1.1～v6.1.3 的 Release 已撤回，不提供下载；v6.0.7 是最后用旧证书签名的版本。
+> **当前工程基线（Vernier 7.0）**：Android `7.0.0-Vernier`（`versionCode 27`）+ iOS `7.0.0`（`build 10`）。本阶段交付完整源码与 Git 仓库包，尚未生成正式安装包，云端构建与签名验收入口见 [START_HERE.md](START_HERE.md)、[HANDOFF.md](HANDOFF.md) 与 [docs/BUILD.md](docs/BUILD.md)。默认内置免费 Open-Meteo 数据源，并可在设置中按个人凭据（BYOK）接入和风天气。
 
 ---
 

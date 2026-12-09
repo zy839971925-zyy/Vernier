@@ -6,8 +6,8 @@
 
 | | Android | iOS |
 | --- | --- | --- |
-| 工具链 | JDK 17、Android SDK Platform 35、Build Tools 35.0.0、Gradle Wrapper 8.11.1、AGP 8.7.3、Kotlin 2.1.0 | macOS、Xcode 26+、XcodeGen 2.42+ |
-| 依赖版本 | `gradle/libs.versions.toml`（Kotlin 2.1.0、Compose BOM 2025.02.00、OkHttp 4.12.0、Coroutines 1.10.1、Haze 1.6.10） | `ios/project.yml`（最低 iOS 17.0） |
+| 工具链 | JDK 17/21、Android SDK Platform 35、Build Tools 35.0.0+、Gradle Wrapper 8.11.1、AGP 8.7.3、Kotlin 2.1.0 | macOS、Xcode 26+、XcodeGen 2.42+ |
+| 依赖版本 | `gradle/libs.versions.toml`（Kotlin 2.1.0、Compose BOM 2025.02.00、OkHttp 4.12.0、Coroutines 1.10.1、Haze 1.6.10） | `ios/project.yml`（最低 iOS 17.0；`7.0.0` / `build 10`） |
 
 本地设置 `ANDROID_HOME`，或在仓库根目录创建仅本机可用的 `local.properties` 填写 `sdk.dir`。Windows 用 `gradlew.bat`。首次构建需联网获取 Gradle 与依赖。
 

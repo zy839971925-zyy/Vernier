@@ -4,11 +4,12 @@
 
 - **Android**：联网（`INTERNET`）、网络状态、粗/精确定位（`ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION`）。定位只有在用户授权后才读取；手选城市可独立使用，不依赖定位。
 - **iOS**：定位由用户触发（`requestWhenInUseAuthorization` + `requestLocation`，15 秒超时）。坐标在持久化/请求前会做精度处理，但天气请求仍按实际经纬度发给服务。
-- 请求天气/空气质量时把经纬度（或城市查询词）发给 Open-Meteo；地名反查把经纬度发给系统 Geocoder、Nominatim 或 BigDataCloud（Android 兜底）；雷达底图与瓦片请求包含瓦片坐标。网络服务可见客户端连接信息。
+- 请求天气/空气质量时默认把经纬度（或城市查询词）发给 Open-Meteo；当用户主动配置和风天气（QWeather）BYOK 凭据并切换数据源后，按用户填写的专属 `https://*.qweatherapi.com` Host 发送经纬度请求（城市搜索调用 GeoAPI）。地名反查把经纬度发给系统 Geocoder、Nominatim 或 BigDataCloud（Android 兜底）；雷达底图与瓦片请求包含瓦片坐标。
 
 | 服务 | 使用内容 | 备注 |
 | --- | --- | --- |
-| [Open-Meteo](https://open-meteo.com/) | 天气、预报、空气质量；地理编码城市搜索 | 无需 API Key |
+| [Open-Meteo](https://open-meteo.com/) | 默认天气、预报、空气质量、太阳辐射；地理编码城市搜索 | 无需 API Key |
+| [和风天气 QWeather](https://dev.qweather.com/)（可选 BYOK） | 实况、7 日/72h 预报、空气质量、分钟降水临近预报、官方预警与生活指数 | 仅在用户自填专属 Host + API Key 或 Ed25519 私钥后启用，严格校验 HTTPS 与域名后缀 |
 | [RainViewer](https://www.rainviewer.com/api.html) | 实况雷达时间轴与瓦片 | 未来时段为模型推演 |
 | [Esri](https://www.esri.com/en-us/legal/terms/data-attributions) / [OpenStreetMap](https://www.openstreetmap.org/copyright) | 雷达底图（主/兜底） | 见各自瓦片与署名政策 |
 | Android Geocoder / [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) / [BigDataCloud](https://www.bigdatacloud.com/) / CoreLocation CLGeocoder | 经纬度反查地名 | 按设备与回退结果而定 |
@@ -29,11 +30,12 @@
 | 雷达实况 | RainViewer 元数据与瓦片 | 仅显示推演时仍分开标注，未覆盖时显示空状态 |
 | 雷达未来 6 小时 | Open-Meteo 5×5 降水网格上采样 | 不打“实况”标签；数值只能按模型推演阅读 |
 
-## 本地存储
+## 本地存储与凭据安全
 
-- Android：DataStore 存偏好，天气缓存存应用目录（`WeatherCacheStore`）；iOS 以内存缓存与系统缓存为主，底图/瓦片走 `URLCache`。
-- 清除应用数据会移除设备上的本地缓存与设置。Android 当前 Manifest 启用了系统自动备份，备份行为取决于设备与系统策略。
-- 当前应用不含账号/云同步功能；README 与 Release 不分发任何用户数据。
+- Android：DataStore 存非敏感偏好，天气缓存按数据源与模式隔离存于应用目录（`WeatherCacheFileStore`）；和风天气 API Key / Ed25519 私钥使用 `AndroidKeyStore` AES-256-GCM 加密存放于 `noBackupFilesDir`，并在 `AndroidManifest.xml` 禁用 `android:allowBackup`。
+- iOS：设置面板和风天气 API Key / Ed25519 私钥存放于系统 `Keychain`；缓存与镜像快照明晰隔离数据源，不向 URL 查询参数（`?key=`）或应用日志写入凭据。
+- 清除应用数据会移除设备上的本地缓存与偏好；删除和风凭据后立即从 Keychain / Keystore 擦除。
+- 当前应用不含账号/云同步功能；源码仓库与交付压缩包不附带任何真实凭据或签名私钥。
 
 ## 署名与使用条件
 

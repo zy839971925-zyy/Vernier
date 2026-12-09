@@ -2,16 +2,17 @@ import SwiftUI
 
 // MARK: - Adaptive Layout & Stage Manager Architecture
 //
-// Design contract (supersedes legacy full-layout debounce):
-// 1. REAL-TIME LAYOUT vs DEBOUNCED RENDER SURFACE:
-//    - Lightweight SwiftUI layout (`VernierLayoutMetrics`) is driven immediately by
-//      `liveViewportSize` in `VernierRoot.onGeometryChange` so iPadOS Stage Manager,
-//      Split View, Free Window, and iPhone Duo fold/unfold drags reflow smoothly in
-//      real time with ZERO clipping.
-//    - Expensive GPU render surfaces (`VernierSkyBackdrop` Metal shader and
-//      `WeatherAtmosphere` particle Canvas) are independently paused during active
-//      resize via `isResizingRenderSurface` (150ms trailing debounce on >8pt delta),
-//      preventing Stage Manager vertical stripe tearing without freezing layout.
+// Design contract:
+// 1. PARENT-DRIVEN SINGLE-PASS GEOMETRY:
+//    - `VernierRoot` uses a root `GeometryReader { proxy in ... }` as the single
+//      source of layout truth, passing `proxy.size` and `proxy.safeAreaInsets`
+//      directly into `VernierLayoutMetrics.resolve(...)` with ZERO `@State`
+//      layout write-back or `onGeometryChange` feedback loop.
+//    - `LayoutTierAnchor` holds `lastTier` in a `@MainActor` reference box so
+//      tier hysteresis resolves cleanly without mutating `@State` during `body`.
+//    - Full-screen Metal sky and atmosphere sit in a decoupled `.background`
+//      layer with `.ignoresSafeArea(.all)`, while `VernierMetalHostView` updates
+//      its drawable bounds natively in `layoutSubviews()`.
 // 2. ASYMMETRIC TIER HYSTERESIS — DO NOT REMOVE:
 //      compact/medium      enter compact <540, exit when width >= 600
 //      medium/standard     enter medium <=860, stay while <= 900
@@ -31,8 +32,21 @@ enum VernierLayoutTier: String, Equatable, Hashable, Sendable {
     case expandedUltra    // > 1120pt (11"/13" iPadOS full-screen landscape)
 }
 
+/// Reference box persisting the last resolved tier across layout passes so
+/// `GeometryReader` can apply asymmetric hysteresis without writing `@State`
+/// during `body` evaluation.
+@MainActor
+final class LayoutTierAnchor {
+    var lastTier: VernierLayoutTier?
+
+    init(lastTier: VernierLayoutTier? = nil) {
+        self.lastTier = lastTier
+    }
+}
+
 struct VernierLayoutMetrics: Equatable, Sendable {
     let size: CGSize
+    let safeAreaInsets: EdgeInsets
     let tier: VernierLayoutTier
     let isShortHeight: Bool
     let isLandscapeContainer: Bool
@@ -44,14 +58,26 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     /// scaling cannot squeeze the right deck (F-Layout-04 / A11Y-02).
     let usesAccessibilityLayout: Bool
 
+    /// Container width minus horizontal safe area insets (landscape notches / home indicators).
+    var usableWidth: CGFloat {
+        let horizontalInsets = max(0, safeAreaInsets.leading) + max(0, safeAreaInsets.trailing)
+        return max(0, size.width - horizontalInsets)
+    }
+
+    /// Container height minus vertical safe area insets.
+    var usableHeight: CGFloat {
+        let verticalInsets = max(0, safeAreaInsets.top) + max(0, safeAreaInsets.bottom)
+        return max(0, size.height - verticalInsets)
+    }
+
     var aspectRatio: CGFloat {
-        guard size.height > 1 else { return 1 }
-        return size.width / size.height
+        guard usableHeight > 1 else { return 1 }
+        return usableWidth / usableHeight
     }
 
     var horizontalPadding: CGFloat {
         switch tier {
-        case .compact: return size.width < 340 ? 12 : 18
+        case .compact: return usableWidth < 340 ? 12 : 18
         case .medium: return 24
         case .expandedStandard: return 26
         case .expandedUltra: return 32
@@ -67,15 +93,15 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     /// (avoids recursion when probing whether a split is feasible).
     private var candidateLeftCockpitWidth: CGFloat {
         switch tier {
-        case .compact: return size.width
-        case .medium: return min(max(size.width * 0.42, 290), 350)
-        case .expandedStandard: return min(max(size.width * 0.37, 332), 384)
-        case .expandedUltra: return min(max(size.width * 0.31, 384), 420)
+        case .compact: return usableWidth
+        case .medium: return min(max(usableWidth * 0.42, 290), 350)
+        case .expandedStandard: return min(max(usableWidth * 0.37, 332), 384)
+        case .expandedUltra: return min(max(usableWidth * 0.31, 384), 420)
         }
     }
 
     private var candidateRightDeckWidth: CGFloat {
-        max(0, size.width - candidateLeftCockpitWidth - horizontalPadding * 2 - 24)
+        max(0, usableWidth - candidateLeftCockpitWidth - horizontalPadding * 2 - 24)
     }
 
     var usesSplitColumns: Bool {
@@ -85,9 +111,9 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         // with comfortable width (e.g. iPhone Duo unfolded landscape / compact iPad split),
         // but only when the right deck can actually reach the minimum width.
         let wantsSplit: Bool
-        if hasActiveDivision && size.width >= 540 { wantsSplit = true }
+        if hasActiveDivision && usableWidth >= 540 { wantsSplit = true }
         else if tier == .expandedStandard || tier == .expandedUltra { wantsSplit = true }
-        else { wantsSplit = tier == .medium && isLandscapeContainer && size.width >= 720 }
+        else { wantsSplit = tier == .medium && isLandscapeContainer && usableWidth >= 720 }
         return wantsSplit && candidateRightDeckWidth >= Self.minimumSplitDeckWidth
     }
 
@@ -100,22 +126,22 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     var leftCockpitWidth: CGFloat {
         switch tier {
         case .compact:
-            return size.width
+            return usableWidth
         case .medium:
             if usesSplitColumns {
-                return min(max(size.width * 0.42, 290), 350)
+                return min(max(usableWidth * 0.42, 290), 350)
             }
-            return size.width
+            return usableWidth
         case .expandedStandard:
-            return min(max(size.width * 0.37, 332), 384)
+            return min(max(usableWidth * 0.37, 332), 384)
         case .expandedUltra:
-            return min(max(size.width * 0.31, 384), 420)
+            return min(max(usableWidth * 0.31, 384), 420)
         }
     }
 
     var rightDeckWidth: CGFloat {
-        guard usesSplitColumns else { return max(0, size.width - horizontalPadding * 2) }
-        return max(0, size.width - leftCockpitWidth - horizontalPadding * 2 - 24)
+        guard usesSplitColumns else { return max(0, usableWidth - horizontalPadding * 2) }
+        return max(0, usableWidth - leftCockpitWidth - horizontalPadding * 2 - 24)
     }
 
     var topBandSideBySide: Bool {
@@ -144,11 +170,11 @@ struct VernierLayoutMetrics: Equatable, Sendable {
 
     var dialMaxDiameter: CGFloat {
         // Keep the circular vernier dial as the unmistakable primary instrument across all sizes,
-        // dynamically scaling to container bounds so narrow or short windows never clip it.
+        // dynamically scaling to safe-area-bounded container dimensions so narrow or short windows never clip it.
         let widthCap = usesSplitColumns
             ? max(1, leftCockpitWidth - 16)
-            : max(1, size.width - horizontalPadding * 2 - 16)
-        let heightCap: CGFloat = size.height > 0 ? max(1, size.height * (isShortHeight ? 0.50 : 0.42)) : 304
+            : max(1, usableWidth - horizontalPadding * 2 - 16)
+        let heightCap: CGFloat = usableHeight > 0 ? max(1, usableHeight * (isShortHeight ? 0.50 : 0.42)) : 304
         let tierTarget: CGFloat = {
             switch (tier, isShortHeight) {
             case (.expandedUltra, false): return 352
@@ -166,6 +192,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
 
     static let defaultCompact = VernierLayoutMetrics(
         size: CGSize(width: 393, height: 852),
+        safeAreaInsets: EdgeInsets(),
         tier: .compact,
         isShortHeight: false,
         isLandscapeContainer: false,
@@ -175,18 +202,21 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         usesAccessibilityLayout: false
     )
 
-    /// Pure, O(1) tier resolution safe to call on every live geometry change.
+    /// Pure, O(1) tier resolution safe to call directly from parent `GeometryReader`.
     /// Asymmetric hysteresis prevents tier flapping across breakpoints.
     static func resolve(
         size: CGSize,
+        safeAreaInsets: EdgeInsets = EdgeInsets(),
         hSizeClass: UserInterfaceSizeClass?,
         dynamicType: DynamicTypeSize,
         previousTier: VernierLayoutTier? = nil,
         hasActiveDivision: Bool = false,
         avoidsCenteredNavigation: Bool = false
     ) -> VernierLayoutMetrics {
-        let width = max(0, size.width)
-        let height = max(0, size.height)
+        let horizontalInsets = max(0, safeAreaInsets.leading) + max(0, safeAreaInsets.trailing)
+        let verticalInsets = max(0, safeAreaInsets.top) + max(0, safeAreaInsets.bottom)
+        let width = max(0, size.width - horizontalInsets)
+        let height = max(0, size.height - verticalInsets)
         let isShortHeight = height > 0 && height < 700
         let isLandscapeContainer = width > height && height > 0
         // iPhone Duo outer display or compact landscape: wider than tall but short vertical height
@@ -241,6 +271,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
 
         return VernierLayoutMetrics(
             size: size,
+            safeAreaInsets: safeAreaInsets,
             tier: tier,
             isShortHeight: isShortHeight,
             isLandscapeContainer: isLandscapeContainer,

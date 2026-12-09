@@ -1,6 +1,9 @@
 package com.vernierweather.app.domain.model
 
 import androidx.compose.runtime.Immutable
+import com.vernierweather.app.data.provider.MinutelyPrecipitationPoint
+import com.vernierweather.app.data.provider.WeatherAlertItem
+import com.vernierweather.app.data.provider.WeatherDataProvenance
 import kotlinx.serialization.Serializable
 import kotlin.math.asin
 import kotlin.math.cos
@@ -31,6 +34,17 @@ enum class TempUnit { CELSIUS, FAHRENHEIT }
 enum class WindUnit { BEAUFORT, KMH, MS }
 enum class AppTab { NOW, RADAR, CITIES }
 enum class RadarLayerMode { LIVE_RADAR, FORECAST_GRID }
+@Serializable
+enum class WeatherDataSourceMode { OPEN_METEO_ONLY, QWEATHER_PRIMARY, HYBRID_SUPPLEMENT }
+@Serializable
+enum class QWeatherAuthMode { API_KEY, JWT_ED25519 }
+@Serializable
+enum class WeatherRefreshPolicy(val ttlSeconds: Long?) {
+    MINUTES_15(15L * 60L),
+    MINUTES_30(30L * 60L),
+    MINUTES_60(60L * 60L),
+    MANUAL_ONLY(null)
+}
 
 @Immutable
 @Serializable
@@ -111,21 +125,22 @@ data class HourlyWeatherSlot(
     val displayTime: String,
     val tempC: Double,
     val apparentTempC: Double,
-    val dewPointC: Double = 10.0,
+    val dewPointC: Double? = null,
     val humidityPercent: Int?,
-    val precipProbPercent: Int,
+    val precipProbPercent: Int? = null,
     val precipMm: Double,
     val weatherCode: Int,
     val isDay: Boolean,
     val windSpeedKmh: Double,
     val windDirDeg: Int,
-    val uvIndex: Double,
-    val visibilityMeters: Double = 15000.0,
+    val uvIndex: Double? = null,
+    val visibilityMeters: Double? = null,
     val surfacePressureHpa: Double? = null,
     val windGustsKmh: Double? = null,
     val cloudCoverPercent: Int? = null,
     val snowfallMm: Double? = null,
-    val shortwaveWm2: Double? = null
+    val shortwaveWm2: Double? = null,
+    val precipType: String? = null
 )
 
 @Immutable
@@ -137,30 +152,46 @@ data class DailyWeatherSummary(
     val weatherCode: Int,
     val tempMaxC: Double,
     val tempMinC: Double,
-    val precipProbMax: Int,
-    val uvIndexMax: Double,
-    val sunriseEpoch: Long,
-    val sunsetEpoch: Long,
-    val precipSumMm: Double = 0.0,
-    val windSpeedMaxKmh: Double = 0.0,
+    val precipProbMax: Int? = null,
+    val uvIndexMax: Double? = null,
+    val sunriseEpoch: Long? = null,
+    val sunsetEpoch: Long? = null,
+    val precipSumMm: Double? = null,
+    val windSpeedMaxKmh: Double? = null,
     val rainSumMm: Double? = null,
     val snowfallSumMm: Double? = null,
     val precipitationHours: Double? = null,
-    val windGustsMaxKmh: Double? = null
+    val windGustsMaxKmh: Double? = null,
+    val moonPhaseName: String? = null,
+    val moonriseEpoch: Long? = null,
+    val moonsetEpoch: Long? = null
 )
 
 @Immutable
 @Serializable
 data class AirQualitySnapshot(
     val usAqi: Int,
-    val europeanAqi: Int = 0,
+    val europeanAqi: Int? = null,
     val pm25: Double,
     val pm10: Double,
     val updatedEpochSeconds: Long,
     val co: Double? = null,
     val no2: Double? = null,
     val so2: Double? = null,
-    val o3: Double? = null
+    val o3: Double? = null,
+    val aqiStandard: String? = null,
+    val aqiCategory: String? = null,
+    val primaryPollutant: String? = null
+)
+
+@Immutable
+@Serializable
+data class LifestyleIndexItem(
+    val type: String,
+    val name: String,
+    val level: String,
+    val category: String,
+    val text: String
 )
 
 fun AirQualitySnapshot.isFreshAt(nowEpochSeconds: Long, maxAgeSeconds: Long = 30L * 60L): Boolean {
@@ -179,22 +210,27 @@ data class WeatherBundle(
     val currentTempC: Double,
     val currentApparentC: Double,
     val currentHumidity: Int?,
-    val currentPrecipMm: Double,
+    val currentPrecipMm: Double? = null,
     val currentWeatherCode: Int,
     val currentIsDay: Boolean,
-    val currentWindKmh: Double,
-    val currentWindDirDeg: Int,
+    val currentWindKmh: Double? = null,
+    val currentWindDirDeg: Int? = null,
     val currentPressureHpa: Double? = null,
     val currentWindGustsKmh: Double? = null,
     val currentCloudCoverPercent: Int? = null,
     val currentSnowfallMm: Double? = null,
-    val todayHighC: Double,
-    val todayLowC: Double,
+    val todayHighC: Double? = null,
+    val todayLowC: Double? = null,
     val nowSlotIndex: Int,
     val hourlySlots: List<HourlyWeatherSlot>,
     val dailySummaries: List<DailyWeatherSummary>,
     val airQuality: AirQualitySnapshot? = null,
-    val isCachedOffline: Boolean = false
+    val isCachedOffline: Boolean = false,
+    val minutelySummary: String? = null,
+    val minutelyPrecipitation: List<MinutelyPrecipitationPoint> = emptyList(),
+    val activeAlerts: List<WeatherAlertItem> = emptyList(),
+    val lifestyleIndices: List<LifestyleIndexItem> = emptyList(),
+    val provenance: WeatherDataProvenance? = null
 )
 
 @Immutable
@@ -247,7 +283,11 @@ data class UserPreferences(
     val hapticsEnabled: Boolean = true,
     val soundEnabled: Boolean = true,
     val activeCityId: String = "shanghai",
-    val hasPromptedLocationOnce: Boolean = false
+    val hasPromptedLocationOnce: Boolean = false,
+    val dataSourceMode: WeatherDataSourceMode = WeatherDataSourceMode.OPEN_METEO_ONLY,
+    val qweatherHost: String = "",
+    val qweatherAuthMode: QWeatherAuthMode = QWeatherAuthMode.API_KEY,
+    val refreshPolicy: WeatherRefreshPolicy = WeatherRefreshPolicy.MINUTES_15
 )
 
 

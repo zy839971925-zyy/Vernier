@@ -1,6 +1,22 @@
 # 更新记录
 
-> 阅读说明：本文件按时间倒序记录正式发布与已撤回版本。已撤回版本只作代码与 CI 证据留存，**请勿下载**；面向用户的当前改动以顶部最近的已发布节为准。维护性记录（CI run、验签指纹、资产哈希）保留在各节内，便于复核；对外宣传时请只引用已发布节的结论。
+> 阅读说明：本文件按时间倒序记录各版本工程交付与发布状态。Vernier 7.0 当前处于源码交付与云端构建待验收阶段（未在本机生成 APK/IPA），已静态检查并完成 Android 34 项单元测试验证，真机表现需在双端云端构建完成后实测。
+
+## 7.0.0（Android 7.0.0-Vernier + iOS 7.0.0）— 2026-12-10
+
+> 状态：源码改造已完成并通过本地静态检查（`scripts/verify_project.py`）及 Android JVM 单测（34/34 通过）；**尚未进行**双端完整发版构建、Apple 签名、真机测试或在线付费 API 请求，详验证矩阵见 [HANDOFF.md](HANDOFF.md)。
+
+- **iOS / iPadOS 父容器空间驱动布局与原生深化**：
+  - 移除根视图 `onGeometryChange` 写 `@State` 尺寸反馈环，改由根 `GeometryReader` + 环境键 `LayoutTierAnchor` 与自定义 `VernierCockpitLayout` 根据可用空间实时重排，彻底解除 Stage Manager、分屏及自由窗口缩放时的异常裁切，并保持选中时段、城市、滚动位置与播放状态连续性，前景色调与 GPU 渲染生命周期解耦。
+  - 引入按场景隔离的 `VernierSceneHost`、键盘快捷键 `VernierCommands`、`CoreHaptics`（`VernierHaptics.swift`）分档机械触感、`AppIntents`（`VernierAppIntents.swift`）、iOS 26 原生 `GlassEffectContainer` 液态玻璃形变及 iOS 17–25 降级路径；同时预置 `ios/WidgetExtension/VernierWidgets.swift` 与 `WeatherStore` App Group 快照通道（待独立扩展描述文件就绪后接入 `ios/project.yml`）。
+- **真实 HDR / EDR 与 Atmosphere Engine 2.0（双端）**：
+  - iOS：新增独立 `CAMetalLayer` 渲染层 `VernierMetalSkyView.swift`（`.rgba16Float`、`extendedLinearDisplayP3`、`wantsExtendedDynamicRangeContent = true`、三缓冲 uniform 与场景级 `window?.windowScene?.screen` EDR 检测）以及 `AtmosphereEngine2.metal`，实现 Rayleigh/Mie 散射、多层透射与自阴影云层、太阳核心/云层银边/云内闪电局部 EDR 高光、3D 月相星光及 Beer–Lambert 雾霾消光，UI 前景仪表保持稳定 SDR 对比度；新增 `AtmosphereClockController` 按活跃状态与热状态自适应调节帧率。
+  - Android：新增 `AndroidDisplayHdrController.kt`（`COLOR_MODE_HDR`、API 34 `hdrSdrRatio`、API 35 `desiredHdrHeadroom`）、`AtmosphereScheduler.kt` 与 AGSL 2.0 `AtmosphericSkyShader.kt`；修正 `NowScreen.kt` 深色顶罩与 `LiveWeatherAtmosphereLayer` 的绘制层序，避免可读性渐变罩被不透明天空层遮挡。
+- **和风天气 BYOK 与可扩展多数据源架构（双端）**：
+  - 建立统一的 `Open-Meteo`（默认免配置）/ `和风天气 v7+v1`（用户 BYOK）/ `Hybrid` 补充切换架构，严格隔离 UI/渲染与供应商原始 JSON。
+  - 实现专属 `https://*.qweatherapi.com` Host 校验、`X-QW-Api-Key` 与原生 Ed25519 JWT 签名鉴权、iOS `Keychain` 与 Android `AndroidKeyStore`（`noBackupFilesDir` AES-GCM + `android:allowBackup="false"`）加密存储、`WeatherRequestCoordinator`（单飞去重、城市午夜过期、401/403/429 熔断回退）及按模式/数据源隔离的本地缓存。
+  - 新增设置页「气象数据源」管理面板（支持 Host/凭据增删改与单次实况连接测试）、预警/分钟降水/生活指数/太阳辐射与月相展示，保留 `refer` / `fxLink` / `metadata.attributions` 归因，缺失字段统一保持 `null`/`nil` 显示 `"—"` / `"待同步"`，严禁伪造数值。
+- **版本号**：Android `7.0.0-Vernier`（`versionCode 27`）；iOS `7.0.0`（`CURRENT_PROJECT_VERSION 10`）。
 
 ## 6.2.1（Android 6.2.1 + iOS 1.4.1）— 2026-12-07
 

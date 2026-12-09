@@ -132,7 +132,7 @@ data class WeatherRenderState(
                 WeatherGlyphType.WINDY_DUST -> 0.48f
                 else -> 0f
             }
-            val sanitizedVisibility = finiteOr(slot.visibilityMeters, 0.0).coerceAtLeast(0.0)
+            val sanitizedVisibility = slot.visibilityMeters?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
             val visExtinction = if (sanitizedVisibility > 0.0) {
                 val km = sanitizedVisibility / 1000.0
                 (1.0 - exp(-2.2 / max(0.4, km))).toFloat().coerceIn(0f, 0.95f)
@@ -191,5 +191,103 @@ data class WeatherRenderState(
         /** Finite numeric guard shared by all render-state inputs. */
         private fun finiteOr(value: Float, fallback: Float): Float =
             if (value.isFinite()) value else fallback
+    }
+}
+
+@Immutable
+data class StormFlashSample(
+    val cloudGlow: Float,
+    val forkAlpha: Float,
+    val forkSeed: Float
+)
+
+/**
+ * Non-periodic stochastic thunderstorm flash timeline matching iOS Atmosphere Engine 2.0.
+ * Generates 4.8s–13.5s inter-strike intervals with multi-stroke leader/return/afterglow decay
+ * so AGSL cloud-internal glow and Canvas lightning forks stay phase-locked.
+ */
+object StormFlashTimeline {
+    const val MIN_INTERVAL_SEC = 4.8
+    const val MAX_INTERVAL_SEC = 13.5
+    private const val MEAN_INTERVAL_SEC = (MIN_INTERVAL_SEC + MAX_INTERVAL_SEC) * 0.5
+    private const val HALF_JITTER_SEC = (MAX_INTERVAL_SEC - MIN_INTERVAL_SEC) * 0.5
+    private const val FIRST_STRIKE_OFFSET_SEC = 2.2
+    private const val STRIKE_DURATION_SEC = 0.72
+
+    fun strikeTimeSec(index: Long, seed: Double): Double {
+        val safeSeed = if (seed.isFinite()) seed else 0.0
+        val jitter = hash01(index, safeSeed) * HALF_JITTER_SEC
+        return FIRST_STRIKE_OFFSET_SEC + index.toDouble() * MEAN_INTERVAL_SEC + jitter
+    }
+
+    fun sample(elapsedSec: Double, seed: Double): StormFlashSample {
+        if (!elapsedSec.isFinite() || elapsedSec < 0.0) {
+            return StormFlashSample(0f, 0f, 0f)
+        }
+        val safeSeed = if (seed.isFinite()) seed else 0.0
+        val approxIdx = floor((elapsedSec - FIRST_STRIKE_OFFSET_SEC) / MEAN_INTERVAL_SEC)
+            .toLong()
+            .coerceAtLeast(0L)
+        val startIdx = (approxIdx - 1L).coerceAtLeast(0L)
+        val endIdx = approxIdx + 1L
+
+        for (k in startIdx..endIdx) {
+            val onset = strikeTimeSec(k, safeSeed)
+            val dt = elapsedSec - onset
+            if (dt >= 0.0 && dt <= STRIKE_DURATION_SEC) {
+                return evaluateStrike(k, dt, safeSeed)
+            }
+        }
+        return StormFlashSample(0f, 0f, 0f)
+    }
+
+    private fun evaluateStrike(index: Long, dt: Double, seed: Double): StormFlashSample {
+        val h1 = hash01(index * 3L + 17L, seed)
+        val h2 = hash01(index * 7L + 41L, seed)
+        val h3 = hash01(index * 11L + 73L, seed)
+
+        val primary = smoothstep(0.0, 0.022, dt) *
+            exp(-max(0.0, dt - 0.022) / (0.055 + h1 * 0.025))
+
+        val t2 = 0.15 + h2 * 0.06
+        val secondary = if (dt >= t2 - 0.015) {
+            smoothstep(t2 - 0.015, t2 + 0.012, dt) *
+                exp(-max(0.0, dt - (t2 + 0.012)) / 0.065) *
+                (0.48 + 0.24 * h1)
+        } else {
+            0.0
+        }
+
+        val t3 = 0.33 + h3 * 0.08
+        val tertiary = if (h3 > 0.30 && dt >= t3 - 0.015) {
+            smoothstep(t3 - 0.015, t3 + 0.015, dt) *
+                exp(-max(0.0, dt - (t3 + 0.015)) / 0.085) * 0.28
+        } else {
+            0.0
+        }
+
+        val cloudGlow = (primary + secondary + tertiary).coerceIn(0.0, 0.96).toFloat()
+        val forkEnvelope = 1.0 - smoothstep(0.28, 0.44, dt)
+        val forkAlpha = ((primary * 0.90 + secondary * 0.55) * forkEnvelope)
+            .coerceIn(0.0, 0.85)
+            .toFloat()
+        val forkSeed = hash01(index * 13L + 97L, seed).toFloat()
+
+        return StormFlashSample(
+            cloudGlow = cloudGlow,
+            forkAlpha = forkAlpha,
+            forkSeed = forkSeed
+        )
+    }
+
+    private fun hash01(index: Long, seed: Double): Double {
+        val x = sin(index.toDouble() * 12.9898 + seed * 78.233 + 0.137) * 43758.5453123
+        val frac = x - floor(x)
+        return if (frac < 0.0) frac + 1.0 else frac
+    }
+
+    private fun smoothstep(edge0: Double, edge1: Double, x: Double): Double {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
     }
 }

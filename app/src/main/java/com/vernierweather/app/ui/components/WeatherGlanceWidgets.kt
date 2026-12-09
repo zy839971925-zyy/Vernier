@@ -83,18 +83,22 @@ fun DailyAdviceStrip(
         else -> "轻薄透气"
     }
 
-    val maxProb12 = upcoming12.maxOfOrNull { it.precipProbPercent } ?: activeSlot.precipProbPercent
+    val probValues = upcoming12.mapNotNull { it.precipProbPercent }
+    val maxProb12 = probValues.maxOrNull() ?: activeSlot.precipProbPercent
     val maxMm12 = upcoming12.maxOfOrNull { it.precipMm } ?: activeSlot.precipMm
-    val needUmbrella = maxProb12 >= 35 || maxMm12 >= 0.2
+    val needUmbrella = (maxProb12 ?: 0) >= 35 || maxMm12 >= 0.2
     val umbrellaText = when {
         maxMm12 >= 4.0 -> "必带雨具"
         needUmbrella -> "建议带伞"
+        maxProb12 == null && maxMm12 < 0.1 -> "暂无降水"
         else -> "无需带伞"
     }
 
-    val maxUv = max(activeSlot.uvIndex, upcoming12.take(6).maxOfOrNull { it.uvIndex } ?: 0.0)
-    val uvAlert = maxUv >= 6.0
+    val uvValues = listOfNotNull(activeSlot.uvIndex) + upcoming12.take(6).mapNotNull { it.uvIndex }
+    val maxUv = uvValues.maxOrNull()
+    val uvAlert = (maxUv ?: 0.0) >= 6.0
     val uvText = when {
+        maxUv == null -> "待同步"
         maxUv >= 8.0 -> "严密防晒"
         maxUv >= 5.0 -> "注意防晒"
         maxUv >= 3.0 -> "适度防晒"
@@ -108,10 +112,14 @@ fun DailyAdviceStrip(
     // 展示层：数值/刻度/注记均由上方同一阈值输入派生，不新增判定（图2 仪器格：无填充/无投影/0 圆角）
     val dressFraction = ((feelC + 10.0) / 45.0).toFloat().coerceIn(0f, 1f)
     val dressNote = "体感 ${feelC.roundToInt()}°"
-    val umbrellaFraction = (maxProb12 / 100f).coerceIn(0f, 1f)
-    val umbrellaNote = "${maxProb12}% · ${"%.1f".format(Locale.US, maxMm12)} mm"
-    val uvFraction = (maxUv / 11.0).toFloat().coerceIn(0f, 1f)
-    val uvNote = "6h最高 UV ${"%.1f".format(Locale.US, maxUv)}"
+    val umbrellaFraction = ((maxProb12 ?: 0) / 100f).coerceIn(0f, 1f)
+    val umbrellaNote = if (maxProb12 != null) {
+        "${maxProb12}% · ${"%.1f".format(Locale.US, maxMm12)} mm"
+    } else {
+        "${"%.1f".format(Locale.US, maxMm12)} mm"
+    }
+    val uvFraction = maxUv?.let { (it / 11.0).toFloat().coerceIn(0f, 1f) } ?: 0f
+    val uvNote = maxUv?.let { "6h最高 UV ${"%.1f".format(Locale.US, it)}" } ?: "6h UV 待同步"
     val airFraction = aqiVal?.let { (it / 300f).coerceIn(0f, 1f) }
     val airNote = "空气质量"
 
@@ -416,7 +424,7 @@ fun HourlyGlanceStrip(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (slot.precipProbPercent >= 20) "${slot.precipProbPercent}%" else "",
+                        text = if ((slot.precipProbPercent ?: 0) >= 20) "${slot.precipProbPercent}%" else "",
                         style = KonghouTheme.tabularNumberStyle.copy(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -457,7 +465,7 @@ fun PrecipRhythmCard(
         slots.subList(startIdx, (startIdx + 12).coerceAtMost(slots.size))
     }
     val hasRainRisk = remember(next12) {
-        next12.any { it.precipProbPercent >= 30 || it.precipMm >= 0.1 }
+        next12.any { (it.precipProbPercent ?: 0) >= 30 || it.precipMm >= 0.1 }
     }
 
     val motion = LocalVernierEffects.current.motionEnabled
@@ -469,8 +477,8 @@ fun PrecipRhythmCard(
     ) {
         val colors = KonghouTheme.colors
         val totalMm = remember(next12) { next12.sumOf { it.precipMm } }
-        val firstWet = remember(next12) { next12.firstOrNull { it.precipMm >= 0.1 || it.precipProbPercent >= 35 } }
-        val lastWet = remember(next12) { next12.lastOrNull { it.precipMm >= 0.1 || it.precipProbPercent >= 35 } }
+        val firstWet = remember(next12) { next12.firstOrNull { it.precipMm >= 0.1 || (it.precipProbPercent ?: 0) >= 35 } }
+        val lastWet = remember(next12) { next12.lastOrNull { it.precipMm >= 0.1 || (it.precipProbPercent ?: 0) >= 35 } }
 
         val headline = remember(next12, totalMm, firstWet, lastWet) {
             val sumTag = if (totalMm >= 0.1) " · 累计 ${"%.1f".format(Locale.US, totalMm)} mm" else ""
@@ -544,7 +552,7 @@ fun PrecipRhythmCard(
                         val norm = if (slot.precipMm >= 0.1) {
                             (0.22f + (ln(1.0 + slot.precipMm) / ln(16.0)).toFloat() * 0.78f).coerceIn(0.22f, 1f)
                         } else {
-                            ((slot.precipProbPercent / 100f) * 0.45f).coerceIn(0.05f, 0.45f)
+                            (((slot.precipProbPercent ?: 0) / 100f) * 0.45f).coerceIn(0.05f, 0.45f)
                         }
                         var bh = maxH * norm
                         if (isSel) {
@@ -558,7 +566,7 @@ fun PrecipRhythmCard(
                             else -> 0.25f
                         }
                         val col = if (isSel) colors.signalAccent else accentColor.copy(alpha = barAlpha)
-                        val isWet = slot.precipMm >= 0.1 || slot.precipProbPercent >= 30
+                        val isWet = slot.precipMm >= 0.1 || (slot.precipProbPercent ?: 0) >= 30
                         val tickW = if (isWet) 1.5.dp.toPx() else 1.dp.toPx()
                         drawLine(
                             color = col,

@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import Vernier
 
@@ -256,5 +257,183 @@ extension VernierCoreTests {
         let sky = makeSky(stops: graded, sunElevation: 45)
         XCTAssertLessThanOrEqual(sky.worstTextLuminance,
                                  VernierDynamicRange.textZoneMaxLuminance + 0.02)
+    }
+
+    // MARK: - Vernier 7.0 Targeted Regression Tests
+
+    func testQWeatherHostValidatorEnforcesOfficialHttpsDomain() {
+        switch QWeatherHostValidator.validateAndNormalize("https://AbC123.re.qweatherapi.com/") {
+        case .success(let host):
+            XCTAssertEqual(host, "abc123.re.qweatherapi.com")
+        case .failure(let error):
+            XCTFail("Expected normalized valid host, got \(error)")
+        }
+
+        let invalidInputs = [
+            "",
+            "http://abc123.qweatherapi.com",
+            "abc123.qweatherapi.com:8443",
+            "abc123.qweatherapi.com/v7/weather/now",
+            "user@abc123.qweatherapi.com",
+            "127.0.0.1",
+            "localhost",
+            "qweatherapi.com",
+            "evil.example.com"
+        ]
+        for input in invalidInputs {
+            if case .success(let accepted) = QWeatherHostValidator.validateAndNormalize(input) {
+                XCTFail("Host validator must reject '\(input)', accepted '\(accepted)'")
+            }
+        }
+    }
+
+    func testQWeatherEd25519JwtSignsAndRedactsSecrets() throws {
+        let ephemeral = Curve25519.Signing.PrivateKey()
+        let pkcs8Prefix = Data([
+            0x30, 0x2E, 0x02, 0x01, 0x00,
+            0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70,
+            0x04, 0x22, 0x04, 0x20
+        ])
+        let der = pkcs8Prefix + ephemeral.rawRepresentation
+        let pemHeader = "-----BEGIN " + "PRIVATE KEY-----"
+        let pemFooter = "-----END " + "PRIVATE KEY-----"
+        let pem = "\(pemHeader)\n\(der.base64EncodedString())\n\(pemFooter)"
+
+        let signer = try QWeatherJWTSigner(keyId: "KID-TEST-1", projectId: "PROJ-TEST-9", privateKeyPem: pem)
+        XCTAssertFalse(signer.description.contains(ephemeral.rawRepresentation.base64EncodedString()))
+
+        let token = try signer.sign(now: Date(timeIntervalSince1970: 1_780_200_000))
+        let parts = token.split(separator: ".")
+        XCTAssertEqual(parts.count, 3)
+
+        let signingInput = Data("\(parts[0]).\(parts[1])".utf8)
+        let sigBase64 = String(parts[2])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let paddedSig = sigBase64 + String(repeating: "=", count: (4 - sigBase64.count % 4) % 4)
+        let sigData = try XCTUnwrap(Data(base64Encoded: paddedSig))
+        XCTAssertTrue(ephemeral.publicKey.isValidSignature(sigData, for: signingInput))
+
+        let authHeader = QWeatherAuthHeader.apiKey("super-secret-key-should-not-leak")
+        XCTAssertFalse(authHeader.description.contains("super-secret-key-should-not-leak"))
+    }
+
+    func testQWeatherV7MapperPreservesNullsAndMapsRichMetrics() throws {
+        let nowData = Data("""
+        {
+          "code": "200",
+          "updateTime": "2026-06-01T12:05+08:00",
+          "now": {
+            "obsTime": "2026-06-01T12:00+08:00",
+            "temp": "26.4",
+            "feelsLike": "28.1",
+            "icon": "101",
+            "text": "多云",
+            "wind360": "135",
+            "windSpeed": "14",
+            "humidity": "62",
+            "precip": "0.0",
+            "pressure": "1008",
+            "vis": "18",
+            "cloud": "45",
+            "dew": "17"
+          }
+        }
+        """.utf8)
+        let hourlyData = Data("""
+        {
+          "code": "200",
+          "hourly": [
+            {
+              "fxTime": "2026-06-01T13:00+08:00",
+              "temp": "27.0",
+              "icon": "305",
+              "wind360": "140",
+              "windSpeed": "16",
+              "humidity": "68",
+              "pop": "55",
+              "precip": "1.2",
+              "pressure": "1007",
+              "cloud": "75"
+            }
+          ]
+        }
+        """.utf8)
+        let dailyData = Data("""
+        {
+          "code": "200",
+          "daily": [
+            {
+              "fxDate": "2026-06-01",
+              "sunrise": "04:50",
+              "sunset": "18:55",
+              "moonPhase": "盈凸月",
+              "tempMax": "29",
+              "tempMin": "20",
+              "iconDay": "101",
+              "uvIndex": "7"
+            }
+          ]
+        }
+        """.utf8)
+        let minutelyData = Data("""
+        {
+          "code": "200",
+          "summary": "未来两小时无降水",
+          "minutely": [
+            { "fxTime": "2026-06-01T12:05+08:00", "precip": "0.0", "type": "rain" }
+          ]
+        }
+        """.utf8)
+
+        let decoder = JSONDecoder()
+        let bundle = try QWeatherV7Mapper.mapToBundle(
+            now: try decoder.decode(QWeatherV7NowResponse.self, from: nowData),
+            hourly: try decoder.decode(QWeatherV7HourlyResponse.self, from: hourlyData),
+            daily: try decoder.decode(QWeatherV7DailyResponse.self, from: dailyData),
+            minutely: try decoder.decode(QWeatherV7MinutelyResponse.self, from: minutelyData),
+            timezoneIdentifier: "Asia/Shanghai"
+        )
+        XCTAssertEqual(bundle.forecast.current.visibility ?? 0, 18_000, accuracy: 0.1)
+        XCTAssertNil(bundle.forecast.hours.first?.visibility, "Missing hourly visibility must stay nil")
+        XCTAssertNil(bundle.forecast.hours.first?.dewPoint, "Missing hourly dewPoint must stay nil")
+        XCTAssertEqual(bundle.forecast.days.first?.moonPhaseName, "盈凸月")
+        XCTAssertEqual(bundle.forecast.minutelySummary, "未来两小时无降水")
+        XCTAssertEqual(bundle.minutely.count, 1)
+    }
+
+    func testDynamicRangeThermalAndLowPowerFallbackAndStormTimeline() {
+        let lowPower = VernierDynamicRange.resolve(
+            potentialHeadroom: 3.0,
+            currentHeadroom: 2.5,
+            isLowPower: true,
+            thermalState: .nominal
+        )
+        XCTAssertFalse(lowPower.supportsEDR)
+        XCTAssertEqual(lowPower.highlightPeak, 1.0)
+
+        let seriousThermal = VernierDynamicRange.resolve(
+            potentialHeadroom: 3.0,
+            currentHeadroom: 2.8,
+            isLowPower: false,
+            thermalState: .serious
+        )
+        XCTAssertTrue(seriousThermal.supportsEDR)
+        XCTAssertLessThanOrEqual(seriousThermal.highlightPeak, 1.8)
+
+        let gap1 = StormFlashTimeline.strikeTime(index: 1, seed: 0.42) - StormFlashTimeline.strikeTime(index: 0, seed: 0.42)
+        let gap2 = StormFlashTimeline.strikeTime(index: 2, seed: 0.42) - StormFlashTimeline.strikeTime(index: 1, seed: 0.42)
+        XCTAssertGreaterThanOrEqual(gap1, 4.8)
+        XCTAssertLessThanOrEqual(gap1, 13.5)
+        XCTAssertNotEqual(gap1, gap2)
+
+        let wideMetrics = VernierLayoutMetrics.resolve(
+            size: CGSize(width: 820, height: 1180),
+            safeAreaInsets: EdgeInsets(top: 24, leading: 20, bottom: 20, trailing: 20),
+            hSizeClass: .regular,
+            dynamicType: .large
+        )
+        XCTAssertLessThan(wideMetrics.usableWidth, 820)
+        XCTAssertLessThanOrEqual(wideMetrics.dialMaxDiameter, wideMetrics.usableWidth)
     }
 }

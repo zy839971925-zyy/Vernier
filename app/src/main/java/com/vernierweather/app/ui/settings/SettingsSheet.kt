@@ -1,14 +1,16 @@
 package com.vernierweather.app.ui.settings
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,54 +21,82 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vernierweather.app.data.local.QWeatherHostValidator
+import com.vernierweather.app.data.provider.WeatherDataProvenance
 import com.vernierweather.app.domain.model.ColorMode
 import com.vernierweather.app.domain.model.GlassLevel
-import com.vernierweather.app.ui.theme.LocalVernierEffects
+import com.vernierweather.app.domain.model.QWeatherAuthMode
 import com.vernierweather.app.domain.model.TempUnit
 import com.vernierweather.app.domain.model.ThemePreference
 import com.vernierweather.app.domain.model.TypographyStyle
 import com.vernierweather.app.domain.model.UserPreferences
+import com.vernierweather.app.domain.model.WeatherDataSourceMode
+import com.vernierweather.app.domain.model.WeatherRefreshPolicy
 import com.vernierweather.app.domain.model.WindUnit
+import com.vernierweather.app.ui.KonghouUiState
+import com.vernierweather.app.ui.ProviderConnectionTestState
 import com.vernierweather.app.ui.WeatherViewModel
 import com.vernierweather.app.ui.theme.KonghouMatrixFontFamily
 import com.vernierweather.app.ui.theme.KonghouTheme
+import com.vernierweather.app.ui.theme.LocalVernierEffects
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     prefs: UserPreferences,
     viewModel: WeatherViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    uiState: KonghouUiState? = null
 ) {
+    val resolvedState = uiState ?: viewModel.uiState.collectAsStateWithLifecycle().value
     val colors = KonghouTheme.colors
     val effects = LocalVernierEffects.current
     val view = LocalView.current
@@ -254,8 +284,624 @@ fun SettingsSheet(
                 onCheckedChange = { viewModel.updateThunderFlash(it, view) }
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            WeatherDataSourceSection(
+                prefs = prefs,
+                uiState = resolvedState,
+                viewModel = viewModel
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
         }
+    }
+}
+
+@Composable
+private fun WeatherDataSourceSection(
+    prefs: UserPreferences,
+    uiState: KonghouUiState,
+    viewModel: WeatherViewModel
+) {
+    val colors = KonghouTheme.colors
+    val motion = LocalVernierEffects.current.motionEnabled
+    val view = LocalView.current
+
+    var draftMode by remember(prefs.dataSourceMode) { mutableStateOf(prefs.dataSourceMode) }
+    var draftHost by remember(prefs.qweatherHost) { mutableStateOf(prefs.qweatherHost) }
+    var draftAuthMode by remember(prefs.qweatherAuthMode) { mutableStateOf(prefs.qweatherAuthMode) }
+    var draftRefreshPolicy by remember(prefs.refreshPolicy) { mutableStateOf(prefs.refreshPolicy) }
+
+    // Draft credential inputs always start blank; saved secrets are never read back into UI state.
+    var apiKeyInput by remember { mutableStateOf("") }
+    var jwtKeyIdInput by remember { mutableStateOf("") }
+    var jwtProjectIdInput by remember { mutableStateOf("") }
+    var jwtPrivateKeyPemInput by remember { mutableStateOf("") }
+
+    val qweatherExpanded = draftMode == WeatherDataSourceMode.QWEATHER_PRIMARY ||
+        draftMode == WeatherDataSourceMode.HYBRID_SUPPLEMENT
+    val hostValidation = remember(draftHost) {
+        if (draftHost.isBlank()) null else QWeatherHostValidator.validateAndNormalize(draftHost)
+    }
+    val hasStoredCredsForAuth = when (draftAuthMode) {
+        QWeatherAuthMode.API_KEY -> uiState.hasQWeatherApiKey
+        QWeatherAuthMode.JWT_ED25519 -> uiState.hasQWeatherJwtCredentials
+    }
+    val hasAnyStoredCreds = uiState.hasQWeatherApiKey || uiState.hasQWeatherJwtCredentials
+    val hasUnsavedChanges = draftMode != prefs.dataSourceMode ||
+        draftHost.trim() != prefs.qweatherHost ||
+        draftAuthMode != prefs.qweatherAuthMode ||
+        draftRefreshPolicy != prefs.refreshPolicy ||
+        apiKeyInput.isNotBlank() ||
+        jwtKeyIdInput.isNotBlank() ||
+        jwtProjectIdInput.isNotBlank() ||
+        jwtPrivateKeyPemInput.isNotBlank()
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.ink,
+        unfocusedTextColor = colors.ink,
+        focusedBorderColor = colors.ink.copy(alpha = 0.72f),
+        unfocusedBorderColor = colors.hairline,
+        errorBorderColor = colors.signalAccent,
+        cursorColor = colors.ink,
+        focusedLabelColor = colors.ink,
+        unfocusedLabelColor = colors.sub,
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent
+    )
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "气象数据源",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.ink
+            )
+            Text(
+                text = when (prefs.dataSourceMode) {
+                    WeatherDataSourceMode.OPEN_METEO_ONLY -> "Open-Meteo"
+                    WeatherDataSourceMode.QWEATHER_PRIMARY -> "和风优先"
+                    WeatherDataSourceMode.HYBRID_SUPPLEMENT -> "混合补充"
+                },
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = colors.sub
+                )
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "默认零配置使用 Open-Meteo；可接入自有和风天气开发者凭据（BYOK），雷达底图仍由 RainViewer 独立驱动",
+            fontSize = 11.sp,
+            color = colors.sub,
+            lineHeight = 16.sp
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        SegmentedChipStrip(
+            options = listOf(
+                WeatherDataSourceMode.OPEN_METEO_ONLY to "Open-Meteo",
+                WeatherDataSourceMode.QWEATHER_PRIMARY to "和风优先",
+                WeatherDataSourceMode.HYBRID_SUPPLEMENT to "混合补充"
+            ),
+            selected = draftMode,
+            onSelect = { nextMode ->
+                draftMode = nextMode
+                viewModel.resetConnectionTestState()
+                if (nextMode == WeatherDataSourceMode.OPEN_METEO_ONLY &&
+                    prefs.dataSourceMode != WeatherDataSourceMode.OPEN_METEO_ONLY
+                ) {
+                    viewModel.updateDataSourceConfig(
+                        mode = WeatherDataSourceMode.OPEN_METEO_ONLY,
+                        host = draftHost,
+                        authMode = draftAuthMode,
+                        refreshPolicy = draftRefreshPolicy,
+                        hostView = view
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = "刷新频率", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+            SegmentedChipStrip(
+                options = listOf(
+                    WeatherRefreshPolicy.MINUTES_15 to "15分钟",
+                    WeatherRefreshPolicy.MINUTES_30 to "30分钟",
+                    WeatherRefreshPolicy.MINUTES_60 to "60分钟",
+                    WeatherRefreshPolicy.MANUAL_ONLY to "仅手动"
+                ),
+                selected = draftRefreshPolicy,
+                onSelect = { policy ->
+                    draftRefreshPolicy = policy
+                    if (draftMode == WeatherDataSourceMode.OPEN_METEO_ONLY &&
+                        prefs.dataSourceMode == WeatherDataSourceMode.OPEN_METEO_ONLY
+                    ) {
+                        viewModel.updateDataSourceConfig(
+                            mode = WeatherDataSourceMode.OPEN_METEO_ONLY,
+                            host = draftHost,
+                            authMode = draftAuthMode,
+                            refreshPolicy = policy,
+                            hostView = view
+                        )
+                    }
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = qweatherExpanded,
+            enter = if (motion) expandVertically() + fadeIn() else fadeIn(snap()),
+            exit = if (motion) shrinkVertically() + fadeOut() else fadeOut(snap())
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+                    .border(0.5.dp, colors.hairline, RectangleShape)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (draftMode == WeatherDataSourceMode.QWEATHER_PRIMARY) {
+                        "主预报与实况由和风天气提供，异常时自动回退至 Open-Meteo"
+                    } else {
+                        "Open-Meteo 主预报 + 和风天气空气质量 / 官方预警 / 2小时分钟级降水 / 生活指数增强"
+                    },
+                    fontSize = 11.sp,
+                    color = colors.sub,
+                    lineHeight = 15.sp
+                )
+
+                OutlinedTextField(
+                    value = draftHost,
+                    onValueChange = {
+                        draftHost = it
+                        viewModel.resetConnectionTestState()
+                    },
+                    label = { Text("自定义 API Host", fontSize = 12.sp) },
+                    placeholder = { Text("例如 abc123.qweatherapi.com", fontSize = 12.sp, color = colors.sub.copy(alpha = 0.65f)) },
+                    singleLine = true,
+                    isError = hostValidation?.isFailure == true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.ink),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val hostStatusText = when {
+                    draftHost.isBlank() -> "请填写和风天气控制台分配的 .qweatherapi.com 专属域名（仅 HTTPS）"
+                    hostValidation?.isSuccess == true -> "✓ 有效域名: https://${hostValidation.getOrThrow()}"
+                    else -> hostValidation?.exceptionOrNull()?.message ?: "API Host 格式无效"
+                }
+                val hostStatusColor = when {
+                    draftHost.isBlank() -> colors.sub
+                    hostValidation?.isSuccess == true -> colors.ink.copy(alpha = 0.84f)
+                    else -> colors.signalAccent
+                }
+                Text(
+                    text = hostStatusText,
+                    fontSize = 11.sp,
+                    color = hostStatusColor
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "认证方式", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+                    SegmentedChipStrip(
+                        options = listOf(
+                            QWeatherAuthMode.API_KEY to "API Key",
+                            QWeatherAuthMode.JWT_ED25519 to "JWT (Ed25519)"
+                        ),
+                        selected = draftAuthMode,
+                        onSelect = {
+                            draftAuthMode = it
+                            viewModel.resetConnectionTestState()
+                        }
+                    )
+                }
+
+                // Credential storage status + Clear button (never reveals plaintext secrets)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.stripWell.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (hasStoredCredsForAuth) {
+                            "✓ 已加密存储 (AndroidKeyStore)"
+                        } else {
+                            "未检测到当前认证方式凭据"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = if (hasStoredCredsForAuth) FontWeight.Medium else FontWeight.Normal,
+                        color = if (hasStoredCredsForAuth) colors.ink else colors.sub,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasAnyStoredCreds) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    apiKeyInput = ""
+                                    jwtKeyIdInput = ""
+                                    jwtProjectIdInput = ""
+                                    jwtPrivateKeyPemInput = ""
+                                    viewModel.clearQWeatherCredentials(view)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "清除凭据",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.signalAccent
+                            )
+                        }
+                    }
+                }
+
+                if (draftAuthMode == QWeatherAuthMode.API_KEY) {
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("API Key (X-QW-Api-Key)", fontSize = 12.sp) },
+                        placeholder = {
+                            Text(
+                                text = if (uiState.hasQWeatherApiKey) "已加密存储，留空保持不变；输入新值覆盖" else "输入和风天气 API Key",
+                                fontSize = 11.5.sp,
+                                color = colors.sub.copy(alpha = 0.65f)
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.ink),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = jwtKeyIdInput,
+                        onValueChange = { jwtKeyIdInput = it },
+                        label = { Text("JWT Key ID (kid)", fontSize = 12.sp) },
+                        placeholder = {
+                            Text(
+                                text = if (uiState.hasQWeatherJwtCredentials) "已加密存储，留空保持不变" else "输入凭据 ID (kid)",
+                                fontSize = 11.5.sp,
+                                color = colors.sub.copy(alpha = 0.65f)
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.ink),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = jwtProjectIdInput,
+                        onValueChange = { jwtProjectIdInput = it },
+                        label = { Text("JWT Project ID (sub)", fontSize = 12.sp) },
+                        placeholder = {
+                            Text(
+                                text = if (uiState.hasQWeatherJwtCredentials) "已加密存储，留空保持不变" else "输入项目 ID (sub)",
+                                fontSize = 11.5.sp,
+                                color = colors.sub.copy(alpha = 0.65f)
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.ink),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = jwtPrivateKeyPemInput,
+                        onValueChange = { jwtPrivateKeyPemInput = it },
+                        label = { Text("Ed25519 Private Key (PEM)", fontSize = 12.sp) },
+                        placeholder = {
+                            Text(
+                                text = if (uiState.hasQWeatherJwtCredentials) "已加密存储，留空保持不变" else "粘贴 PKCS#8 PEM 格式 Ed25519 私钥",
+                                fontSize = 11.5.sp,
+                                color = colors.sub.copy(alpha = 0.65f)
+                            )
+                        },
+                        maxLines = 4,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.ink),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Action row: Save Config + Test Connection
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val saveEnabled = hostValidation?.isSuccess == true
+                    InstrumentActionButton(
+                        label = "保存配置",
+                        emphasized = true,
+                        enabled = saveEnabled,
+                        onClick = {
+                            viewModel.updateDataSourceConfig(
+                                mode = draftMode,
+                                host = draftHost,
+                                authMode = draftAuthMode,
+                                refreshPolicy = draftRefreshPolicy,
+                                apiKey = apiKeyInput.takeIf { it.isNotBlank() },
+                                jwtKeyId = jwtKeyIdInput.takeIf { it.isNotBlank() },
+                                jwtProjectId = jwtProjectIdInput.takeIf { it.isNotBlank() },
+                                jwtPrivateKeyPem = jwtPrivateKeyPemInput.takeIf { it.isNotBlank() },
+                                hostView = view
+                            )
+                            apiKeyInput = ""
+                            jwtKeyIdInput = ""
+                            jwtProjectIdInput = ""
+                            jwtPrivateKeyPemInput = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    val isTesting = uiState.connectionTestState is ProviderConnectionTestState.Testing
+                    InstrumentActionButton(
+                        label = if (isTesting) "测试中…" else "测试连接",
+                        emphasized = false,
+                        enabled = !isTesting,
+                        onClick = { viewModel.testQWeatherConnection(view) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (hasUnsavedChanges) {
+                    Text(
+                        text = "存在未保存的修改；测试连接前请先点击「保存配置」",
+                        fontSize = 10.5.sp,
+                        color = colors.sub
+                    )
+                }
+
+                when (val testState = uiState.connectionTestState) {
+                    ProviderConnectionTestState.Idle -> Unit
+                    ProviderConnectionTestState.Testing -> {
+                        Text(
+                            text = "正在验证 API Host 与凭据连通性…",
+                            fontSize = 11.sp,
+                            color = colors.sub
+                        )
+                    }
+                    is ProviderConnectionTestState.Completed -> {
+                        val res = testState.result
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.stripWell.copy(alpha = 0.55f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            val statusPrefix = if (res.ok) "✓" else "✕"
+                            val latencySuffix = if (res.latencyMs > 0L) " · ${res.latencyMs}ms" else ""
+                            val httpSuffix = res.httpStatus?.let { " (HTTP $it)" } ?: ""
+                            Text(
+                                text = "$statusPrefix ${res.message}$httpSuffix$latencySuffix",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (res.ok) colors.ink else colors.signalAccent
+                            )
+                            if (res.capabilities.isNotEmpty()) {
+                                Text(
+                                    text = "可用能力: ${res.capabilities.joinToString(" · ")}",
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = colors.sub
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val provenance = uiState.activeProvenance ?: uiState.weatherBundle?.provenance
+        if (provenance != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            ActiveProvenanceSummary(
+                provenance = provenance,
+                timezoneId = uiState.weatherBundle?.timezoneId ?: uiState.activeCity.timezone
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveProvenanceSummary(
+    provenance: WeatherDataProvenance,
+    timezoneId: String
+) {
+    val colors = KonghouTheme.colors
+    val uriHandler = LocalUriHandler.current
+    val timeStr = remember(provenance.fetchedAtEpochSeconds, timezoneId) {
+        if (provenance.fetchedAtEpochSeconds <= 0L) {
+            "待同步"
+        } else {
+            val zone = runCatching { ZoneId.of(timezoneId) }.getOrDefault(ZoneId.systemDefault())
+            val zdt = Instant.ofEpochSecond(provenance.fetchedAtEpochSeconds).atZone(zone)
+            "%02d:%02d:%02d".format(Locale.US, zdt.hour, zdt.minute, zdt.second)
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.5.dp, colors.hairline, RectangleShape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "当前溯源: ${provenance.displayName}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            )
+            Text(
+                text = "更新 $timeStr",
+                style = KonghouTheme.tabularNumberStyle.copy(fontSize = 10.5.sp, color = colors.sub)
+            )
+        }
+        val fallbackReason = provenance.fieldProvenance?.fallbackReason
+        if (!fallbackReason.isNullOrBlank()) {
+            Text(
+                text = "回退说明: $fallbackReason",
+                fontSize = 10.5.sp,
+                color = colors.signalAccent
+            )
+        }
+        if (!provenance.resolutionNote.isNullOrBlank()) {
+            Text(
+                text = provenance.resolutionNote,
+                fontSize = 10.sp,
+                color = colors.sub,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        provenance.attributions.forEach { url ->
+            Text(
+                text = url,
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = colors.sub.copy(alpha = 0.9f)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clickable(enabled = url.startsWith("https://")) {
+                        runCatching { uriHandler.openUri(url) }
+                    }
+                    .padding(vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> SegmentedChipStrip(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KonghouTheme.colors
+    val motion = LocalVernierEffects.current.motionEnabled
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.stripWell)
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val isSel = value == selected
+            val fill by animateColorAsState(
+                if (isSel) colors.surface else Color.Transparent,
+                if (motion) tween(160) else snap(),
+                label = "SegmentFill"
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(fill)
+                    .selectable(selected = isSel, role = Role.RadioButton, onClick = { onSelect(value) })
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSel) colors.ink else colors.sub,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstrumentActionButton(
+    label: String,
+    emphasized: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KonghouTheme.colors
+    val bg = when {
+        !enabled -> colors.stripWell.copy(alpha = 0.55f)
+        emphasized -> colors.ink
+        else -> colors.stripWell
+    }
+    val fg = when {
+        !enabled -> colors.sub.copy(alpha = 0.55f)
+        emphasized -> colors.surface
+        else -> colors.ink
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(0.5.dp, if (emphasized && enabled) colors.ink else colors.hairline, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

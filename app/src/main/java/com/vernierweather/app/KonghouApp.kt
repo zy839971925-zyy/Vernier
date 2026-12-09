@@ -4,6 +4,7 @@ import android.app.Application
 import com.vernierweather.app.core.feedback.KonghouHapticEngine
 import com.vernierweather.app.core.feedback.KonghouSoundEngine
 import com.vernierweather.app.data.local.PreferencesStore
+import com.vernierweather.app.data.local.SecureCredentialStore
 import com.vernierweather.app.data.local.WeatherCacheStore
 import com.vernierweather.app.data.location.NativeLocationProvider
 import com.vernierweather.app.data.remote.OpenMeteoApi
@@ -18,6 +19,8 @@ class KonghouApp : Application() {
     lateinit var repository: WeatherRepository
         private set
     lateinit var preferencesStore: PreferencesStore
+        private set
+    lateinit var credentialStore: SecureCredentialStore
         private set
     lateinit var locationProvider: NativeLocationProvider
         private set
@@ -43,13 +46,16 @@ class KonghouApp : Application() {
             .build()
 
         preferencesStore = PreferencesStore(this)
+        credentialStore = SecureCredentialStore(this)
         locationProvider = NativeLocationProvider(this, okHttp)
         val cacheStore = WeatherCacheStore(this)
         repository = WeatherRepository(
             openMeteoApi = OpenMeteoApi(okHttp),
             rainViewerApi = RainViewerApi(okHttp),
             radarBasemapRepository = RadarBasemapRepository(this, okHttp),
-            cacheStore = cacheStore
+            cacheStore = cacheStore,
+            okHttpClient = okHttp,
+            credentialStore = credentialStore
         )
         hapticEngine = KonghouHapticEngine(this)
         soundEngine = KonghouSoundEngine(this)
