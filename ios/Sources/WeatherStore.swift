@@ -552,7 +552,8 @@ final class WeatherStore {
             var cached = await cache.load(key)
             // Legacy entries predate mode/provider namespaces and contain Open-Meteo only.
             if cached == nil && activeProvider.id == .openMeteo && dataSourceMode == .openMeteoOnly {
-                cached = await cache.load(providerOnlyCacheKey(place)) ?? await cache.load(legacyCacheKey(place))
+                cached = await cache.load(providerOnlyCacheKey(place))
+                if cached == nil { cached = await cache.load(legacyCacheKey(place)) }
                 if let migrated = cached {
                     let saved = await cache.save(migrated, for: key)
                     if saved { cacheSaveFailedCityIDs.remove(place.id) }
