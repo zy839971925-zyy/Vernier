@@ -1772,7 +1772,14 @@ enum QWeatherV7Mapper {
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = fmt.date(from: raw) { return d }
         fmt.formatOptions = [.withInternetDateTime]
-        return fmt.date(from: raw)
+        if let d = fmt.date(from: raw) { return d }
+        // QWeather fxTime may omit seconds (e.g. "2026-06-01T13:00+08:00");
+        // ISO8601DateFormatter rejects that form, so accept it explicitly.
+        let plain = DateFormatter()
+        plain.locale = Locale(identifier: "en_US_POSIX")
+        plain.timeZone = TimeZone(secondsFromGMT: 0)
+        plain.dateFormat = "yyyy-MM-dd'T'HH:mmXXXXX"
+        return plain.date(from: raw)
     }
 
     static func parseLocalDate(_ fxDate: String, zone: TimeZone) -> Date? {
@@ -2109,6 +2116,13 @@ enum QWeatherMapper {
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = fmt.date(from: raw) { return d }
         fmt.formatOptions = [.withInternetDateTime]
-        return fmt.date(from: raw)
+        if let d = fmt.date(from: raw) { return d }
+        // QWeather fxTime may omit seconds (e.g. "2026-06-01T13:00+08:00");
+        // ISO8601DateFormatter rejects that form, so accept it explicitly.
+        let plain = DateFormatter()
+        plain.locale = Locale(identifier: "en_US_POSIX")
+        plain.timeZone = TimeZone(secondsFromGMT: 0)
+        plain.dateFormat = "yyyy-MM-dd'T'HH:mmXXXXX"
+        return plain.date(from: raw)
     }
 }
