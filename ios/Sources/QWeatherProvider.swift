@@ -860,7 +860,12 @@ struct CompositeWeatherProvider: WeatherProvider {
 
         case .hybridSupplement:
             async let omTask = openMeteo.fetchForecast(for: city)
-            let canQueryQW = qweather.isConfigured && (await coordinator.circuitCooldown(for: .qweather) == nil)
+            let canQueryQW: Bool
+            if qweather.isConfigured {
+                canQueryQW = await coordinator.circuitCooldown(for: .qweather) == nil
+            } else {
+                canQueryQW = false
+            }
             async let qwTask: Result<QWeatherSupplements, Error>? = captureSupplementsIfEnabled(
                 canQueryQW,
                 for: city
