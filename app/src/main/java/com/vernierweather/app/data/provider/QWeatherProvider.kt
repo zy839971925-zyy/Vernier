@@ -1544,11 +1544,11 @@ object QWeatherMapper {
     ): List<String> {
         val merged = buildList {
             for (r in refers) {
-                for (s in r.sources) if (s.isNotBlank()) add(s.trim())
-                for (l in r.license) if (l.isNotBlank()) add(l.trim())
+                for (s in r.sources) if (s.isNotBlank()) add(s)
+                for (l in r.license) if (l.isNotBlank()) add(l)
             }
             for (extra in extraAttributions) {
-                if (extra.isNotBlank()) add(extra.trim())
+                if (extra.isNotBlank()) add(extra)
             }
             for (link in fxLinks) {
                 if (link.isNotBlank() && link.startsWith("https://")) add(link.trim())

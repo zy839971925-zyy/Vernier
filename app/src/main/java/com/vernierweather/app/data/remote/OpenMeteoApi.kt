@@ -416,8 +416,14 @@ class OpenMeteoApi(private val client: OkHttpClient) {
         val frames = ArrayList<Triple<Long, FloatArray, Float>>(times.size)
 
         for (tIdx in times.indices) {
+            // Never interpolate a missing cell as dry, or mix different observation times.
+            if (gridDtos.any { point ->
+                val hour = point.hourly
+                val mm = hour?.precipitation?.getOrNull(tIdx)
+                mm == null || !mm.isFinite() || mm < 0.0 || hour.time.getOrNull(tIdx) != times[tIdx]
+            }) continue
             val coarse = FloatArray(25) { pIdx ->
-                val mm = gridDtos[pIdx].hourly?.precipitation?.getOrNull(tIdx) ?: 0.0
+                val mm = requireNotNull(gridDtos[pIdx].hourly?.precipitation?.getOrNull(tIdx))
                 val prob = gridDtos[pIdx].hourly?.precipProb?.getOrNull(tIdx) ?: 0
                 // 严格门控：低概率且几乎无实测雨量时归零，避免满屏虚灰雾
                 if (mm < 0.08 && prob < 35) {

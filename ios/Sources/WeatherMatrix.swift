@@ -1,40 +1,20 @@
 import Foundation
 import SwiftUI
 
-private struct MatrixAtlas {
+struct MatrixAtlas: Sendable {
+    let reflected: [Int]
     let points: [CGPoint]
     let frameCount: Int
     let rate: Double
     let frames: [String: [UInt8]]
 
-    /// Async loader: the 2.5MB VMA file is decoded on a background queue so the
-    /// main thread never blocks on first frame. Header validation (VMA1) is unchanged.
-    @MainActor static var shared: Self? = nil
-
-    @MainActor private static var loadStarted = false
-
-    @MainActor
-    static func loadAsyncIfNeeded() {
-        guard !loadStarted else { return }
-        loadStarted = true
-        Task.detached(priority: .userInitiated) {
-            guard let url = Bundle.main.url(forResource: "VernierMatrix", withExtension: "vma"),
-                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-                assertionFailure("VernierMatrix atlas resource missing; falling back to symbol")
-                return
-            }
-            let atlas = Self.decode(Array(data))
-            if atlas == nil {
-                assertionFailure("VernierMatrix atlas decode failed; falling back to symbol")
-            }
-            await MainActor.run {
-                MatrixAtlas.shared = atlas
-            }
-        }
+    // One decode for all views, including simultaneous windows. A corrupt atlas
+    // leaves the static symbol visible, without a permanent 100 ms polling loop.
+    @MainActor static let loading = Task.detached(priority: .userInitiated) {
+        MatrixAtlas.loadBundled()
     }
 
-    /// Test-only synchronous loader (not used in production path).
-    static func loadSyncForTest() -> Self? {
+    static func loadBundled() -> Self? {
         guard let url = Bundle.main.url(forResource: "VernierMatrix", withExtension: "vma"),
               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         return Self.decode(Array(data))
@@ -69,7 +49,19 @@ private struct MatrixAtlas {
             offset += frameBytes
         }
         guard offset == bytes.count else { return nil }
-        return Self(points: points, frameCount: frameCount, rate: Double(rate), frames: frames)
+        // Reflect luminance indices, not point positions. The grid never moves.
+        var reflected = Array(points.indices)
+        var row = 0
+        while row < count {
+            var end = row
+            while end + 1 < count && points[end + 1].y == points[row].y { end += 1 }
+            for i in row...end {
+                let mirror = row + end - i
+                if abs(points[mirror].x + points[i].x) < 0.0002 { reflected[i] = mirror }
+            }
+            row = end + 1
+        }
+        return Self(reflected: reflected, points: points, frameCount: frameCount, rate: Double(rate), frames: frames)
     }
 
     struct Slice {
@@ -78,6 +70,8 @@ private struct MatrixAtlas {
         let second: Int
         let fraction: Double
         var seamFirst: Int? = nil
+        var seamSecond = 0
+        var seamSubframe = 0.0
         var seamFraction = 0.0
 
         func light(_ index: Int) -> Double {
@@ -85,7 +79,10 @@ private struct MatrixAtlas {
             let b = Double(values[second + index])
             let sample = a + (b - a) * fraction
             if let seamFirst {
-                return (sample + (Double(values[seamFirst + index]) - sample) * seamFraction) / 255
+                let c = Double(values[seamFirst + index])
+                let d = Double(values[seamSecond + index])
+                let incoming = c + (d - c) * seamSubframe
+                return (sample + (incoming - sample) * seamFraction) / 255
             }
             return sample / 255
         }
@@ -94,9 +91,10 @@ private struct MatrixAtlas {
     func sample(_ kind: AtmosphericKind, seconds: Double, animated: Bool) -> Slice? {
         guard let values = frames[kind.rawValue] else { return nil }
         if !animated { return Slice(values: values, first: 0, second: 0, fraction: 0) }
-        let overlap = max(2, Int(rate * 0.66))
+        let overlap = min(frameCount / 2, max(2, Int(rate * 0.66)))
         let period = Double(frameCount - overlap)
-        let phase = (seconds * rate).truncatingRemainder(dividingBy: period)
+        let rawFrame = seconds * rate
+        let phase = (rawFrame.isFinite ? max(0, rawFrame) : 0).truncatingRemainder(dividingBy: period)
         let frame = phase + Double(overlap)
         let lower = min(frameCount - 1, Int(frame))
         let upper = min(frameCount - 1, lower + 1)
@@ -104,10 +102,30 @@ private struct MatrixAtlas {
                           second: (upper + 1) * points.count, fraction: frame - Double(lower))
         let overlapIndex = phase - (period - Double(overlap))
         if overlapIndex > 0 {
-            slice.seamFirst = (Int(overlapIndex) + 1) * points.count
-            slice.seamFraction = overlapIndex / Double(overlap)
+            let base = Int(overlapIndex)
+            slice.seamFirst = (base + 1) * points.count
+            slice.seamSecond = (base + 2) * points.count
+            slice.seamSubframe = overlapIndex - Double(base)
+            let t = overlapIndex / Double(overlap)
+            slice.seamFraction = t * t * (3 - 2 * t)
         }
         return slice
+    }
+}
+
+private struct MatrixFace: Equatable {
+    let kind: AtmosphericKind
+    let mirror: Bool
+
+    init(_ reading: Reading) {
+        kind = AtmosphericKind(reading)
+        // The exported VMA uses a 135° source wind (moving left).
+        switch kind {
+        case .snow, .sleet, .lightRain, .heavyRain, .thunderstorm, .windyDust:
+            let from = reading.windDirection ?? 0
+            mirror = (reading.wind ?? 0) > 0.5 && -sin(from * .pi / 180) > 0.04
+        default: mirror = false
+        }
     }
 }
 
@@ -120,48 +138,64 @@ struct FlowingWeatherMatrix: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var clock = AtmosphereClockState.running()
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var thermal = ProcessInfo.processInfo.thermalState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDimFlashingLights) private var dimFlashes
+    @AppStorage("vernier.thunderFlash") private var thunderFlash = true
     @State private var prior: [Double] = []
 
-    private var isPaused: Bool {
-        !animate || scenePhase != .active || isLowPower
+    private var animationAllowed: Bool {
+        animate && !reduceMotion && !(kind == .thunderstorm && (dimFlashes || !thunderFlash))
     }
-    @State private var changedAt = Date.distantPast
+
+    private var isPaused: Bool {
+        !animationAllowed || scenePhase != .active || isLowPower || thermal == .critical
+    }
+    @State private var changedAt: Double?
+    @State private var blendDuration = 0.36
+    @State private var lastReadingTime: Date?
     @State private var sweep = 1.0
 
     private var kind: AtmosphericKind { AtmosphericKind(reading) }
 
-    // Poll until background decode publishes; show placeholder icon meanwhile.
-    private func pollAtlas() async {
-        MatrixAtlas.loadAsyncIfNeeded()
-        while atlas == nil {
-            try? await Task.sleep(nanoseconds: 100 * 1_000_000)
-            await MainActor.run { atlas = MatrixAtlas.shared }
-            if Task.isCancelled { break }
+    /// The twelve optical transfer levels do not depend on frame time or scale.
+    private static let sizes: [[Double]] = [false, true].map { night in
+        (0..<12).map { index in
+            let level = (Double(index) + 0.5) / 12
+            return night ? 0.22 + 0.55 * pow(level, 0.8184) : 0.21 + 0.51 * pow(level, 0.8296)
         }
+    }
+
+    private static func wave(progress: Double, x: Double, sweep: Double) -> Double {
+        let t = min(1.0, max(0.0, progress * 1.4 - (x * sweep + 1) * 0.20))
+        return t * t * (3 - 2 * t)
     }
 
     var body: some View {
         if let atlas = atlas {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: isPaused)) { clock in
+            let face = MatrixFace(reading)
+            let interval = thermal == .serious ? 1.0 / 18.0 : 1.0 / 30.0
+            TimelineView(.animation(minimumInterval: interval, paused: isPaused)) { clock in
                 Canvas { context, size in
                     let radius = min(size.width, size.height) * 0.50
                     let pitch = radius * 0.0568
                     let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
                     let position = playbackTime(clock.date)
-                    let progress = animate ? blendProgress(clock.date) : 1
-                    guard let target = atlas.sample(kind, seconds: position, animated: animate) else { return }
+                    let progress = blendProgress(clock.date)
+                    guard let target = atlas.sample(face.kind, seconds: position, animated: animationAllowed) else { return }
                     var paths = Array(repeating: Path(), count: 12)
                     let dark = scheme == .dark
                     let threshold = dark ? 0.12 : 0.14
 
                     for (i, point) in atlas.points.enumerated() {
-                        let blend = min(1, max(0, progress * 1.4 - (Double(point.x) * sweep + 1) * 0.20))
-                        var light = target.light(i)
-                        if progress < 1, prior.indices.contains(i) { light = prior[i] + (light - prior[i]) * blend }
+                        var light = target.light(face.mirror ? atlas.reflected[i] : i)
+                        if progress < 1, prior.indices.contains(i) {
+                            let blend = Self.wave(progress: progress, x: Double(point.x), sweep: sweep)
+                            light = prior[i] + (light - prior[i]) * blend
+                        }
                         guard light > threshold else { continue }
                         let index = min(11, Int((light - threshold) * 12 / (1 - threshold)))
-                        let level = (Double(index) + 0.5) / 12
-                        let dot = pitch * (dark ? 0.22 + 0.55 * pow(level, 0.8184) : 0.21 + 0.51 * pow(level, 0.8296))
+                        let dot = pitch * CGFloat(Self.sizes[dark ? 1 : 0][index])
                         paths[index].addEllipse(in: CGRect(x: center.x + point.x * radius - dot / 2,
                                                            y: center.y + point.y * radius - dot / 2,
                                                            width: dot, height: dot))
@@ -175,34 +209,50 @@ struct FlowingWeatherMatrix: View {
             }
             .onChange(of: isPaused, initial: true) { _, nowPaused in
                 clock.setPaused(nowPaused, at: .now)
+                if !animationAllowed {
+                    changedAt = nil
+                    prior = []
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                 isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
-            .onChange(of: reading.time) { old, new in sweep = new >= old ? 1 : -1 }
-            .onChange(of: kind) { old, _ in
-                guard animate else { prior = []; return }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                thermal = ProcessInfo.processInfo.thermalState
+            }
+            .onChange(of: face) { old, _ in
+                guard !isPaused else { prior = []; changedAt = nil; return }
                 let now = Date()
                 let progress = blendProgress(now)
-                if let previous = atlas.sample(old, seconds: playbackTime(now), animated: true) {
+                if let previous = atlas.sample(old.kind, seconds: playbackTime(now), animated: true) {
                     prior = atlas.points.indices.map { index in
-                        let target = previous.light(index)
+                        let target = previous.light(old.mirror ? atlas.reflected[index] : index)
                         guard prior.indices.contains(index), progress < 1 else { return target }
-                        let blend = min(1, max(0, progress * 1.4 - (Double(atlas.points[index].x) * sweep + 1) * 0.20))
+                        let blend = Self.wave(progress: progress, x: Double(atlas.points[index].x), sweep: sweep)
                         return prior[index] + (target - prior[index]) * blend
                     }
                 }
-                changedAt = now
+                // Sample the old transition before switching direction. A release or reversal
+                // must not change a morph's time base halfway through it.
+                sweep = reading.time >= (lastReadingTime ?? reading.time) ? 1 : -1
+                blendDuration = scrubbing ? 0.16 : 0.36
+                changedAt = playbackTime(now)
             }
+            .onChange(of: reading.time, initial: true) { _, time in lastReadingTime = time }
             .accessibilityHidden(true)
         } else {
             Image(systemName: reading.weather.symbol).font(.system(size: 68)).accessibilityHidden(true)
-                .task { await pollAtlas() }
+                .task {
+                    let result = await MatrixAtlas.loading.value
+                    guard !Task.isCancelled else { return }
+                    atlas = result
+                }
         }
     }
 
     private func blendProgress(_ date: Date) -> Double {
-        min(1, max(0, date.timeIntervalSince(changedAt) / (scrubbing ? 0.16 : 0.36)))
+        guard animationAllowed, let changedAt else { return 1 }
+        return min(1, max(0, (playbackTime(date) - changedAt) / blendDuration))
     }
 
     private func playbackTime(_ date: Date) -> Double {

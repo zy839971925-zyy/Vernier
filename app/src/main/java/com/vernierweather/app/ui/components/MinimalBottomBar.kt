@@ -33,7 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -84,14 +84,15 @@ fun MinimalBottomBar(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val animate = motionEnabled && !systemAnimationsDisabled()
     var expanded by remember { mutableStateOf(false) }
     var previousTab by remember { mutableStateOf(activeTab) }
     var closingTab by remember { mutableStateOf<AppTab?>(null) }
-    LaunchedEffect(activeTab, closingTab, motionEnabled) {
+    LaunchedEffect(activeTab, closingTab, animate) {
         val tabChanged = previousTab != activeTab
         previousTab = activeTab
         if (closingTab == activeTab) {
-            if (motionEnabled) delay(160)
+            if (animate) delay(160)
             expanded = false
             closingTab = null
         } else if (tabChanged) {
@@ -114,19 +115,20 @@ fun MinimalBottomBar(
     val ink = if (darkBackdrop) Color(0xFFF8FAFC) else Color(0xFF0F172A)
     val transition = animateFloatAsState(
         if (expanded) 1f else 0f,
-        if (motionEnabled) spring(dampingRatio = 0.95f, stiffness = 565f) else snap(),
+        if (animate) spring(dampingRatio = 0.95f, stiffness = 565f) else snap(),
         label = "NavigationMorph"
     )
     val selection = animateFloatAsState(
         activeTab.ordinal.toFloat(),
-        if (motionEnabled) spring(dampingRatio = 0.94f, stiffness = 690f) else snap(),
+        if (animate) spring(dampingRatio = 0.94f, stiffness = 690f) else snap(),
         label = "NavigationGlassSelection"
     )
     val handleInteraction = remember { MutableInteractionSource() }
-    val ready by remember { derivedStateOf { expanded && transition.value > 0.53f } }
+    val ready by remember { derivedStateOf { expanded && transition.value >= 0.70f } }
+    val showHandle by remember { derivedStateOf { transition.value < 0.86f } }
     val showOptions by remember { derivedStateOf { transition.value > 0.53f } }
 
-    val blurModifier = if (useBackdropBlur && contentHaze != null) {
+    val blurModifier = if (useBackdropBlur) {
         Modifier.hazeEffect(
             state = contentHaze,
             style = HazeStyle(
@@ -139,8 +141,6 @@ fun MinimalBottomBar(
     } else {
         Modifier
     }
-
-    val shadowColor = if (darkBackdrop) Color.Black.copy(alpha = 0.36f) else Color(0xFF0F172A).copy(alpha = 0.14f)
 
     BoxWithConstraints(
         modifier.navigationBarsPadding().fillMaxWidth().height(VernierNavigationHeight)
@@ -160,13 +160,6 @@ fun MinimalBottomBar(
                 layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
             }
                 .height(ballDiameter)
-                .shadow(
-                    elevation = spec.shadowElevation,
-                    shape = CircleShape,
-                    clip = false,
-                    ambientColor = shadowColor,
-                    spotColor = shadowColor
-                )
                 .clip(CircleShape)
                 .then(blurModifier)
                 .drawWithCache {
@@ -206,12 +199,18 @@ fun MinimalBottomBar(
                 },
             contentAlignment = Alignment.CenterStart
         ) {
-            if (!ready) {
+            if (showHandle) {
                 Box(
-                    Modifier.size(ballDiameter).graphicsLayer {
-                        alpha = 1f - ((transition.value - 0.51f) / 0.35f).coerceIn(0f, 1f)
-                    }
+                    Modifier.size(ballDiameter)
+                        .offset {
+                            // Track the selected glyph so it never dissolves into another tab.
+                            val step = (openWidth - ballDiameter) * transition.value.coerceIn(0f, 1f) / 2f
+                            IntOffset((step * selection.value.coerceIn(0f, AppTab.entries.lastIndex.toFloat())).roundToPx(), 0)
+                        }
+                        .graphicsLayer { alpha = 1f - navigationOptionAlpha(transition.value) }
+                        .then(if (ready) Modifier.clearAndSetSemantics {} else Modifier)
                         .clickable(
+                            enabled = !ready,
                             interactionSource = handleInteraction,
                             indication = null,
                             role = Role.Button
@@ -227,7 +226,7 @@ fun MinimalBottomBar(
                 ) {
                     TabGlyph(
                         activeTab, ink,
-                        Modifier.instrumentPressScale(handleInteraction, enabled = motionEnabled)
+                        Modifier.instrumentPressScale(handleInteraction, enabled = animate)
                     )
                 }
             }
@@ -258,7 +257,7 @@ fun MinimalBottomBar(
                         val interaction = remember(tab) { MutableInteractionSource() }
                         val emphasis = animateFloatAsState(
                             if (selected) 1f else 0f,
-                            if (motionEnabled) spring(dampingRatio = 0.94f, stiffness = 450f) else snap(),
+                            if (animate) spring(dampingRatio = 0.94f, stiffness = 450f) else snap(),
                             label = "NavigationSelection"
                         )
                         Box(
@@ -268,10 +267,15 @@ fun MinimalBottomBar(
                                     IntOffset((margin + step * tab.ordinal.toFloat()).roundToPx(), 0)
                                 }
                                 .size(buttonDiameter).graphicsLayer {
-                                    alpha = navigationOptionAlpha(transition.value) * (0.74f + 0.26f * emphasis.value)
+                                    val progress = navigationOptionAlpha(transition.value)
+                                    alpha = progress * (0.74f + 0.26f * emphasis.value)
+                                    val lift = (1f - progress) * (1f - emphasis.value)
+                                    scaleX = 1f - 0.08f * lift
+                                    scaleY = scaleX
                                 }
-                                .instrumentPressScale(interaction, pressedScale = 0.94f, enabled = motionEnabled)
+                                .instrumentPressScale(interaction, pressedScale = 0.94f, enabled = animate)
                                 .clip(CircleShape)
+                                .then(if (ready) Modifier else Modifier.clearAndSetSemantics {})
                                 .selectable(
                                     selected = selected,
                                     enabled = ready,
@@ -299,8 +303,10 @@ fun MinimalBottomBar(
     }
 }
 
-private fun navigationOptionAlpha(progress: Float): Float =
-    ((progress - 0.53f) / 0.33f).coerceIn(0f, 1f)
+internal fun navigationOptionAlpha(progress: Float): Float {
+    val t = ((progress - 0.53f) / 0.33f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
 
 @Composable
 private fun TabGlyph(tab: AppTab, iconColor: Color, modifier: Modifier = Modifier) {

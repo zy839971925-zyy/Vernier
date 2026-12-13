@@ -16,6 +16,87 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KonghouCoreTests {
+    @Test
+    fun systemMotionOffCommitsTheAnchorWithoutRequestingAFrame() {
+        val c = DialPhysicsController(
+            minIndex = { 0 }, maxIndex = { 48 }, nowAnchorIndex = { 6 },
+            dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = { _, _ -> }
+        )
+        val disabled = object : androidx.compose.ui.MotionDurationScale {
+            override val scaleFactor = 0f
+        }
+        runBlocking(disabled) { c.animateToTarget(6, motionEnabled = true) }
+        assertEquals(6, c.detent)
+        assertEquals(6f, c.visualVal, 0f)
+    }
+
+    @Test
+    fun rainTrailStaysParallelToVelocityOnRotationAndWindReversal() {
+        for ((width, height) in listOf(390f to 844f, 1024f to 600f, 300f to 300f)) {
+            for (slope in listOf(-0.23f, 0f, 0.23f)) {
+                val dx = com.vernierweather.app.ui.components.rainTrailOffset(20f, slope, width, height)
+                assertEquals(slope * width / height, dx / 20f, 0.00001f)
+            }
+        }
+    }
+
+    @Test
+    fun navigationFadeIsBoundedMonotonicAndCompleteBeforeRemovingHandle() {
+        val alpha = (0..1000).map { com.vernierweather.app.ui.components.navigationOptionAlpha(it / 1000f) }
+        assertEquals(0f, alpha[530], 0f)
+        assertEquals(1f, alpha[860], 0.00001f)
+        assertTrue(alpha.all { it in 0f..1f })
+        assertTrue(alpha.zipWithNext().all { (a, b) -> b >= a && b - a < 0.005f })
+    }
+
+
+    @Test
+    fun shortSnapsPublishAtEveryDisplayPulseWithoutRoundingHoles() {
+        for (hz in listOf(60, 90, 120)) {
+            val controller = DialPhysicsController(
+                minIndex = { 0 }, maxIndex = { 48 }, nowAnchorIndex = { 6 },
+                dayOffsetOf = { it / 24 }, onDetentCommit = { _, _ -> }, onFeedback = { _, _ -> }
+            )
+            val positions = mutableListOf<Float>()
+            var count = 0L
+            val clock = object : MonotonicFrameClock {
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    if (count > 0) positions.add(controller.visualVal)
+                    return onFrame(1_000_000_000L + count++ * 1_000_000_000L / hz)
+                }
+            }
+            runBlocking(clock) { controller.animateToTarget(8, motionEnabled = true) }
+            positions.add(controller.visualVal)
+            assertEquals(8f, positions.last(), 0f)
+            assertTrue("$hz Hz: $positions", positions.zipWithNext().all { (a, b) -> b > a && b <= 8f })
+        }
+    }
+
+    @Test
+    fun resumeAfterShowingTheStaticTargetDoesNotReturnToPreviousGlyph() {
+        val engine = DotMatrixWeatherEngine()
+        val sun = WeatherVisualParams(type = WeatherGlyphType.CLEAR_DAY)
+        val snow = WeatherVisualParams(type = WeatherGlyphType.SNOW)
+        engine.setWeatherType(sun.type, 1, false)
+        engine.evaluateFrame(sun, 0f, true)
+        engine.setWeatherType(snow.type, 1, true)
+        engine.evaluateFrame(snow, 0.2f, false)
+        engine.evaluateFrame(snow, 0.2f, true)
+        val reference = DotMatrixWeatherEngine()
+        reference.setWeatherType(snow.type, 1, false)
+        reference.evaluateFrame(snow, 0.2f, true)
+        assertTrue(reference.currentL.contentEquals(engine.currentL))
+    }
+
+    @Test
+    fun criticalThermalsFreezeTheAtmosphere() {
+        for (status in 4..6) {
+            val budget = com.vernierweather.app.core.optics.AtmosphereScheduler.computeFrameBudget(
+                com.vernierweather.app.core.optics.AtmosphereDemand.STORM, status, false, false
+            )
+            assertTrue(budget.isFrozen)
+        }
+    }
 
     @Test
     fun dotMatrixEngineGeneratesDistinctFieldsForAll12WeatherTypes() {
@@ -120,5 +201,66 @@ class KonghouCoreTests {
         assertEquals("晴间多云", WmoWeatherMapper.toChineseShortName(2, isDay = true))
         assertEquals("多云夜", WmoWeatherMapper.toChineseShortName(2, isDay = false))
         assertEquals("东南风 2 级", WmoWeatherMapper.formatWind(9.0, 135, WindUnit.BEAUFORT))
+    }
+
+    @Test
+    fun noFalseCrosswindWhenLookingAlongNorthSouthAxis() {
+        fun frame(degrees: Float): FloatArray {
+            val matrix = DotMatrixWeatherEngine()
+            val input = WeatherVisualParams(type = WeatherGlyphType.HEAVY_RAIN, windSpeedKmh = 40f, windDirDeg = degrees)
+            matrix.setWeatherType(input.type, 1, false)
+            matrix.evaluateFrame(input, 1.04f, true)
+            return matrix.currentL
+        }
+        val north = frame(0f)
+        val south = frame(180f)
+        assertTrue(north.indices.all { kotlin.math.abs(north[it] - south[it]) < 1e-5 })
+        assertTrue(!frame(90f).contentEquals(frame(270f)))
+    }
+
+    @Test
+    fun jitterAndRetargetingCannotPoisonTheMatrix() {
+        val matrix = DotMatrixWeatherEngine()
+        for (kind in WeatherGlyphType.entries) {
+            val input = WeatherVisualParams(kind, Float.NaN, Float.POSITIVE_INFINITY, Float.NaN, Float.NaN)
+            matrix.setWeatherType(kind, 1, true)
+            matrix.advance(0.05f, input, true)
+            matrix.evaluateFrame(input, 0.37f, true)
+            assertTrue("nonfinite LED: $kind", matrix.currentL.all { it.isFinite() && it in 0f..1f })
+        }
+    }
+
+    @Test
+    fun sampleRateMustNotChangeReleaseMomentum() {
+        fun drag(hz: Int): Float {
+            val c = DialPhysicsController({ 0 }, { 48 }, { 6 }, { it / 24 }, { _, _ -> }, { _, _ -> })
+            c.beginPress()
+            for (i in 0..hz/30) c.updateDragRaw(10f + 9f * i / hz, 1_000_000_000L + i * 1_000_000_000L / hz)
+            return c.currentVelocity
+        }
+        assertEquals(drag(60), drag(120), 0.005f)
+        assertEquals(drag(60), drag(90), 0.005f)
+    }
+
+    @Test
+    fun incrementsAfterCancelledPressDoNotAffectPosition() {
+        val c = DialPhysicsController({ 0 }, { 48 }, { 6 }, { it / 24 }, { _, _ -> }, { _, _ -> })
+        val ownership = c.beginPress()
+        c.updateDragRaw(9.1f, 1_000_000_000L)
+        c.cancelPress(ownership)
+        c.updateDragRaw(17.7f, 1_018_000_000L)
+        assertEquals(9f, c.visualVal, 0f)
+        assertEquals(9, c.detent)
+    }
+
+    @Test
+    fun noMicroDetentReplayedOnTouchingBoundary() {
+        val feedback = mutableListOf<DialFeedbackEvent>()
+        val c = DialPhysicsController({ 0 }, { 48 }, { 6 }, { it / 24 }, { _, _ -> }, { e, _ -> feedback += e })
+        c.beginPress()
+        c.updateDragRaw(-1.5f, 1_000_000_000L)
+        c.updateDragRaw(-4f, 1_034_000_000L)
+        c.updateDragRaw(-1f, 1_069_000_000L)
+        assertEquals(listOf(DialFeedbackEvent.PRESS_DOWN, DialFeedbackEvent.BOUNDARY_STOP), feedback)
     }
 }

@@ -225,7 +225,7 @@ jobs:
               -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
               -exportPath "$EXPORT_PATH"
 
-            cp "$EXPORT_PATH"/*.ipa "$RUNNER_TEMP/Vernier-signed.ipa"
+            cp "$EXPORT_PATH"/*.ipa "$RUNNER_TEMP/Vernier.ipa"
             echo 'EXPORT_MODE=signed' >> "$GITHUB_ENV"
           else
             echo '::warning::Unsigned build: Apple signing secrets are not fully configured. This IPA has no _CodeSignature and cannot be installed directly on a device.'
@@ -257,9 +257,8 @@ jobs:
             cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
             (
               cd "$RUNNER_TEMP"
-              zip -qry "Vernier-unsigned.ipa" Payload
+              zip -qry "Vernier.ipa" Payload
             )
-            cp "$RUNNER_TEMP/Vernier-unsigned.ipa" "$RUNNER_TEMP/Vernier.ipa"
             echo '::warning::Uploaded artifact will be unsigned (EXPORT_MODE=unsigned). Self-signing is required before device installation.'
             echo 'EXPORT_MODE=unsigned' >> "$GITHUB_ENV"
           fi
@@ -270,18 +269,23 @@ jobs:
           echo "Export mode: $EXPORT_MODE"
           ls -lh "$RUNNER_TEMP/Vernier.ipa"
           shasum -a 256 "$RUNNER_TEMP/Vernier.ipa"
-          unzip -l "$RUNNER_TEMP/Vernier.ipa" | head -40
+          # With pipefail, a short-reading head/grep can turn a valid archive into
+          # a SIGPIPE failure. Produce one complete, validated file list instead.
+          unzip -tq "$RUNNER_TEMP/Vernier.ipa"
+          unzip -Z1 "$RUNNER_TEMP/Vernier.ipa" > "$RUNNER_TEMP/ipa-contents.txt"
+          head -40 "$RUNNER_TEMP/ipa-contents.txt"
+          grep -Fxq 'Payload/Vernier.app/Info.plist' "$RUNNER_TEMP/ipa-contents.txt"
           # M4: a signed IPA must carry _CodeSignature; fail loudly if it is missing.
           if [ "$EXPORT_MODE" = "signed" ]; then
-            if ! unzip -l "$RUNNER_TEMP/Vernier.ipa" | grep -q '_CodeSignature/CodeResources'; then
+            if ! grep -Fxq 'Payload/Vernier.app/_CodeSignature/CodeResources' "$RUNNER_TEMP/ipa-contents.txt"; then
               echo '::error::Signed IPA is missing _CodeSignature/CodeResources. Refusing to distribute as a signed build.'
               exit 1
             fi
-            echo 'Signed IPA _CodeSignature verified.'
+            echo 'App signature marker present; verify the exported signature and profile before distribution.'
           fi
           # R10-F3: the unsigned path must not ship a signature by accident.
           if [ "$EXPORT_MODE" = "unsigned" ]; then
-            if unzip -l "$RUNNER_TEMP/Vernier.ipa" | grep -q '_CodeSignature'; then
+            if grep -Fq '_CodeSignature' "$RUNNER_TEMP/ipa-contents.txt"; then
               echo '::error::Unsigned IPA unexpectedly contains _CodeSignature. Refusing to distribute an ambiguously signed package.'
               exit 1
             fi

@@ -7,7 +7,7 @@
 | | Android | iOS |
 | --- | --- | --- |
 | 工具链 | JDK 17/21、Android SDK Platform 35、Build Tools 35.0.0+、Gradle Wrapper 8.11.1、AGP 8.7.3、Kotlin 2.1.0 | macOS、Xcode 26+、XcodeGen 2.42+ |
-| 依赖版本 | `gradle/libs.versions.toml`（Kotlin 2.1.0、Compose BOM 2025.02.00、OkHttp 4.12.0、Coroutines 1.10.1、Haze 1.6.10） | `ios/project.yml`（最低 iOS 17.0；`7.0.0` / `build 10`） |
+| 依赖版本 | `gradle/libs.versions.toml`（Kotlin 2.1.0、Compose BOM 2025.02.00、OkHttp 4.12.0、Coroutines 1.10.1、Haze 1.6.10） | `ios/project.yml`（最低 iOS 17.0；`7.1.0` / `build 11`） |
 
 本地设置 `ANDROID_HOME`，或在仓库根目录创建仅本机可用的 `local.properties` 填写 `sdk.dir`。Windows 用 `gradlew.bat`。首次构建需联网获取 Gradle 与依赖。
 
@@ -81,7 +81,7 @@ bash scripts/sign-release.sh
 
 - **Android 签名 APK**：`apksigner verify --verbose --print-certs` 应通过，证书指纹与当前正式证书记录一致；再核对 `aapt dump badging` 中的包名、versionCode 与 versionName，并比对 `SHA256SUMS`。
 - **Android 未签名包**：只能用于诊断，不能作为下载分发。正式版不要上传 debug 或 unsigned APK。
-- **iOS 签名 IPA**：归档导出后确认证书、描述文件与宿主设备或分发方式一致；当前 v6.2.1 产物仍是 unsigned，不可直接安装。
+- **iOS 签名 IPA**：归档导出后确认证书、描述文件与宿主设备或分发方式一致；上一版 v7.0.0 的公开产物是 unsigned，不可直接安装。
 - **发布资产**：只下载签名 APK、明确标注的 IPA 与 `SHA256SUMS`，并按实际文件名重算和复核各文件哈希。
 
 ## 常见构建失败处置

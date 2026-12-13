@@ -51,7 +51,18 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
     private var smoothW: Float = -1f
     private var smoothP: Float = -1f
-    private var smoothWindSign: Float = 0f
+    private var smoothX = 0f
+    private var distanceW = 0.0
+    private var distanceX = 0.0
+    private var distanceP = 0.0
+
+    private fun unit(value: Float) = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+
+    private fun horizontal(degrees: Float, speed: Float): Float {
+        if (!degrees.isFinite()) return 0f
+        val component = -sin((degrees % 360f) * PI / 180.0).toFloat() * speed
+        return if (abs(component) < 0.00001f) 0f else component
+    }
 
     private var activeType: WeatherGlyphType? = null
     var morphProgress: Float = 1f
@@ -96,6 +107,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
     }
 
     fun advanceMorph(dtSec: Float, fastMode: Boolean) {
+        if (!dtSec.isFinite() || dtSec <= 0f) return
         if (morphProgress < 1f) {
             val dur = if (fastMode) 0.16f else 0.36f
             morphProgress = (morphProgress + dtSec / dur).coerceAtMost(1f)
@@ -103,32 +115,39 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
     }
 
     fun advance(dtSec: Float, params: WeatherVisualParams, fastMode: Boolean) {
+        if (!dtSec.isFinite() || dtSec <= 0f) return
         advanceMorph(dtSec, fastMode)
-        val targetW = (params.windSpeedKmh / 45f).coerceIn(0f, 1f)
-        val targetP = max((params.precipMmHr / 12f).coerceIn(0f, 1f), params.precipProb.coerceIn(0f, 1f) * 0.7f)
-        val targetSign = if (((params.windDirDeg % 360f) + 360f) % 360f < 180f) -1f else 1f
+        val targetW = unit(params.windSpeedKmh / 45f)
+        val targetP = max(unit(params.precipMmHr / 12f), unit(params.precipProb) * 0.7f)
+        val targetX = horizontal(params.windDirDeg, targetW)
         if (smoothW < 0f) {
             smoothW = targetW
             smoothP = targetP
-            smoothWindSign = targetSign
-        } else {
-            val tau = if (fastMode) 0.06f else 0.22f
-            val k = (1f - exp(-dtSec / tau)).coerceIn(0f, 1f)
-            smoothW += (targetW - smoothW) * k
-            smoothP += (targetP - smoothP) * k
-            smoothWindSign += (targetSign - smoothWindSign) * k
+            smoothX = targetX
         }
+        val tau = if (fastMode) 0.06 else 0.22
+        val k = 1.0 - exp(-dtSec / tau)
+        // Integrate the smoothed speeds before changing them. No speed * age term:
+        // a wind reversal late in a session must not scatter an entire LED field.
+        distanceW += targetW * dtSec + (smoothW - targetW) * tau * k
+        distanceX += targetX * dtSec + (smoothX - targetX) * tau * k
+        distanceP += targetP * dtSec + (smoothP - targetP) * tau * k
+        smoothW += (targetW - smoothW) * k.toFloat()
+        smoothP += (targetP - smoothP) * k.toFloat()
+        smoothX += (targetX - smoothX) * k.toFloat()
     }
 
     fun evaluateFrame(params: WeatherVisualParams, timeSec: Float, motionEnabled: Boolean) {
-        val t = if (motionEnabled) timeSec else heroStaticTime(params.type)
-        val effectiveMorph = if (motionEnabled) morphProgress else 1f
-        val rawW = (params.windSpeedKmh / 45f).coerceIn(0f, 1f)
-        val rawP = max((params.precipMmHr / 12f).coerceIn(0f, 1f), params.precipProb.coerceIn(0f, 1f) * 0.7f)
-        val rawSign = if (((params.windDirDeg % 360f) + 360f) % 360f < 180f) -1f else 1f
-        val w = if (motionEnabled && smoothW >= 0f) smoothW else rawW
-        val p = if (motionEnabled && smoothP >= 0f) smoothP else rawP
-        val windSign = if (motionEnabled && smoothW >= 0f) (if (abs(smoothWindSign) < 0.15f) rawSign else smoothWindSign) else rawSign
+        val t = if (motionEnabled && timeSec.isFinite()) timeSec else heroStaticTime(params.type)
+        // A static frame presents the target. Never resurrect the old glyph on resume.
+        if (!motionEnabled) morphProgress = 1f
+        val effectiveMorph = morphProgress
+        val integrated = motionEnabled && smoothW >= 0f
+        val w = if (integrated) smoothW else unit(params.windSpeedKmh / 45f)
+        val windX = if (integrated) smoothX else horizontal(params.windDirDeg, w)
+        val pathW = if (integrated) distanceW.toFloat() else t * w
+        val pathX = if (integrated) distanceX.toFloat() else t * windX
+        val pathP = if (integrated) distanceP.toFloat() else t * max(unit(params.precipMmHr / 12f), unit(params.precipProb) * 0.7f)
 
         val tauStorm = t % 3.6f
         val boltPulse = if (params.type == WeatherGlyphType.THUNDERSTORM) {
@@ -157,7 +176,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
             when (params.type) {
                 WeatherGlyphType.CLEAR_DAY -> {
-                    val res = evalSun(u, v, r, a, t, w)
+                    val res = evalSun(u, v, r, a, t, pathW)
                     lVal = res
                     eVal = ss(0.75f, 1.0f, res)
                 }
@@ -167,8 +186,8 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                     val sv = (v + 0.34f) / 0.66f
                     val sr = hypot(su, sv)
                     val sa = atan2(sv, su)
-                    val sunL = if (sr < 0.96f) evalSun(su, sv, sr, sa, t, w) else 0f
-                    val drift = 0.055f * sin(0.42f * t) * windSign
+                    val sunL = if (sr < 0.96f) evalSun(su, sv, sr, sa, t, pathW) else 0f
+                    val drift = 0.055f * sin(0.42f * t) * windX
                     val dc = sdCloud((u - 0.12f - drift) / 0.88f, (v - 0.18f) / 0.88f)
                     val mCloud = soft(dc, -0.045f, 0.055f)
                     val mHalo = soft(dc - 0.22f, -0.04f, 0.06f)
@@ -180,10 +199,10 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
                 WeatherGlyphType.OVERCAST -> {
                     val breath = 0.94f + 0.06f * sin(0.55f * t)
-                    val duBack = 0.05f * sin(0.28f * t) * windSign
+                    val duBack = 0.05f * sin(0.28f * t) * windX
                     val dBack = sdCloud((u + 0.20f - duBack) / 0.88f, (v + 0.22f) / 0.84f)
                     val backL = soft(dBack, -0.045f, 0.055f) * (0.52f + 0.10f * cos(3.8f * u - 0.7f * t))
-                    val duFront = -0.06f * sin(0.32f * t) * windSign
+                    val duFront = -0.06f * sin(0.32f * t) * windX
                     val dFront = sdCloud((u - 0.14f - duFront) / 1.06f, (v - 0.18f) / 0.86f)
                     val mFront = soft(dFront, -0.045f, 0.055f)
                     val mHalo = soft(dFront - 0.18f, -0.035f, 0.055f)
@@ -196,7 +215,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                     var bandMax = 0f
                     for (k in 0..3) {
                         val sk = if (k % 2 == 0) 1f else -1f
-                        val shift = 0.06f * sin((0.45f + 0.22f * w) * t + 1.5f * k) * sk
+                        val shift = 0.06f * sin((0.45f * t + 0.22f * pathW) + 1.5f * k) * sk
                         val u0 = barU0[k] + shift
                         val u1 = barU1[k] + shift
                         val waveV = barV[k] + 0.020f * sin(2.6f * u + sk * 0.40f * t + k)
@@ -204,7 +223,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                         val dv = abs(v - waveV)
                         val dBar = hypot(du, dv) - 0.036f
                         val mask = soft(dBar, -0.015f, 0.032f)
-                        val psi = 0.68f + 0.28f * (0.5f + 0.5f * cos(2.6f * u - sk * (0.55f + 0.25f * w) * t + 1.6f * k))
+                        val psi = 0.68f + 0.28f * (0.5f + 0.5f * cos(2.6f * u - sk * (0.55f * t + 0.25f * pathW) + 1.6f * k))
                         val b = mask * psi
                         if (b > bandMax) bandMax = b
                     }
@@ -219,7 +238,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                         sdCloud((u - 0.04f * sin(0.5f * t)) / 0.88f, (v + 0.28f) / 0.88f)
                     }
                     val cl = soft(dc, -0.045f, 0.055f) * ((if (heavy) 0.64f else 0.72f) + 0.12f * cos(4.2f * u - 1.3f * t))
-                    val rainPack = evalRainField(u, v, t, w, p, windSign, heavy)
+                    val rainPack = evalRainField(u, v, t, pathP, windX, heavy)
                     lVal = max(cl, rainPack)
                     if (heavy && v > 0.74f && rainPack > 0.45f) {
                         eVal = 0.48f * rainPack
@@ -238,7 +257,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                         )
                     )
                     val boltHalo = 1f - ss(0.11f, 0.17f, dBolt)
-                    val rainRes = evalRainField(u, v, t, w, 0.68f, windSign, heavy = false) * (1f - boltHalo)
+                    val rainRes = evalRainField(u, v, t, pathP, windX, heavy = false) * (1f - boltHalo)
                     val boltBase = if (!motionEnabled) 0.50f else max(boltPulse, 0.74f)
                     val boltL = boltBase * (1f - ss(0.024f, 0.056f, dBolt))
                     val distCore = (u - 0.02f) * (u - 0.02f) + (v + 0.04f) * (v + 0.04f)
@@ -249,7 +268,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
                 WeatherGlyphType.SNOW -> {
                     val heavy = params.isHeavySnow
-                    val snowRes = evalSnowField(u, v, t, w, windSign, heavy, minY = -0.78f)
+                    val snowRes = evalSnowField(u, v, t, pathX, heavy, minY = -0.78f)
                     val driftV = 0.80f - 0.065f * cos(2.9f * u + 0.15f * sin(0.35f * t)) - if (heavy) 0.055f else 0f
                     val crust = exp(-((v - driftV) * (v - driftV)) / 0.0022f) * 0.22f
                     val body = ss(driftV - 0.04f, driftV + 0.09f, v) * (0.58f + 0.14f * cos(5.5f * u))
@@ -260,7 +279,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
                 WeatherGlyphType.SLEET -> {
                     val cl = soft(sdCloud((u - 0.04f * sin(0.5f * t)) / 0.94f, (v + 0.30f) / 0.88f), -0.045f, 0.055f) * 0.68f
-                    val angle = windSign * atan(0.16f + 0.36f * w)
+                    val angle = atan(windX * 0.52f)
                     val dxR = sin(angle)
                     val dyR = cos(angle)
                     val tanA = dxR / dyR
@@ -300,7 +319,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                 }
 
                 WeatherGlyphType.WINDY_DUST -> {
-                    val uu = u * windSign
+                    val uu = u // The curl is a glyph; never flatten its width to zero on reversal.
                     val vks = WIND_VKS; val uStarts = WIND_USTARTS; val uEnds = WIND_UENDS; val rCurls = WIND_RCURLS; val curlDirs = WIND_CDIRS; val phases = WIND_PHASES
                     var sMax = 0f
                     for (k in 0..2) {
@@ -312,12 +331,12 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                         val distC = abs(hypot(duC, dvC) - rCurls[k])
                         val angC = atan2(dvC, duC)
                         val curlM = if (angC in -1.62f..2.25f) 1f - ss(0.018f, 0.046f, distC) else 0f
-                        val pulseU = -0.85f + 1.95f * frac((0.55f + 0.45f * w) * t + phases[k])
+                        val pulseU = -0.85f + 1.95f * frac(0.92f * pathX + phases[k])
                         val pulse = 0.62f + 0.38f * exp(-((uu - pulseU) * (uu - pulseU)) / 0.12f)
                         val st = max(lineM, curlM) * pulse
                         if (st > sMax) sMax = st
                     }
-                    val dust = if (params.isDust) evalDustField(u, v, t, windSign) else 0f
+                    val dust = if (params.isDust) evalDustField(u, v, t, pathX) else 0f
                     lVal = max(sMax, dust)
                     eVal = 0.35f * sMax
                 }
@@ -344,7 +363,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                     )
                     val moonL = soft(dMoon, -0.032f, 0.050f) * 0.94f
                     val starsL = evalStars(u, v, t, motionEnabled, countLimit = 3) * 0.78f
-                    val drift = 0.06f * sin(0.38f * t) * windSign
+                    val drift = 0.06f * sin(0.38f * t) * windX
                     val dc = sdCloud((u - 0.10f - drift) / 0.90f, (v - 0.16f) / 0.90f)
                     val mc = soft(dc, -0.06f, 0.08f)
                     val mHalo = soft(dc - 0.24f, -0.05f, 0.08f)
@@ -376,10 +395,10 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
         }
     }
 
-    private fun evalSun(u: Float, v: Float, r: Float, a: Float, t: Float, w: Float): Float {
+    private fun evalSun(u: Float, v: Float, r: Float, a: Float, t: Float, pathW: Float): Float {
         val rPrime = r + 0.006f * sin(5f * a - 1.2f * t)
         val core = soft((rPrime - 0.31f) / 0.11f, -0.04f, 0.05f) * (0.94f + 0.06f * cos(5.0f * r - 1.6f * t))
-        val rayAng = ss(0.46f, 0.80f, cos(8f * a - (0.16f + 0.12f * w) * t))
+        val rayAng = ss(0.46f, 0.80f, cos(8f * a - (0.16f * t + 0.12f * pathW)))
         val rayRad = ss(0.43f, 0.48f, r) * (1f - ss(0.66f, 0.73f, r))
         val rays = rayAng * rayRad * (0.88f + 0.12f * cos(4.5f * r - 1.8f * t))
         return max(core, rays)
@@ -396,12 +415,12 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
     }
 
     private fun evalRainField(
-        u: Float, v: Float, t: Float, w: Float, p: Float, windSign: Float, heavy: Boolean
+        u: Float, v: Float, t: Float, pathP: Float, windX: Float, heavy: Boolean
     ): Float {
         val n = if (heavy) 11 else 6
-        val vyBase = if (heavy) 0.86f + 0.30f * p else 0.48f
+        val travel = if (heavy) 0.86f * t + 0.30f * pathP else 0.48f * t
         val len = if (heavy) 0.36f else 0.22f
-        val angle = windSign * atan((if (heavy) 0.26f else 0.14f) + 0.44f * w)
+        val angle = atan(windX * (if (heavy) 0.48f else 0.62f))
         val dx = sin(angle)
         val dy = cos(angle)
         val tanA = dx / dy
@@ -409,8 +428,8 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
 
         for (j in 0 until n) {
             val phi = frac(0.381966f * j)
-            val speed = vyBase * (0.88f + 0.12f * (j % 3))
-            val z = frac(t * speed + phi)
+            val cycle = frac(travel * (0.88f + 0.12f * (j % 3)) + phi)
+            val z = if (heavy) min(1f, cycle / 0.80f) else cycle
             val u0 = -0.58f + (1.16f * j / max(1, n - 1))
             val hx = u0 + z * 0.74f * tanA
             val hy = 0.08f + z * 0.74f
@@ -427,8 +446,8 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
                 if (drop > rainMax) rainMax = drop
             }
 
-            if (heavy && z > 0.76f && z < 0.99f) {
-                val tauS = (z - 0.76f) / 0.23f
+            if (heavy && cycle > 0.80f) {
+                val tauS = (cycle - 0.80f) / 0.20f
                 val bx = u0 + 0.74f * tanA
                 val by = 0.81f - 0.045f * 4f * tauS * (1f - tauS)
                 val spread = 0.115f * tauS
@@ -442,7 +461,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
     }
 
     private fun evalSnowField(
-        u: Float, v: Float, t: Float, w: Float, windSign: Float, heavy: Boolean, minY: Float
+        u: Float, v: Float, t: Float, pathX: Float, heavy: Boolean, minY: Float
     ): Float {
         val n = if (heavy) 14 else 11
         val spanY = 0.86f - minY
@@ -453,7 +472,7 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
             val z = frac(t * vy + phi)
             val yj = minY + spanY * z
             val u0 = -0.78f + (1.56f * j / max(1, n - 1))
-            val rawX = u0 + 0.075f * sin((1.1f + 0.25f * (j % 3)) * t + 6.283f * phi) + 0.22f * windSign * w * t
+            val rawX = u0 + 0.075f * sin((1.1f + 0.25f * (j % 3)) * t + 6.283f * phi) + 0.22f * pathX
             val xj = wrapRange(rawX, -0.86f, 0.86f)
             val dx = abs(u - xj)
             val dy = abs(v - yj)
@@ -467,11 +486,11 @@ class DotMatrixWeatherEngine(val stepNorm: Float = 0.0568f) {
         return sMax
     }
 
-    private fun evalDustField(u: Float, v: Float, t: Float, windSign: Float): Float {
+    private fun evalDustField(u: Float, v: Float, t: Float, pathX: Float): Float {
         var dMax = 0f
         for (k in 0 until 11) {
             val phi = frac(0.618f * k + 0.21f)
-            val px = wrapRange(-0.85f + 1.7f * frac(0.62f * t * windSign + phi), -0.85f, 0.85f)
+            val px = wrapRange(-0.85f + 1.7f * frac(0.62f * pathX + phi), -0.85f, 0.85f)
             val py = -0.58f + 1.16f * frac(0.31f * k + 0.08f * sin(1.5f * t + k))
             val d = hypot(u - px, v - py)
             if (d < 0.07f) {

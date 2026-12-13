@@ -33,6 +33,7 @@ object AtmosphereScheduler {
     // Mirror PowerManager.THERMAL_STATUS_* integer codes for pure JVM testability.
     private const val THERMAL_STATUS_MODERATE = 2
     private const val THERMAL_STATUS_SEVERE = 3
+    private const val THERMAL_STATUS_CRITICAL = 4
 
     fun currentThermalStatus(context: Context): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
@@ -68,7 +69,7 @@ object AtmosphereScheduler {
         isPowerSaveMode: Boolean,
         isPaused: Boolean
     ): AtmosphereFrameBudget {
-        if (isPaused || isPowerSaveMode || demand == AtmosphereDemand.FROZEN) {
+        if (isPaused || isPowerSaveMode || thermalStatus >= THERMAL_STATUS_CRITICAL || demand == AtmosphereDemand.FROZEN) {
             return AtmosphereFrameBudget(
                 demand = AtmosphereDemand.FROZEN,
                 minIntervalNanos = Long.MAX_VALUE,

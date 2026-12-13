@@ -497,6 +497,9 @@ struct QWeatherProvider: WeatherProvider {
         attributions.append(contentsOf: alerts.v7?.refer?.sources ?? [])
         attributions.append(contentsOf: minutelyResp?.refer?.sources ?? [])
         attributions.append(contentsOf: indicesResp?.refer?.sources ?? [])
+        for refer in [air.v7?.refer, alerts.v7?.refer, minutelyResp?.refer, indicesResp?.refer] {
+            attributions.append(contentsOf: refer?.license ?? [])
+        }
         let dedupedAttributions = QWeatherV7Mapper.deduplicate(attributions)
 
         return QWeatherSupplements(
@@ -708,7 +711,7 @@ struct QWeatherProvider: WeatherProvider {
         req.httpMethod = "GET"
         req.setValue(auth.headerValue, forHTTPHeaderField: auth.headerName)
         req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
-        req.setValue("Vernier-iOS/7.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("Vernier-iOS/7.1", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -1567,9 +1570,16 @@ enum QWeatherV7Mapper {
         )
 
         var rawAttributions: [String] = []
-        rawAttributions.append(contentsOf: now.refer?.sources ?? [])
-        rawAttributions.append(contentsOf: now.refer?.license ?? [])
-        if let fx = nonEmpty(now.fxLink) { rawAttributions.append(fx) }
+        let refers = [now.refer, hourly.refer, daily.refer, airV7?.refer, alertsV7?.refer,
+                      minutely?.refer, indices?.refer]
+        for refer in refers {
+            rawAttributions.append(contentsOf: refer?.sources ?? [])
+            rawAttributions.append(contentsOf: refer?.license ?? [])
+        }
+        for link in [now.fxLink, hourly.fxLink, daily.fxLink, airV7?.fxLink, alertsV7?.fxLink,
+                     minutely?.fxLink, indices?.fxLink] {
+            if let fx = nonEmpty(link), fx.hasPrefix("https://") { rawAttributions.append(fx) }
+        }
         rawAttributions.append(contentsOf: airV1?.metadata?.attributions ?? [])
         rawAttributions.append(contentsOf: alertsV1?.metadata?.attributions ?? [])
         let attributions = deduplicate(rawAttributions)
@@ -1858,9 +1868,9 @@ enum QWeatherV7Mapper {
         var result: [String] = []
         for item in items {
             let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
-            seen.insert(trimmed)
-            result.append(trimmed)
+            guard !trimmed.isEmpty, !seen.contains(item) else { continue }
+            seen.insert(item)
+            result.append(item)
         }
         return result
     }
@@ -2042,7 +2052,12 @@ enum QWeatherMapper {
             )
         }
 
-        let attributions = current.metadata?.attributions ?? ["https://dev.qweather.com/"]
+        var entries: [String] = []
+        for metadata in [current.metadata, hourly.metadata, daily.metadata, air?.metadata, alerts?.metadata] {
+            entries.append(contentsOf: metadata?.attributions ?? [])
+        }
+        let complete = QWeatherV7Mapper.deduplicate(entries)
+        let attributions = complete.isEmpty ? ["https://dev.qweather.com/"] : complete
         let provenance = WeatherDataProvenance(
             providerId: .qweather,
             displayName: WeatherProviderId.qweather.displayName,

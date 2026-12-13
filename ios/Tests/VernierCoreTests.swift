@@ -108,7 +108,7 @@ final class VernierCoreTests: XCTestCase {
         }
         """.utf8)
         let hourlyData = Data("""
-        { "hours": [{ "forecastTime": "2026-05-31T03:00:00Z", "condition": {"text": "雷阵雨", "code": "302"}, "temperature": {"value": 28.5, "unit": "°C"} }] }
+        { "metadata": {"attributions": ["Hourly · source B"]}, "hours": [{ "forecastTime": "2026-05-31T03:00:00Z", "condition": {"text": "雷阵雨", "code": "302"}, "temperature": {"value": 28.5, "unit": "°C"} }] }
         """.utf8)
         let dailyData = Data("""
         { "days": [{ "forecastStartTime": "2026-05-31T00:00:00Z", "temperatureMax": {"value": 32.0, "unit": "°C"}, "temperatureMin": {"value": 21.0, "unit": "°C"} }] }
@@ -122,6 +122,18 @@ final class VernierCoreTests: XCTestCase {
 
         XCTAssertEqual(bundle.provenance.providerId, .qweather)
         XCTAssertEqual(bundle.forecast.current.temperature ?? 0, 31.7, accuracy: 0.01)
+        XCTAssertTrue(bundle.provenance.attributions.contains("Hourly · source B"))
+        var cached = bundle.forecast
+        let encoder = JSONEncoder()
+        let legacy = try decoder.decode(Forecast.self, from: encoder.encode(cached))
+        XCTAssertNil(legacy.cachedProvenance)
+        cached.cachedProvenance = .openMeteo(
+            fetchedAt: cached.fetched,
+            fieldProvenance: WeatherFieldProvenance(coreForecast: .openMeteo, fallbackReason: "fixture")
+        )
+        let restored = try decoder.decode(Forecast.self, from: encoder.encode(cached))
+        XCTAssertEqual(restored.cachedProvenance?.providerId, .openMeteo)
+        XCTAssertEqual(restored.cachedProvenance?.fieldProvenance?.fallbackReason, "fixture")
         XCTAssertEqual(bundle.forecast.current.humidity, 69)
         XCTAssertEqual(bundle.forecast.current.wind ?? 0, 18.0, accuracy: 0.01)
         XCTAssertEqual(bundle.forecast.current.code, 1)
@@ -220,6 +232,15 @@ extension VernierCoreTests {
         XCTAssertEqual(sky.contrastScrimIntensity, 0, accuracy: 0.001,
                        "night must not be over-darkened by the day scrim")
         XCTAssertGreaterThan(sky.whiteTextContrast, 7.0)
+    }
+
+    func testSurfaceRequestDoesNotGrantHighlightHeadroom() {
+        XCTAssertTrue(VernierDynamicRange.mayRequestEDR(potential: 3, lowPower: false, thermal: .nominal))
+        XCTAssertFalse(VernierDynamicRange.resolve(potentialHeadroom: 3, currentHeadroom: 1).supportsEDR)
+        XCTAssertTrue(VernierDynamicRange.resolve(potentialHeadroom: 3, currentHeadroom: 2).supportsEDR)
+        XCTAssertFalse(VernierDynamicRange.mayRequestEDR(potential: 3, lowPower: true, thermal: .nominal))
+        XCTAssertFalse(VernierDynamicRange.mayRequestEDR(potential: 3, lowPower: false, thermal: .critical))
+        XCTAssertFalse(VernierDynamicRange.mayRequestEDR(potential: .infinity, lowPower: false, thermal: .nominal))
     }
 
     func testEDRUnavailableFallsBackToSafeSDR() {

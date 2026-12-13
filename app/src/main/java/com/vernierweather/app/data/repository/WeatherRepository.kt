@@ -44,13 +44,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.time.Instant
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.pow
-import kotlin.math.sin
 
 class WeatherRepository(
     private val openMeteoApi: OpenMeteoApi,
@@ -275,7 +270,6 @@ class WeatherRepository(
      */
     suspend fun fetchUnifiedRadarTimeline(city: CityRecord): RadarTimeline = coroutineScope {
         val zone = runCatching { ZoneId.of(city.timezone) }.getOrDefault(ZoneId.of("Asia/Shanghai"))
-        val maxRadiusKm = RadarBasemapRepository.maxRadiusKmForLat(city.latitude)
 
         val liveDeferred = async {
             try {
@@ -309,65 +303,20 @@ class WeatherRepository(
             }
         }
 
-        val liveFrames = liveDeferred.await()
-        val forecastFrames = forecastDeferred.await()
-
-        if (liveFrames.isNotEmpty()) {
-            val liveLastEpoch = liveFrames.last().epochSeconds
-            // 仅拼接严格晚于实况末帧的未来预报帧，避免时刻倒退
-            val futureFrames = forecastFrames.filter { it.epochSeconds > liveLastEpoch + 600L }
-            val combined = liveFrames + futureFrames
-            RadarTimeline(
-                frames = combined,
-                nowIndex = liveFrames.lastIndex,
-                hasLivePast = true,
-                isFallback = false
-            )
-        } else if (forecastFrames.isNotEmpty()) {
-            RadarTimeline(
-                frames = forecastFrames,
-                nowIndex = 0,
-                hasLivePast = false,
-                isFallback = true
-            )
-        } else {
-            val fallback = buildOfflineRadarFallback(zone, maxRadiusKm)
-            RadarTimeline(
-                frames = fallback,
-                nowIndex = 0,
-                hasLivePast = false,
-                isFallback = true
-            )
-        }
+        mergeRadarFrames(liveDeferred.await(), forecastDeferred.await())
     }
+}
 
-    private fun buildOfflineRadarFallback(zone: ZoneId, maxRadiusKm: Float): List<RadarFrameSample> {
-        val now = Instant.now().atZone(zone).truncatedTo(ChronoUnit.HOURS)
-        return (0 until 6).map { i ->
-            val t = now.plusHours(i.toLong())
-            val grid = FloatArray(30 * 30) { idx ->
-                val gx = idx % 30
-                val gy = idx / 30
-                val x = gx * 10f
-                val y = gy * 10f
-                val shift = i * 16f
-                val a = exp(-(((x - (44f + shift)) * 0.014f + (y - 113f) * 0.005f).pow(2) +
-                    ((y - 113f) * 0.019f - (x - (44f + shift)) * 0.009f).pow(2))) * 0.85f
-                val b = sin(x * 0.08f + y * 0.05f) * cos(y * 0.09f - x * 0.03f) * 0.1f
-                (a + b).coerceIn(0f, 1f).let { if (it < 0.25f) 0f else it }
-            }
-            val (m50, p50) = RainViewerApi.compute50kmStats(grid, maxRadiusKm)
-            RadarFrameSample(
-                epochSeconds = t.toEpochSecond(),
-                labelTime = "%02d:%02d".format(Locale.US, t.hour, t.minute),
-                isForecast = true,
-                intensities = grid,
-                echo50kmMean = m50,
-                echo50kmPeak = p50,
-                maxRadiusKm = maxRadiusKm
-            )
-        }
-    }
+// An absent tile is not a measurement of zero. A decoded all-zero tile is still a valid frame.
+internal fun mergeRadarFrames(live: List<RadarFrameSample>, future: List<RadarFrameSample>): RadarTimeline {
+    val last = live.lastOrNull()?.epochSeconds
+    val forecast = if (last == null) future else future.filter { it.epochSeconds > last + 600L }
+    return RadarTimeline(
+        frames = live + forecast,
+        nowIndex = live.lastIndex.coerceAtLeast(0),
+        hasLivePast = live.isNotEmpty(),
+        isFallback = live.isEmpty()
+    )
 }
 
 /**

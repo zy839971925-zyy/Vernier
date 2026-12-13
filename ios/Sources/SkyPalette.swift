@@ -116,6 +116,12 @@ struct VernierDynamicRange: Equatable, Sendable {
         Self(potentialHeadroom: 1.0, currentHeadroom: 1.0, supportsEDR: false, highlightPeak: 1.0)
     }
 
+    /// An EDR-capable surface can be requested before the display grants current headroom.
+    /// A request alone must not authorize any value above SDR white.
+    static func mayRequestEDR(potential: Double, lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
+        potential.isFinite && potential >= minimumPotentialHeadroom && !lowPower && thermal != .critical
+    }
+
     static func resolve(potentialHeadroom: Double, currentHeadroom: Double) -> Self {
         resolve(
             potentialHeadroom: potentialHeadroom,

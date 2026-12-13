@@ -345,6 +345,8 @@ final class WeatherStore {
             lastUpdatedAt = nil
             issue = nil
             radarTimeline = nil
+            radarLastUpdatedAt = nil
+            isRadarLoading = false
             radarFrameIndex = 0
             radarBasemap = nil
             radarEpoch &+= 1
@@ -561,9 +563,13 @@ final class WeatherStore {
                 }
             }
             if let cached, !Task.isCancelled, loadID == token, city == place {
-                if activeProvider.id == .openMeteo && dataSourceMode == .openMeteoOnly {
+                provenance = cached.cachedProvenance
+                if provenance == nil && activeProvider.id == .openMeteo && dataSourceMode == .openMeteoOnly {
                     provenance = .openMeteo(fetchedAt: cached.fetched)
                 }
+                fallbackNotice = provenance?.fieldProvenance?.fallbackReason
+                // A stale alert must never become active merely because a forecast was cached.
+                activeAlerts = []
                 apply(cached, for: place)
             }
         }
@@ -583,7 +589,9 @@ final class WeatherStore {
             fallbackNotice = bundle.provenance.fieldProvenance?.fallbackReason
             apply(fresh, for: place)
             lastUpdatedAt = fresh.fetched
-            let saved = await cache.save(fresh, for: cacheKey(place))
+            var snapshot = fresh
+            snapshot.cachedProvenance = bundle.provenance
+            let saved = await cache.save(snapshot, for: cacheKey(place))
             if saved {
                 cacheSaveFailedCityIDs.remove(place.id)
             } else {
@@ -618,8 +626,10 @@ final class WeatherStore {
         let epoch = radarEpoch
 
         if !force, let cached = radarCache[key], Date().timeIntervalSince(cached.fetchedAt) < 300 {
-            if radarTimeline == nil {
+            isRadarLoading = false
+            if radarTimeline?.frames.isEmpty != false {
                 radarTimeline = cached.timeline
+                radarLastUpdatedAt = cached.fetchedAt
                 radarFrameIndex = cached.timeline.nowIndex
             }
             if radarBasemap == nil {
@@ -649,9 +659,11 @@ final class WeatherStore {
         if let img { radarBasemap = img }
         radarTimeline = timeline
         radarFrameIndex = timeline.nowIndex
-        radarLastUpdatedAt = Date()
-        if !timeline.isFallback {
-            radarCache[key] = (Date(), timeline)
+        radarLastUpdatedAt = timeline.frames.isEmpty ? nil : Date()
+        if let updated = radarLastUpdatedAt, !timeline.isFallback {
+            radarCache[key] = (updated, timeline)
+        } else {
+            radarCache.removeValue(forKey: key)
         }
     }
 
@@ -675,7 +687,8 @@ final class WeatherStore {
         }
         let targets = saved
         let provider = activeProvider
-        await withTaskGroup(of: (String, Result<CityWeatherSummary, Error>).self) { group in
+        typealias SummaryResult = (String, Result<CityWeatherSummary, Error>)
+        await withTaskGroup(of: SummaryResult.self) { group in
             for place in targets {
                 group.addTask {
                     do {

@@ -75,10 +75,10 @@ fun KonghouDial(
         label = "DialPress"
     )
 
-    val currentDialAngle = ((angleFromVisual(controller.visualVal) % 360f) + 360f) % 360f
+    val currentDialAngle = ((angleFromVisual(controller.detent.toFloat()) % 360f) + 360f) % 360f
     val derivedDialDescription = if (periodSteps == 24f) {
         "转盘当前指向 %02d:00 附近。向前一小时、向后一小时或回到此刻可调整。".format(
-            (currentDialAngle / 15f).toInt() % 24
+            kotlin.math.round(currentDialAngle / 15f).toInt() % 24
         )
     } else {
         "转盘当前刻度 ${controller.detent}。向前一小时、向后一小时或回到此刻可调整。"
@@ -176,54 +176,61 @@ fun KonghouDial(
                         }
                     }
 
-                    while (true) {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed && !engaged) break
-                        if (!change.pressed) {
-                            if (engaged) change.consume()
-                            break
-                        }
-
-                        if (!engaged) {
-                            val dx = change.position.x - down.position.x
-                            val dy = change.position.y - down.position.y
-                            val dist = hypot(dx, dy)
-                            if (dist < touchSlopPx) continue
-
-                            val tangProj = abs(dx * tangX + dy * tangY)
-                            val radProj = abs(dx * radialX + dy * radialY)
-                            // 明确的径向手势交还外层，避免将下拉刷新误判为拨盘。
-                            if (radProj > tangProj * 1.3f) {
-                                return@awaitEachGesture
+                    var owner: Int? = null
+                    var releaseNs: Long? = null
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed && !engaged) break
+                            if (!change.pressed) {
+                                if (engaged) {
+                                    change.consume()
+                                    releaseNs = change.uptimeMillis * 1_000_000L
+                                }
+                                break
                             }
 
-                            engaged = true
-                            snapJob?.cancel()
-                            controller.beginPress()
-                            lastTurn = turnAt(down.position)
-                            rawVal = controller.visualVal
-                        }
+                            if (!engaged) {
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                val dist = hypot(dx, dy)
+                                if (dist < touchSlopPx) continue
 
-                        change.consume()
-                        for (sample in change.historical) {
-                            consumePoint(sample.position)
-                        }
-                        consumePoint(change.position)
+                                val tangProj = abs(dx * tangX + dy * tangY)
+                                val radProj = abs(dx * radialX + dy * radialY)
+                                // 明确的径向手势交还外层，避免将下拉刷新误判为拨盘。
+                                if (radProj > tangProj * 1.3f) {
+                                    return@awaitEachGesture
+                                }
 
-                        if (moved) {
-                            controller.updateDragRaw(rawVal, System.nanoTime())
-                        }
-                    }
+                                engaged = true
+                                snapJob?.cancel()
+                                owner = controller.beginPress()
+                                lastTurn = turnAt(down.position)
+                                rawVal = controller.visualVal
+                            }
 
-                    if (engaged) {
-                        val target = controller.detent
-                        snapJob = scope.launch {
-                            controller.animateToTarget(
-                                targetIndex = target,
-                                motionEnabled = motionEnabled,
-                                carryReleaseVelocity = moved
-                            )
+                            change.consume()
+                            for (sample in change.historical) {
+                                consumePoint(sample.position)
+                            }
+                            consumePoint(change.position)
+
+                            if (moved) {
+                                controller.updateDragRaw(rawVal, change.uptimeMillis * 1_000_000L, owner ?: break)
+                            }
+                        }
+                    } finally {
+                        val token = owner
+                        val released = releaseNs
+                        if (token != null && released != null) {
+                            snapJob = scope.launch {
+                                // A radar frame is a specific observation; never coast into another.
+                                controller.release(token, released, motionEnabled, allowCoast = periodSteps == 24f)
+                            }
+                        } else if (token != null) {
+                            controller.cancelPress(token)
                         }
                     }
                 }

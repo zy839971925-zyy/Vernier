@@ -8,13 +8,13 @@
 
 <a href="https://github.com/zy839971925-zyy/Vernier/releases">最新稳定版 Release</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.1">v6.2.1 发布说明</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.0.0">v7.0.0 发布说明</a>
 ·
 <a href="CHANGELOG.md">更新记录</a>
 
 </div>
 
-> **当前工程基线（Vernier 7.0）**：Android `7.0.0-Vernier`（`versionCode 27`）+ iOS `7.0.0`（`build 10`）。本阶段交付完整源码与 Git 仓库包，尚未生成正式安装包，云端构建与签名验收入口见 [START_HERE.md](START_HERE.md)、[HANDOFF.md](HANDOFF.md) 与 [docs/BUILD.md](docs/BUILD.md)。默认内置免费 Open-Meteo 数据源，并可在设置中按个人凭据（BYOK）接入和风天气。
+> **候选源码 7.1.0**：Android `7.1.0-Vernier`（`versionCode 28`）+ iOS `7.1.0`（`build 11`）。未包含安装包。构建、验证和发布步骤见 [RELEASE_HANDOFF.md](RELEASE_HANDOFF.md)；真机检查见 [验收卡](docs/motion/DEVICE.md)。默认内置免费 Open-Meteo 数据源，并可在设置中按个人凭据（BYOK）接入和风天气。
 
 ---
 
@@ -186,6 +186,6 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v6.2.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.1)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v7.0.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.0.0)
 
 </div>

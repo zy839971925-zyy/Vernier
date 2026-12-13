@@ -1,0 +1,1 @@
+按包内 RELEASE_HANDOFF.md 同步 zy839971925-zyy/Vernier 的 main，构建验签，双端通过后推送并发新版 Release，回传链接；勿强推或覆盖旧版。

@@ -14,6 +14,7 @@ private struct VernierGlassChromeModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
     let interactive: Bool
+    let castsShadow: Bool
 
     @AppStorage("vernier.glass") private var glass = true
     @AppStorage("vernier.glassLevel") private var glassLevel = "soft"
@@ -69,7 +70,7 @@ private struct VernierGlassChromeModifier<S: InsettableShape>: ViewModifier {
                     )
                 )
                 .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.10),
+                    color: castsShadow ? Color.black.opacity(colorScheme == .dark ? 0.24 : 0.10) : .clear,
                     radius: 10,
                     x: 0,
                     y: 4
@@ -248,9 +249,10 @@ extension View {
     func vernierGlassChrome<S: InsettableShape>(
         in shape: S = Circle(),
         tint: Color? = nil,
-        interactive: Bool = true
+        interactive: Bool = true,
+        castsShadow: Bool = true
     ) -> some View {
-        modifier(VernierGlassChromeModifier(shape: shape, tint: tint, interactive: interactive))
+        modifier(VernierGlassChromeModifier(shape: shape, tint: tint, interactive: interactive, castsShadow: castsShadow))
     }
 
     func nativeWeatherButton() -> some View {

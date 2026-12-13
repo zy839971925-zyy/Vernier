@@ -155,7 +155,7 @@ class RadarBasemapRepository(
         currentCoroutineContext().ensureActive()
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "VernierWeather/3.1 (Android; com.vernierweather.app)")
+            .header("User-Agent", "VernierWeather/7.1 (Android; com.vernierweather.app)")
             .build()
         val downloadClient = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
         downloadClient.newCall(req).execute().use { resp ->

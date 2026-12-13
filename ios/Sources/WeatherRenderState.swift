@@ -378,6 +378,9 @@ final class AtmosphereClockController {
 
     private(set) var clock: AtmosphereClockState
     private(set) var lastSampledElapsed: Double
+    private var pose: WeatherTransport?
+    private var transportedUntil = 0.0
+    private var stationSeed: Double?
 
     init(clock: AtmosphereClockState = .running()) {
         self.clock = clock
@@ -395,6 +398,32 @@ final class AtmosphereClockController {
         let value = clock.elapsed(at: date)
         lastSampledElapsed = value
         return value
+    }
+
+    /// Both display links sample the same scene. Ignore duplicate/out-of-order
+    /// timestamps instead of integrating the Metal and Canvas intervals twice.
+    func transport(at date: Date, state: WeatherRenderState?, staticTarget: Bool = false) -> WeatherTransport {
+        let elapsed = clock.elapsed(at: date)
+        let target = WeatherForcing(state)
+        if let pose, stationSeed == state?.deterministicSeed {
+            if staticTarget {
+                let held = WeatherTransport(flow: target, east: pose.east, down: pose.down)
+                self.pose = held
+                transportedUntil = max(elapsed, transportedUntil)
+                return held
+            }
+            guard elapsed > transportedUntil else { return pose }
+            let dt = min(0.05, elapsed - transportedUntil)
+            transportedUntil = elapsed
+            let next = pose.step(dt, toward: target)
+            self.pose = next
+            return next
+        }
+        stationSeed = state?.deterministicSeed
+        transportedUntil = elapsed
+        let initial = WeatherTransport(flow: target)
+        pose = initial
+        return initial
     }
 
     func stormFlash(at date: Date = .now, seed: Double, intensity: Double) -> StormFlashSample {

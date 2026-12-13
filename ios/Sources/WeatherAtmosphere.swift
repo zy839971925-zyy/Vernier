@@ -126,11 +126,14 @@ struct WeatherAtmosphere: View {
     var body: some View {
         let demand = renderDemand
         TimelineView(.animation(minimumInterval: demand.particleInterval, paused: isPaused || demand == .frozen)) { timeline in
+            let elapsed = clockController.elapsed(at: timeline.date)
+            let transport = clockController.transport(
+                at: timeline.date, state: renderState,
+                staticTarget: !animate || reduceMotion || isLowPower || thermalState == .critical
+            )
+            let flow = transport.flow
             Canvas { context, size in
                 let kind = renderState.kind
-                let elapsed = (animate && !reduceMotion && !isLowPower)
-                    ? clockController.elapsed(at: timeline.date)
-                    : 2.4
                 let width = size.width
                 let height = size.height
                 guard width > 1, height > 1 else { return }
@@ -140,13 +143,10 @@ struct WeatherAtmosphere: View {
 
                 let dark = scheme == .dark
                 let ink = dark ? Color.white : Color(red: 0.12, green: 0.17, blue: 0.23)
-                let windMag = min(0.72, abs(renderState.windVectorX) * 0.72)
-                let windDir = renderState.windVectorX >= 0 ? 1.0 : -1.0
-                let intensity = renderState.precipitationIntensity
-                let baseBudget = intensity > 0 ? Int(20 + 44 * intensity) : 54
-                let particleBudget = (isLowPower || thermalState == .serious)
-                    ? min(28, baseBudget)
-                    : baseBudget
+                let intensity = flow.intensity
+                let budget = (isLowPower || thermalState == .serious || thermalState == .critical) ? 28 : 64
+                let density = 18.0 + Double(budget - 18) * intensity
+                let particleBudget = (flow.rain + flow.snow > 0.004) ? min(budget, Int(ceil(density))) : min(budget, 54)
 
                 // Hoisted gradients (never re-created inside particle loop)
                 let sunGlowGradient = Gradient(colors: [
@@ -157,7 +157,7 @@ struct WeatherAtmosphere: View {
                 ])
                 let groundMistGradient = Gradient(colors: [
                     .clear,
-                    ink.opacity(0.045 + 0.055 * intensity)
+                    ink.opacity((0.045 + 0.055 * intensity) * flow.rain)
                 ])
 
                 // Synced non-periodic distant lightning fork + branch segment
@@ -178,7 +178,7 @@ struct WeatherAtmosphere: View {
                 }
 
                 // Subtle ground-level rain splash mist curtain
-                if kind == .lightRain || kind == .heavyRain || kind == .thunderstorm {
+                if flow.rain > 0.004 {
                     let mistHeight = height * (0.09 + 0.06 * intensity)
                     let mistRect = CGRect(x: 0, y: height - mistHeight, width: width, height: mistHeight)
                     context.fill(
@@ -199,6 +199,13 @@ struct WeatherAtmosphere: View {
                     let z = layerDepth * (0.80 + Double((i * 19 + 7) % 17) / 17.0 * 0.25)
                     let angle = Double((i * 23) % 628) / 100.0
 
+                    if flow.rain + flow.snow > 0.004 {
+                        drawHydrometeor(context, size: size, origin: CGPoint(x: sx, y: sy),
+                                         z: z, angle: angle, near: layer == 2, elapsed: elapsed,
+                                         flow: flow, transport: transport,
+                                         visibility: min(1, max(0, (density - Double(i)) / 3)), ink: ink)
+                    }
+
                     switch kind {
                     case .clearNight, .cloudyNight:
                         // Subtle foreground shimmer stars (primary starfield & moon live in Metal sky shader)
@@ -207,75 +214,19 @@ struct WeatherAtmosphere: View {
                         let shimmer = (0.14 + 0.22 * (0.5 + sin(elapsed * (0.7 + z) + angle) * 0.5)) * z
                         dot(context, center: star, radius: 0.52 + z * 0.50, color: .white.opacity(shimmer))
 
-                    case .lightRain, .heavyRain, .thunderstorm:
-                        // 3-layer parallax rain curtains with wind-slanted streaks
-                        let isDrizzle = renderState.precipitationKind == .drizzle
-                        let baseSpeed = isDrizzle ? 0.36 : (kind == .lightRain ? 0.58 : 1.02)
-                        let y = fract(sy + elapsed * baseSpeed * z) * height
-                        let x = fract(sx + elapsed * windMag * windDir * 0.19 * z) * width
-                        let length = isDrizzle ? (6.0 + 10.0 * z) : (12.0 + 28.0 * z)
-                        let slant = length * windMag * windDir * 0.42
-                        var line = Path()
-                        line.move(to: CGPoint(x: x, y: y))
-                        line.addLine(to: CGPoint(x: x - slant, y: y - length))
-                        let baseOpacity = isDrizzle ? (0.06 + z * 0.12) : (0.09 + z * 0.21)
-                        let lineWidth = (isDrizzle ? 0.48 : 0.62) + z * 0.56
-                        context.stroke(
-                            line,
-                            with: .color(ink.opacity(baseOpacity)),
-                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                        )
-
-                    case .sleet:
-                        // Mixed rain streaks + tumbling ice pellets
-                        let isPellet = i.isMultiple(of: 3)
-                        let y = fract(sy + elapsed * (isPellet ? 0.44 : 0.78) * z) * height
-                        let flutter = isPellet ? sin(elapsed * 2.3 + angle) * 0.008 : 0.0
-                        let x = fract(sx + elapsed * windMag * windDir * 0.16 * z + flutter) * width
-                        if isPellet {
-                            dot(
-                                context,
-                                center: CGPoint(x: x, y: y),
-                                radius: 0.95 + z * 1.15,
-                                color: Color.white.opacity(0.20 + z * 0.28)
-                            )
-                        } else {
-                            let length = 10.0 + 18.0 * z
-                            var line = Path()
-                            line.move(to: CGPoint(x: x, y: y))
-                            line.addLine(to: CGPoint(x: x - length * windMag * windDir * 0.34, y: y - length))
-                            context.stroke(
-                                line,
-                                with: .color(ink.opacity(0.10 + z * 0.16)),
-                                style: StrokeStyle(lineWidth: 0.62 + z * 0.48, lineCap: .round)
-                            )
-                        }
-
-                    case .snow:
-                        // Aerodynamic snow flakes with depth-scaled size/opacity, gentle rotation/sway & wind drift
-                        let fallSpeed = 0.052 + 0.048 * z
-                        let y = fract(sy + elapsed * fallSpeed) * height
-                        let sway = sin(elapsed * (1.05 + z * 0.75) + angle) * (0.015 + 0.012 * (1.0 - z * 0.5))
-                        let x = fract(sx + elapsed * windMag * windDir * 0.065 * z + sway) * width
-                        let r = 0.85 + z * 1.85
-                        let alpha = 0.16 + z * 0.34
-                        let spin = angle + elapsed * (0.7 + 0.6 * z) * (i.isMultiple(of: 2) ? 1.0 : -1.0)
-                        let dx = cos(spin) * r * 0.55
-                        let dy = sin(spin) * r * 0.55
-                        dot(context, center: CGPoint(x: x, y: y), radius: r, color: Color.white.opacity(alpha))
-                        if layer == 2 {
-                            // Subtle aerodynamic shimmer highlight on foreground flakes
-                            dot(context, center: CGPoint(x: x + dx, y: y + dy), radius: r * 0.48, color: Color.white.opacity(alpha * 0.55))
-                        }
+                    case .lightRain, .heavyRain, .thunderstorm, .sleet, .snow:
+                        break // Liquid and frozen phases share one depth-stable pool above.
 
                     case .windyDust:
                         // Directional aerosol streaks driven by wind field
                         let y = fract(sy + elapsed * 0.018 * z + sin(elapsed * 0.8 + angle) * 0.006) * height
-                        let x = fract(sx + elapsed * windMag * windDir * 0.42 * z) * width
-                        let streakLen = 14.0 + 26.0 * z * windMag
+                        let pad = 14.0 + 26.0 * z
+                        let span = Double(width) + 2 * pad
+                        let x = fract(sx + transport.east * 0.30 * z * Double(width) / span) * span - pad
+                        let streakLen = pad * flow.wind
                         var line = Path()
                         line.move(to: CGPoint(x: x, y: y))
-                        line.addLine(to: CGPoint(x: x - streakLen * windDir, y: y - 1.5))
+                        line.addLine(to: CGPoint(x: x - streakLen, y: y - 1.5))
                         context.stroke(
                             line,
                             with: .color(Color(red: 0.82, green: 0.67, blue: 0.48).opacity(0.13 + z * 0.19)),
@@ -284,9 +235,10 @@ struct WeatherAtmosphere: View {
 
                     case .clearDay, .partlyCloudyDay:
                         guard i < 6 else { continue }
-                        let x = fract(sx + elapsed * 0.007 * windDir) * width
-                        let y = (0.10 + sy * 0.55) * height
                         let radius = 14.0 + z * 28.0
+                        let span = Double(width) + 2 * radius
+                        let x = fract(sx + transport.east * 0.007 * Double(width) / span) * span - radius
+                        let y = (0.10 + sy * 0.55) * height
                         let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2.0, height: radius * 2.0)
                         context.fill(
                             Path(ellipseIn: rect),
@@ -300,11 +252,10 @@ struct WeatherAtmosphere: View {
 
                     case .fogHaze, .overcast:
                         guard i < 5 else { continue }
-                        let center = CGPoint(
-                            x: width * fract(sx + elapsed * 0.011 * windDir * z),
-                            y: height * sy
-                        )
                         let radius = max(width, height) * 0.30
+                        let span = Double(width + radius * 2)
+                        let x = span * fract(sx + transport.east * 0.011 * z * Double(width) / span)
+                        let center = CGPoint(x: x - Double(radius), y: Double(height) * sy)
                         let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2.0, height: radius * 2.0)
                         context.fill(
                             Path(ellipseIn: rect),
@@ -331,6 +282,55 @@ struct WeatherAtmosphere: View {
         .ignoresSafeArea(.all)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// A single particle identity can fade between water and ice. Speed, depth
+    /// and the camera aspect all enter the stroke tangent, including on iPad.
+    private func drawHydrometeor(
+        _ context: GraphicsContext, size: CGSize, origin: CGPoint, z: Double, angle: Double,
+        near: Bool, elapsed: Double, flow: WeatherForcing, transport: WeatherTransport,
+        visibility: Double, ink: Color
+    ) {
+        guard visibility > 0 else { return }
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let sx = Double(origin.x)
+        let sy = Double(origin.y)
+        if flow.rain > 0.003 {
+            let weight = max(0.0, min(1.0, (flow.speed - 0.42) / 0.70))
+            let length = 3.0 + (9.0 + 23.0 * weight) * z
+            // Screen-space Y travel does not depend on changing streak length.
+            let travel = h + 44
+            let y = fract(sy + transport.down * z) * travel - 2
+            let x = fract(sx + transport.east * 0.15 * z) * w
+            let slant = length * flow.wind * 0.15 * w / (flow.speed * travel)
+            let edge = min(1.0, min(x, w - x) / (abs(slant) + 2.0))
+            let alpha = (0.075 + z * 0.225) * (0.68 + 0.32 * weight) * edge
+            var line = Path()
+            line.move(to: CGPoint(x: x, y: y))
+            line.addLine(to: CGPoint(x: x - slant, y: y - length))
+            let lineWidth = 0.47 + z * (0.45 + 0.35 * weight)
+            context.stroke(line, with: .color(ink.opacity(alpha * flow.rain * visibility)),
+                           style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+        }
+        if flow.snow > 0.003 {
+            let y = fract(sy + elapsed * (0.036 + 0.086 * z)) * (h + 8) - 4
+            let flutter = sin(elapsed * (1.05 + z * 0.75) + angle)
+                + 0.37 * sin(2.2 * elapsed + angle * 1.7)
+            let sway = flutter * (4.0 + 6.0 * z) / w
+            let x = fract(sx + transport.east * 0.060 * z + sway) * w
+            let r = 0.76 + z * 1.96
+            let edge = min(1.0, min(x, w - x) / (2 * r))
+            let alpha = (0.17 + z * 0.35) * flow.snow * edge * visibility
+            dot(context, center: CGPoint(x: x, y: y), radius: r, color: Color.white.opacity(alpha))
+            if near {
+                let spin = angle + elapsed * (0.7 + 0.6 * z)
+                let dx = cos(spin) * r * 0.55
+                let dy = sin(spin) * r * 0.55
+                dot(context, center: CGPoint(x: x + dx, y: y + dy), radius: r * 0.48,
+                    color: Color.white.opacity(alpha * 0.55))
+            }
+        }
     }
 
     private func drawDistantLightningFork(_ context: GraphicsContext, size: CGSize, seed: Double, alpha: Double) {

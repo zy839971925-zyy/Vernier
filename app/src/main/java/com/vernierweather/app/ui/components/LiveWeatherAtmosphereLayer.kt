@@ -1,6 +1,11 @@
 package com.vernierweather.app.ui.components
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.foundation.Canvas
@@ -8,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +46,10 @@ import com.vernierweather.app.core.optics.HdrCapabilityResolver
 import com.vernierweather.app.core.optics.StormFlashSample
 import com.vernierweather.app.core.optics.StormFlashTimeline
 import com.vernierweather.app.core.optics.WeatherRenderState
+import com.vernierweather.app.core.optics.WeatherForcing
+import com.vernierweather.app.core.optics.WeatherTransport
+import com.vernierweather.app.core.optics.WeatherPrecipitationKind
+import com.vernierweather.app.core.optics.DisplayCadence
 import com.vernierweather.app.domain.model.WeatherGlyphType
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -55,16 +63,16 @@ import kotlin.math.sin
  * while a multi-window/split-screen divider drags the window size every frame. The guards
  * below keep that class of bug shut the same way iOS does:
  *  1. Throttle: while running, the frame loop below wakes at display cadence
- *     but advances [clockSec] via [AtmosphereScheduler] adaptive frame budgets
+ *     but advances [transport] via [AtmosphereScheduler] adaptive frame budgets
  *     ([MIN_FRAME_INTERVAL_NANOS] 32ms ≈ 31Hz calm/moderate baseline, 60fps active
  *     precipitation on nominal thermal, 20fps under severe thermal). Do NOT remove the check.
  *  2. Freeze, don't degrade: low power, lifecycle < RESUMED, caller pause
  *     (tab background / scrolled away / dial scrubbing), narrow windows
  *     (<360dp, iOS static-frame threshold), and a zero system MotionDurationScale
  *     all PAUSE the clock. In those states the Canvas draws ONE static frame
- *     from the frozen [clockSec] (or the canonical 2.4f pose when motion is off)
+ *     from the frozen [transport], never resetting a visible field on a settings change,
  *     and no frame callbacks are requested.
- *  3. Snapshot lifecycle: [clockSec] is remember'ed across glyph changes, so
+ *  3. Snapshot lifecycle: [transport] is remember'ed across glyph changes, so
  *     weather changes never reset animation time to 0. Keep it that way.
  *  4. Dial/radar rotation MUST NOT feed this layer.
  *  5. Flattening migration (Fig. 2): do NOT add a full-screen backdrop blur,
@@ -75,6 +83,39 @@ import kotlin.math.sin
 private const val MIN_FRAME_INTERVAL_NANOS = 32_000_000L
 // GUARD: windows narrower than this freeze (iOS static-frame threshold).
 private const val NARROW_STATIC_WIDTH_DP = 360
+
+/** Project a normalized displacement into the actual viewport, not an assumed square. */
+internal fun rainTrailOffset(length: Float, travelXFraction: Float, width: Float, travelY: Float): Float =
+    length * travelXFraction * width / travelY.coerceAtLeast(0.001f)
+
+@Composable
+internal fun systemAnimationsDisabled(): Boolean {
+    var disabled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val scale = coroutineContext[MotionDurationScale]
+        snapshotFlow { (scale?.scaleFactor ?: 1f) <= 0f }.collect { disabled = it }
+    }
+    return disabled
+}
+
+@Composable
+internal fun ObserveVernierPowerMode(pm: PowerManager?, onChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val latest by rememberUpdatedState(onChange)
+    DisposableEffect(context, pm) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                latest(pm?.isPowerSaveMode == true)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        latest(pm?.isPowerSaveMode == true)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+}
 
 @Composable
 fun LiveWeatherAtmosphereLayer(
@@ -99,10 +140,7 @@ fun LiveWeatherAtmosphereLayer(
     val agslShaderBrush = remember(agslShader) {
         agslShader?.let { shader -> ShaderBrush(shader) }
     }
-    var systemMotionScaleZero by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        systemMotionScaleZero = (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f
-    }
+    val systemMotionScaleZero = systemAnimationsDisabled()
 
     val count = 64
     // Preallocated SoA deterministic particle pools (zero per-frame GC)
@@ -113,7 +151,21 @@ fun LiveWeatherAtmosphereLayer(
     val lightningPath = remember { Path() }
     val lightningBranchPath = remember { Path() }
 
-    val clockSec = remember { mutableFloatStateOf(0f) }
+    // A new station receives a fresh phase; hourly changes retain the same particle identities.
+    val forcing = remember(renderState, glyphType, windSpeedKmh) {
+        val kind = renderState?.precipitationKind ?: when (glyphType) {
+            WeatherGlyphType.LIGHT_RAIN -> WeatherPrecipitationKind.RAIN
+            WeatherGlyphType.HEAVY_RAIN, WeatherGlyphType.THUNDERSTORM -> WeatherPrecipitationKind.HEAVY_RAIN
+            WeatherGlyphType.SLEET -> WeatherPrecipitationKind.SLEET
+            WeatherGlyphType.SNOW -> WeatherPrecipitationKind.SNOW
+            else -> WeatherPrecipitationKind.NONE
+        }
+        // Wind speed without a bearing does not imply an eastward wind.
+        WeatherForcing.of(renderState?.windVectorX?.toDouble() ?: 0.0, kind,
+            renderState?.precipitationIntensity?.toDouble() ?: 0.55)
+    }
+    val latestForcing by rememberUpdatedState(forcing)
+    val transport = remember(renderState?.deterministicSeed) { mutableStateOf(WeatherTransport(forcing)) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val powerManager = remember(context) {
@@ -121,7 +173,10 @@ fun LiveWeatherAtmosphereLayer(
     }
     var isPowerSaveMode by remember { mutableStateOf(powerManager?.isPowerSaveMode == true) }
     var thermalStatus by remember { mutableIntStateOf(AtmosphereScheduler.currentThermalStatus(context)) }
-    var isResumed by remember { mutableStateOf(true) }
+    ObserveVernierPowerMode(powerManager) { isPowerSaveMode = it }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     DisposableEffect(lifecycleOwner, context, powerManager) {
         val observer = LifecycleEventObserver { _, event ->
@@ -206,22 +261,25 @@ fun LiveWeatherAtmosphereLayer(
         }
     }
 
-    LaunchedEffect(motionEnabled, effectivelyPaused, frameBudget.isFrozen, frameBudget.minIntervalNanos) {
+    val staticTarget = !motionEnabled || systemMotionScaleZero || isPowerSaveMode || isNarrow || thermalStatus >= 4
+    LaunchedEffect(transport, forcing, staticTarget) {
+        // In a static mode the new reading should remain the starting pose on resume.
+        if (staticTarget) transport.value = transport.value.copy(flow = forcing)
+    }
+    LaunchedEffect(transport, motionEnabled, effectivelyPaused, frameBudget.isFrozen, frameBudget.minIntervalNanos) {
         if (!motionEnabled || effectivelyPaused || frameBudget.isFrozen) return@LaunchedEffect
         val targetIntervalNanos = if (frameBudget.minIntervalNanos == Long.MAX_VALUE) {
             MIN_FRAME_INTERVAL_NANOS
         } else {
             frameBudget.minIntervalNanos.coerceAtLeast(AtmosphereScheduler.INTERVAL_60FPS_NANOS)
         }
-        var lastNanos = 0L
+        // 32 ms is a ceiling on cadence, not a demand to draw 31.25 times a
+        // second. A 30 Hz divisor avoids a periodic one-refresh hiccup.
+        val cadence = DisplayCadence(if (targetIntervalNanos == MIN_FRAME_INTERVAL_NANOS) 33_333_333L else targetIntervalNanos)
         while (isActive) {
             withFrameNanos { now ->
-                if (lastNanos == 0L) lastNanos = now
-                if (now - lastNanos >= targetIntervalNanos) {
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
-                    clockSec.floatValue += dt
-                    lastNanos = now
-                }
+                val dt = cadence.elapsed(now)
+                if (dt > 0.0) transport.value = transport.value.step(dt, latestForcing)
             }
         }
     }
@@ -236,11 +294,13 @@ fun LiveWeatherAtmosphereLayer(
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        val t = if (motionEnabled && !systemMotionScaleZero) clockSec.floatValue else 2.4f
+        val pose = transport.value
+        val flow = if (staticTarget) forcing else pose.flow
+        val t = pose.elapsed.toFloat()
 
         val deterministicSeed = renderState?.deterministicSeed ?: 0f
         val allowStormFlash = glyphType == WeatherGlyphType.THUNDERSTORM &&
-            motionEnabled && !effectivelyPaused &&
+            motionEnabled && !frameBudget.isFrozen &&
             (renderState == null || renderState.thunderstormIntensity > 0.01f)
         val stormSample = if (allowStormFlash) {
             StormFlashTimeline.sample(t.toDouble(), deterministicSeed.toDouble())
@@ -258,8 +318,9 @@ fun LiveWeatherAtmosphereLayer(
                 width = w,
                 height = h,
                 timeSec = t,
+                eastTravel = pose.east.toFloat(),
                 skyFrame = skyFrame,
-                state = if (motionEnabled && !effectivelyPaused) renderState
+                state = if (motionEnabled && !frameBudget.isFrozen) renderState
                 else renderState.copy(thunderstormIntensity = 0f),
                 hdrHeadroom = hdrHeadroom,
                 thunderGlow = stormThunderGlow
@@ -267,10 +328,8 @@ fun LiveWeatherAtmosphereLayer(
             drawRect(brush = agslShaderBrush, size = Size(w, h))
         }
 
-        val rawWindX = renderState?.windVectorX
-        val windTilt = rawWindX?.times(0.65f) ?: (windSpeedKmh / 40f).coerceIn(0f, 0.65f)
-        val windDirSign = if ((rawWindX ?: 1f) >= 0f) 1f else -1f
-        val lightTint = if (isDarkSky) Color.White else Color(0xFF1E293B)
+        val windX = flow.wind.toFloat()
+        val windTravel = pose.east.toFloat()
 
         if (stormCanopyAlpha > 0f) {
             val canopyH = h * (if (glyphType == WeatherGlyphType.THUNDERSTORM) 0.46f else 0.38f)
@@ -288,8 +347,9 @@ fun LiveWeatherAtmosphereLayer(
 
         when (glyphType) {
             WeatherGlyphType.CLEAR_DAY -> {
-                val sx = w * (0.86f + 0.012f * sin(t * 0.35f))
-                val sy = h * (0.06f + 0.008f * cos(t * 0.28f))
+                // The bloom must stay on the same solar axis as the shader, not orbit a second sun.
+                val sx = w * (renderState?.solarAnchorX ?: 0.86f)
+                val sy = h * (renderState?.solarAnchorY ?: 0.06f)
                 val breath = 1f + 0.04f * sin(t * 0.7f)
                 val sunCore = if (isTwilight) Color(0xFFFFE5B8) else Color(0xFFFFF8E7)
                 val sunMid = if (isTwilight) Color(0xFFFFD8A0) else Color(0xFFFFF3D6)
@@ -359,7 +419,7 @@ fun LiveWeatherAtmosphereLayer(
                         center = Offset(px, py)
                     )
                 }
-                if (glyphType == WeatherGlyphType.CLEAR_NIGHT && motionEnabled) {
+                if (glyphType == WeatherGlyphType.CLEAR_NIGHT && motionEnabled && !frameBudget.isFrozen) {
                     val cycle = t % 7.0f
                     if (cycle < 0.75f) {
                         val p = cycle / 0.75f
@@ -387,7 +447,9 @@ fun LiveWeatherAtmosphereLayer(
                 val baseAlpha = if (glyphType == WeatherGlyphType.OVERCAST) 0.09f else 0.07f
                 for (i in 0 until 3) {
                     val speed = 0.008f * (0.7f + i * 0.22f)
-                    val cx = (((seedX[i] + t * speed) % 1.50f) - 0.25f) * w
+                    // Wrap only when the whole disc has left the viewport (max radius 1.05 w).
+                    val phase = seedX[i] + windTravel * speed / 3.2f
+                    val cx = ((phase - floor(phase)) * 3.2f - 1.1f) * w
                     val cy = h * (0.06f + i * 0.14f)
                     val rx = w * (0.85f + i * 0.10f)
                     drawCircle(
@@ -406,9 +468,6 @@ fun LiveWeatherAtmosphereLayer(
 
             WeatherGlyphType.LIGHT_RAIN, WeatherGlyphType.HEAVY_RAIN, WeatherGlyphType.THUNDERSTORM -> {
                 val isStorm = glyphType == WeatherGlyphType.THUNDERSTORM
-                val isHeavy = glyphType != WeatherGlyphType.LIGHT_RAIN
-                val intensity = renderState?.precipitationIntensity ?: if (isHeavy) 1f else 0.55f
-                val dropCount = (18 + 46 * intensity).toInt().coerceIn(18, count)
 
                 // Synced distant lightning fork driven by the exact StormFlashTimeline sample
                 if (isStorm && stormSample.forkAlpha > 0.01f) {
@@ -460,7 +519,7 @@ fun LiveWeatherAtmosphereLayer(
                 }
 
                 // Ambient rain mist + ground mist strata
-                val mistAlpha = if (isHeavy) 0.16f else 0.11f
+                val mistAlpha = (0.06f + 0.10f * flow.intensity.toFloat()) * flow.rain.toFloat()
                 for (m in 0 until 2) {
                     val mx = w * (0.35f + m * 0.30f + 0.14f * sin(t * (0.14f + m * 0.05f) + m * 2.1f))
                     val my = h * (0.52f + m * 0.22f)
@@ -489,129 +548,10 @@ fun LiveWeatherAtmosphereLayer(
                     size = Size(w, h - groundMistTop)
                 )
 
-                val baseRainColor = if (isDarkSky) {
-                    if (isStorm) Color(0xFFD2DEFA) else Color(0xFFC6DFF6)
-                } else {
-                    Color(0xFF334E68)
-                }
-                val rainColor = if (stormSample.cloudGlow > 0.02f) {
-                    lerp(baseRainColor, Color(0xFFE6F0FF), (stormSample.cloudGlow * 0.55f).coerceIn(0f, 0.55f))
-                } else {
-                    baseRainColor
-                }
-
-                // 3-layer parallax rain curtains (far / mid / near)
-                val farLimit = (dropCount * 0.36f).toInt()
-                val midLimit = (dropCount * 0.74f).toInt()
-                val baseSpeed = if (isHeavy) 1.42f else 0.90f
-
-                for (i in 0 until dropCount) {
-                    val layerSpeed: Float
-                    val layerLenDp: Float
-                    val layerStrokeDp: Float
-                    val layerAlpha: Float
-                    val layerTilt: Float
-                    when {
-                        i < farLimit -> {
-                            layerSpeed = baseSpeed * 0.56f
-                            layerLenDp = if (isHeavy) 14f else 11f
-                            layerStrokeDp = 0.65f
-                            layerAlpha = if (isHeavy) 0.14f else 0.10f
-                            layerTilt = windTilt * 0.24f
-                        }
-                        i < midLimit -> {
-                            layerSpeed = baseSpeed * 1.00f
-                            layerLenDp = if (isHeavy) 24f else 18f
-                            layerStrokeDp = if (isHeavy) 1.05f else 0.85f
-                            layerAlpha = if (isHeavy) 0.26f else 0.19f
-                            layerTilt = windTilt * 0.34f
-                        }
-                        else -> {
-                            layerSpeed = baseSpeed * 1.52f
-                            layerLenDp = if (isHeavy) 38f else 26f
-                            layerStrokeDp = if (isHeavy) 1.50f else 1.15f
-                            layerAlpha = if (isHeavy) 0.38f else 0.28f
-                            layerTilt = windTilt * 0.44f
-                        }
-                    }
-
-                    val speed = layerSpeed * (0.82f + seedZ[i] * 0.36f)
-                    val prog = (seedY[i] + t * speed) % 1f
-                    val py = prog * h * 0.94f
-                    val phase = seedX[i] + deterministicSeed + prog * layerTilt
-                    val px = (((phase % 1f) + 1f) % 1f) * w
-                    val len = layerLenDp.dp.toPx() * (0.80f + seedZ[i] * 0.35f)
-                    val dx = len * layerTilt
-                    val fadeEdge = (1f - prog * 0.22f) * (if (prog < 0.08f) prog / 0.08f else 1f)
-
-                    drawLine(
-                        color = rainColor.copy(alpha = (layerAlpha * (0.75f + seedZ[i] * 0.25f) * fadeEdge).coerceIn(0f, 1f)),
-                        start = Offset(px, py),
-                        end = Offset(px - dx, py - len),
-                        strokeWidth = layerStrokeDp.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                // Ground splash droplets along lower mist band during heavy rain/storms
-                if (isHeavy) {
-                    val splashCount = 12
-                    for (s in 0 until splashCount) {
-                        val cycle = (seedY[s] * 3.1f + t * (2.6f + seedZ[s] * 1.4f)) % 1f
-                        if (cycle < 0.45f) {
-                            val p = cycle / 0.45f
-                            val sx = seedX[s] * w
-                            val sy = h * (0.91f + seedZ[s] * 0.07f) - sin(p * PI.toFloat()) * 4.dp.toPx()
-                            drawCircle(
-                                color = rainColor.copy(alpha = (0.24f * (1f - p)).coerceIn(0f, 1f)),
-                                radius = (0.8f + p * 1.3f).dp.toPx(),
-                                center = Offset(sx, sy)
-                            )
-                        }
-                    }
-                }
             }
 
-            WeatherGlyphType.SNOW, WeatherGlyphType.SLEET -> {
-                val snowCol = if (isDarkSky) Color(0xFFF0F8FF) else Color.White
-                val snowCount = (18 + 42 * (renderState?.precipitationIntensity ?: 0.8f)).toInt().coerceIn(18, count)
-                val farSnowLimit = (snowCount * 0.40f).toInt()
-                for (i in 0 until snowCount) {
-                    val isRainMix = glyphType == WeatherGlyphType.SLEET && i % 3 == 0
-                    if (isRainMix) {
-                        val prog = (seedY[i] + t * (0.92f + seedZ[i] * 0.25f)) % 1f
-                        val py = prog * h * 0.88f
-                        val phase = seedX[i] + deterministicSeed + prog * windTilt * 0.28f
-                        val px = (((phase % 1f) + 1f) % 1f) * w
-                        val len = (12f + seedZ[i] * 12f).dp.toPx()
-                        drawLine(
-                            color = lightTint.copy(alpha = (0.16f + seedZ[i] * 0.14f).coerceIn(0f, 1f)),
-                            start = Offset(px, py),
-                            end = Offset(px - len * windTilt * 0.30f, py - len),
-                            strokeWidth = (0.75f + seedZ[i] * 0.45f).dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    } else {
-                        val isFarLayer = i < farSnowLimit
-                        val fallRate = if (isFarLayer) 0.055f + seedZ[i] * 0.045f else 0.095f + seedZ[i] * 0.075f
-                        val prog = (seedY[i] + t * fallRate) % 1f
-                        val py = prog * h * 0.90f
-                        // Dual-harmonic aerodynamic flutter
-                        val flutter = sin(t * (1.1f + seedZ[i] * 0.9f) + seedPh[i]) +
-                            0.42f * sin(t * 2.3f + seedPh[i] * 1.7f)
-                        val swayPx = flutter * (if (isFarLayer) 8.dp.toPx() else 14.dp.toPx())
-                        val phase = seedX[i] + deterministicSeed + t * windTilt * 0.05f + swayPx / w
-                        val px = (((phase % 1f) + 1f) % 1f) * w
-                        val r = (if (isFarLayer) 0.95f + seedZ[i] * 1.15f else 1.45f + seedZ[i] * 2.15f).dp.toPx()
-                        val alpha = ((if (isFarLayer) 0.28f else 0.42f) + seedZ[i] * 0.40f) * (1f - prog * 0.35f)
-                        drawCircle(
-                            color = snowCol.copy(alpha = alpha.coerceIn(0f, 1f)),
-                            radius = r,
-                            center = Offset(px, py)
-                        )
-                    }
-                }
-            }
+            // Both phases are drawn from one deterministic pool below, including sleet.
+            WeatherGlyphType.SNOW, WeatherGlyphType.SLEET -> Unit
 
             WeatherGlyphType.FOG_HAZE -> {
                 val mistCol = if (isDarkSky) Color(0xFFD5DCE6) else Color(0xFFFFFAF2)
@@ -636,11 +576,11 @@ fun LiveWeatherAtmosphereLayer(
                 val streakCol = if (isDarkSky) Color(0xFFF3D5A5) else Color(0xFF926232)
                 val dustFactor = (renderState?.dustIntensity ?: 0.65f).coerceIn(0.35f, 1f)
                 for (k in 0 until 10) {
-                    val rawProg = (seedX[k] + t * (0.38f + seedZ[k] * 0.26f) * windDirSign) % 1.3f
-                    val prog = ((rawProg + 1.3f) % 1.3f) - 0.15f
-                    val x0 = prog * w
-                    val y0 = h * (0.09f + k * 0.082f) + sin(t * 1.9f + seedPh[k]) * 6.dp.toPx()
                     val len = w * (0.16f + seedZ[k] * 0.18f) * dustFactor
+                    val span = w + len
+                    val progress = seedX[k] + windTravel * (0.38f + seedZ[k] * 0.26f) * w / span
+                    val x0 = fractF(progress) * span - len
+                    val y0 = h * (0.09f + k * 0.082f) + sin(t * 1.9f + seedPh[k]) * 6.dp.toPx()
                     drawLine(
                         brush = Brush.horizontalGradient(
                             0f to Color.Transparent,
@@ -650,13 +590,13 @@ fun LiveWeatherAtmosphereLayer(
                             endX = x0 + len
                         ),
                         start = Offset(x0, y0),
-                        end = Offset(x0 + len, y0 - 4.dp.toPx() * windDirSign),
+                        end = Offset(x0 + len, y0 - 4.dp.toPx() * windX),
                         strokeWidth = (1.0f + seedZ[k] * 0.6f).dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
                 for (i in 10 until 34) {
-                    val rawX = (seedX[i] + t * (0.24f + seedZ[i] * 0.20f) * windDirSign) % 1f
+                    val rawX = (seedX[i] + windTravel * (0.24f + seedZ[i] * 0.20f)) % 1f
                     val px = ((rawX + 1f) % 1f) * w
                     val py = seedY[i] * h * 0.84f + sin(t * 2.1f + seedPh[i]) * 5.dp.toPx()
                     drawCircle(
@@ -665,6 +605,85 @@ fun LiveWeatherAtmosphereLayer(
                         center = Offset(px, py)
                     )
                 }
+            }
+        }
+
+        // Cohorts are independent of intensity, wind, and viewport. No second sky pass:
+        // one loop blends the liquid and frozen phases and gradually admits the last few drops.
+        val rain = flow.rain.toFloat()
+        val snow = flow.snow.toFloat()
+        if (rain + snow < 0.004f) return@Canvas
+        val amount = flow.intensity.toFloat()
+        val budget = if (thermalStatus >= 3 || isPowerSaveMode) 28 else count
+        val densityTarget = 18f + (budget - 18f) * amount
+        val nearWeight = ((flow.speed.toFloat() - 0.42f) / 0.70f).coerceIn(0f, 1f)
+        val baseRain = if (isDarkSky) Color(0xFFC6DFF6) else Color(0xFF334E68)
+        val rainColor = lerp(baseRain, Color(0xFFE6F0FF), (stormSample.cloudGlow * 0.55f).coerceIn(0f, 0.55f))
+        val snowColor = if (isDarkSky) Color(0xFFF0F8FF) else Color.White
+
+        for (i in 0 until budget) {
+            val visibility = ((densityTarget - i) / 3f).coerceIn(0f, 1f)
+            if (visibility <= 0f) break
+            val layer = (i * 5) % 8
+            val far = layer < 3
+            val near = layer >= 6
+            val z = seedZ[i]
+            val depth = (if (far) 0.56f else if (near) 1.37f else 0.92f) * (0.82f + z * 0.28f)
+            val origin = seedX[i] + deterministicSeed
+
+            if (rain > 0.003f) {
+                // Keep a fixed impact interval for the front curtain, even in drizzle.
+                // Otherwise changing from drizzle to a shower resets all nearby drops.
+                val fall = if (near) 0.80f else 1f
+                val progress = seedY[i] + pose.down * depth * fall
+                val cycle = (progress - floor(progress)).toFloat()
+                val f = (cycle / fall).coerceAtMost(1f)
+                val travel = h * (0.90f + z * 0.07f)
+                val drift = if (far) 0.14f else if (near) 0.20f else 0.17f
+                val slope = windX * drift / flow.speed.toFloat()
+                val phase = origin + pose.east * depth * drift
+                val x = (phase - floor(phase)).toFloat() * w
+                val len = ((6.2f + 15f * nearWeight) * depth + 2.2f).dp.toPx()
+                val dx = rainTrailOffset(len, slope, w, travel)
+                val edge = (minOf(x, w - x) / (kotlin.math.abs(dx) + 2.dp.toPx())).coerceIn(0f, 1f)
+                val fade = edge * rain * visibility
+                if (cycle < fall) {
+                    val y = f * travel
+                    val clip = minOf(1f, f / 0.06f, (1f - f) / 0.04f)
+                    val opacity = (0.085f + depth * 0.20f) * (0.64f + 0.36f * nearWeight)
+                    drawLine(
+                        color = rainColor.copy(alpha = (opacity * clip * fade).coerceIn(0f, 1f)),
+                        start = Offset(x, y), end = Offset(x - dx, y - len),
+                        strokeWidth = (0.42f + depth * (0.48f + nearWeight * 0.24f)).dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                } else if (near && nearWeight > 0.02f) {
+                    val p = ((cycle - fall) / (1f - fall)).coerceIn(0f, 1f)
+                    val impactX = x - slope * w * ((cycle - fall) / fall)
+                    val kick = (if (i % 2 == 0) 1f else -1f) + slope
+                    val lift = 4f * p * (1f - p) * (2.4f + z * 2.4f).dp.toPx()
+                    drawCircle(
+                        color = rainColor.copy(alpha = 0.24f * fade * nearWeight * (1f - p)),
+                        radius = (0.75f + p * 0.85f).dp.toPx(),
+                        center = Offset(impactX + kick * p * 3.4.dp.toPx(), travel - lift)
+                    )
+                }
+            }
+
+            if (snow > 0.003f) {
+                val rate = 0.032 + 0.090 * depth
+                val progress = seedY[i] + pose.elapsed * rate
+                val f = (progress - floor(progress)).toFloat()
+                val flutter = sin(t * (1.1f + z * 0.9f) + seedPh[i]) +
+                    0.42f * sin(t * 2.3f + seedPh[i] * 1.7f)
+                val sway = flutter * (4f + 7.5f * depth).dp.toPx()
+                val phase = origin + pose.east * 0.060 * depth + sway / w
+                val x = (phase - floor(phase)).toFloat() * w
+                val y = f * (h + 10.dp.toPx()) - 5.dp.toPx()
+                val r = (0.52f + depth * 1.82f).dp.toPx()
+                val edge = (minOf(x, w - x) / (r * 2f)).coerceIn(0f, 1f)
+                val opacity = (0.20f + depth * 0.33f) * edge * snow * visibility
+                drawCircle(color = snowColor.copy(alpha = opacity), radius = r, center = Offset(x, y))
             }
         }
     }

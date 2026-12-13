@@ -17,7 +17,7 @@ actor RadarBasemapRepository {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 10
         cfg.httpMaximumConnectionsPerHost = 4
-        cfg.httpAdditionalHeaders = ["User-Agent": "Vernier-iOS/1.2"]
+        cfg.httpAdditionalHeaders = ["User-Agent": "Vernier-iOS/7.1"]
         session = URLSession(configuration: cfg)
     }
 

@@ -1,5 +1,7 @@
 # Vernier 7.0 — 架构决策、风险与验收状态交接 (`HANDOFF.md`)
 
+> **7.0 历史文档。** 当前 7.1.0 候选交付是完整源码 ZIP，不包含旧 Git bundle，发版只看 [RELEASE_HANDOFF.md](RELEASE_HANDOFF.md)。请勿执行以下旧恢复或发布步骤。
+
 本文档记录 Vernier 7.0 的核心技术权衡、已知约束以及诚实分层的验证状态，避免跨文档重复复述。工程入口与恢复步骤见 [START_HERE.md](START_HERE.md)，逐项变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 一、核心架构决策

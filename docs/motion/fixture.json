@@ -1,0 +1,31 @@
+{
+  "name": "VL-7-MOTION-01",
+  "contract": "Synthetic test data; NOT a live forecast or provider wire payload. Map to the app's existing model fixtures in Debug only.",
+  "place": {"displayName": "上海 · 测试", "latitude": 31.23, "longitude": 121.47, "timezone": "Asia/Shanghai"},
+  "observed": {"local": "2026-07-15T12:53:00+08:00", "temperatureC": 31.7},
+  "hours": [
+    {"localHour": "12:00", "wmo": 0, "temperatureC": 31.0, "windFromDeg": 270, "windKmh": 18, "mmPerHour": 0, "cloudPercent": 3},
+    {"localHour": "13:00", "wmo": 2, "temperatureC": 31.2, "windFromDeg": 270, "windKmh": 18, "mmPerHour": 0, "cloudPercent": 45},
+    {"localHour": "14:00", "wmo": 61, "temperatureC": 29, "windFromDeg": 270, "windKmh": 18, "mmPerHour": 0.5, "cloudPercent": 68},
+    {"localHour": "15:00", "wmo": 65, "temperatureC": 27, "windFromDeg": 270, "windKmh": 18, "mmPerHour": 12, "cloudPercent": 95},
+    {"localHour": "16:00", "wmo": 65, "temperatureC": 27, "windFromDeg": 90, "windKmh": 18, "mmPerHour": 12, "cloudPercent": 95},
+    {"localHour": "17:00", "wmo": 95, "temperatureC": 26, "windFromDeg": 90, "windKmh": 27, "mmPerHour": 7, "cloudPercent": 98},
+    {"localHour": "18:00", "wmo": 71, "temperatureC": -2, "windFromDeg": 90, "windKmh": 9, "mmPerHour": 0.5, "cloudPercent": 82},
+    {"localHour": "19:00", "wmo": 45, "temperatureC": 23, "windFromDeg": 0, "windKmh": 0, "mmPerHour": 0, "cloudPercent": 94},
+    {"localHour": "20:00", "wmo": 0, "temperatureC": 23, "windFromDeg": 0, "windKmh": 0, "mmPerHour": 0, "cloudPercent": 2}
+  ],
+  "sequence": {"edrSunHour": "12:00", "dragFrom": "13:00", "dragTo": "15:00", "earlyReleaseMs": 120, "selectedBeforeResize": "16:00", "returnToLive": "12:53"},
+  "accessibility": ["Reduce Motion", "Dim Flashing Lights", "VoiceOver / TalkBack", "AX dynamic type", "Android animator duration scale 0"],
+  "widthsPtOrDp": [1024, 900, 721, 719, 721, 599, 539, 359, 320, 720, 1024],
+  "heightPtOrDp": 600,
+  "contrast": {"windReversal": [270,90], "sameTimestampSecondCity": "杭州 · 测试", "expectedGlyphSecondCity": "fog", "clampScreenBrightness": "same environment, same screen, same slider and thermal state for both passes"},
+  "provider": {
+    "fixtureOnly": true,
+    "mode": "qweather_primary",
+    "attributions": ["Source A / 本条声明用于验证原文换行，不能被省略或裁剪", "https://dev.qweather.com/docs/terms/attribution/", "Hourly · source B"],
+    "replies": ["primary success with test alert", "primary failure + Open-Meteo success", "cold relaunch offline"],
+    "expectedSourceAfterFallback": "Open-Meteo",
+    "expectedReplayedAlerts": 0
+  },
+  "radar": ["meta 200 + tile 503", "grid with 24/25 cells", "different timestamp in one cell", "both endpoints unavailable", "legitimate all-zero observation", "forecast only", "observations only", "observations + forecast", "cancel while switching place", "basemap Esri unavailable, OSM fallback"]
+}

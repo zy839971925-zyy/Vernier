@@ -1,5 +1,7 @@
 # 云端构建、质量验收与发版 Agent 执行提示词 (`BUILD_AGENT_PROMPT.md`)
 
+> **7.0 历史文档。** 当前 7.1.0 候选交付是完整源码 ZIP，不包含旧 Git bundle，发版只看 [RELEASE_HANDOFF.md](RELEASE_HANDOFF.md)。请勿执行以下旧恢复或发布步骤。
+
 你是 **Vernier（游标）7.0** 的云端构建、质量验收及发布 Agent。
 
 ## 1. 恢复工程与基线核对

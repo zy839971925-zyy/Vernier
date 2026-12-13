@@ -19,11 +19,11 @@ enum RadarSummaryEngine {
 
     static func tierLabel(for intensity: Float) -> String {
         switch intensity {
-        case ..<echoThreshold: return "无回波"
-        case ..<0.30: return "小雨"
-        case ..<0.52: return "中雨"
-        case ..<0.72: return "大雨"
-        default: return "暴雨"
+        case ..<echoThreshold: return "未见"
+        case ..<0.30: return "弱"
+        case ..<0.52: return "中"
+        case ..<0.72: return "强"
+        default: return "很强"
         }
     }
 
@@ -37,7 +37,13 @@ enum RadarSummaryEngine {
 
         guard curr.hasEcho else {
             let radius = max(10, Int(current.maxRadiusKm.rounded()))
-            return "周边 \(radius)km 内暂无明显降水回波"
+            return current.isForecast ? "周边 \(radius)km 预计无明显降水" : "周边 \(radius)km 内暂无明显降水回波"
+        }
+
+        // Model probability and observation reflectivity do not support a shared trend.
+        if current.isForecast {
+            return curr.compassDirection == "城区" ? "模式预报：城区附近可能有降水"
+                : "模式预报：城区\(curr.compassDirection)方向可能有降水"
         }
 
         let locationClause = curr.compassDirection == "城区"
@@ -45,7 +51,7 @@ enum RadarSummaryEngine {
             : "\(curr.compassDirection)方向约 \(curr.strongestDistanceKm)km 处有\(curr.tierLabel)回波"
 
         guard let previous else {
-            return current.isForecast ? "\(locationClause) · 外推趋势" : "\(locationClause) · 实况监测"
+            return "\(locationClause) · 实况监测"
         }
 
         let prevDetail = analyzeDetailed(frame: previous)

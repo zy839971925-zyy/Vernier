@@ -86,7 +86,7 @@ fun MultiDayTimeTape(
 ) {
     if (slots.isEmpty()) return
     val colors = KonghouTheme.colors
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 48)
 
     var isPointerHeld by remember(controller) { mutableStateOf(false) }
     val engagedOrHeld = controller.isEngaged || isPointerHeld
@@ -319,15 +319,12 @@ fun MultiDayTimeTape(
                                             controller.animateToTarget(target, motionEnabled)
                                         }
                                     } else {
-                                        val target = controller.detent
+                                        val owner = pressRevision ?: break
+                                        val up = change.uptimeMillis * 1_000_000L
                                         handedOff = true
                                         snapJob?.cancel()
                                         snapJob = scope.launch {
-                                            controller.animateToTarget(
-                                                targetIndex = target,
-                                                motionEnabled = motionEnabled,
-                                                carryReleaseVelocity = true
-                                            )
+                                            controller.release(owner, up, motionEnabled, allowCoast = true)
                                         }
                                     }
                                     change.consume()
@@ -357,7 +354,7 @@ fun MultiDayTimeTape(
                                 if (lockedHorizontal) {
                                     change.consume()
                                     val raw = originVal - dx / pitchPx
-                                    controller.updateDragRaw(raw, System.nanoTime())
+                                    controller.updateDragRaw(raw, change.uptimeMillis * 1_000_000L, pressRevision ?: break)
                                 } else {
                                     val settled = awaitPointerEvent(PointerEventPass.Final)
                                     if (settled.changes.any { it.id == down.id && it.isConsumed }) break
@@ -462,15 +459,20 @@ fun MultiDayTimeTape(
 
                     val label = when {
                         isMidnight && slot.dayOffset == 1 -> "明日"
-                        isMidnight && slot.dayOffset >= 2 -> "后日"
+                        isMidnight && slot.dayOffset == 2 -> "后日"
+                        isMidnight && slot.dayOffset > 2 -> "+${slot.dayOffset}日"
                         else -> slot.displayTime
                     }
                     val dist = abs(k - vPos).coerceIn(0f, 1.2f) / 1.2f
                     val col = if (isMidnight) colors.ink else lerp(colors.ink, colors.sub, dist)
-                    val style = (if (dist < 0.35f || isMidnight) boldLabelStyle else baseLabelStyle).copy(color = col)
+                    // Stable glyph metrics; do not change weight or measure a new style
+                    // halfway across a tick. Surface color and edge falloff are draw-only.
+                    val style = if (isMidnight) boldLabelStyle else baseLabelStyle
                     val measured = textMeasurer.measure(label, style)
-                    drawText(
+                    val fade = (minOf(x, size.width - x) / (pitch * 0.72f)).coerceIn(0f, 1f)
+                    if (fade > 0f) drawText(
                         textLayoutResult = measured,
+                        color = col.copy(alpha = col.alpha * fade),
                         topLeft = Offset(x - measured.size.width * 0.5f, labelTopY)
                     )
                 }

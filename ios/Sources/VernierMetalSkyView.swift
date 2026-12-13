@@ -11,7 +11,7 @@ struct VernierSkyUniforms {
     static let expectedStride = 144
 
     var resolutionAndTime: SIMD4<Float> // xy = drawableSize, z = elapsed, w = highlightPeak
-    var sunAndWind: SIMD4<Float>        // xy = sunAnchor, z = sunElevationDeg, w = windVectorX
+    var sunAndWind: SIMD4<Float>        // xy = sunAnchor, z = sunElevationDeg, w = integrated eastward travel
     var weights: SIMD4<Float>           // x = dayWeight, y = twilightWeight, z = nightWeight, w = deterministicSeed
     var weather: SIMD4<Float>           // x = cloudCover, y = stratusRatio, z = hazeIntensity, w = thunderFlash
     var celestial: SIMD4<Float>         // x = lunarPhase, y = moonVisibility, z = edrEnabled, w = rainIntensity
@@ -127,7 +127,12 @@ final class VernierMetalHostView: UIView {
     private var renderState: WeatherRenderState?
     private var externalPaused = true
     private var clockController: AtmosphereClockController = .shared
-    private var dynamicRange: VernierDynamicRange = .sdrFallback
+    private var frozenRetry: Task<Void, Never>?
+#if DEBUG
+    private let forceSDR = ProcessInfo.processInfo.arguments.contains("-VernierForceSDR")
+#else
+    private let forceSDR = false
+#endif
     private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var thermalState = ProcessInfo.processInfo.thermalState
     private var currentDemand: AtmosphereRenderDemand = .frozen
@@ -206,6 +211,8 @@ final class VernierMetalHostView: UIView {
     }
 
     func tearDown() {
+        frozenRetry?.cancel()
+        frozenRetry = nil
         cleanupBag.displayLink?.invalidate()
         cleanupBag.displayLink = nil
         for token in cleanupBag.observers {
@@ -233,7 +240,7 @@ final class VernierMetalHostView: UIView {
         refreshEnvironmentState()
         updateFallbackGradientIfNeeded()
 
-        if stateChanged || currentDemand == .frozen {
+        if stateChanged {
             drawFrame()
         }
     }
@@ -263,7 +270,7 @@ final class VernierMetalHostView: UIView {
         super.layoutSubviews()
         fallbackGradientLayer?.frame = bounds
         let sizeChanged = updateDrawableSizeIfNeeded()
-        if sizeChanged || currentDemand == .frozen {
+        if sizeChanged {
             drawFrame()
         }
     }
@@ -304,13 +311,17 @@ final class VernierMetalHostView: UIView {
         let info = ProcessInfo.processInfo
         isLowPower = info.isLowPowerModeEnabled
         thermalState = info.thermalState
-        dynamicRange = VernierDynamicRange.current(for: window)
-
         if #available(iOS 16.0, *) {
-            metalLayer.wantsExtendedDynamicRangeContent = dynamicRange.supportsEDR
+            let potential = Double(window?.windowScene?.screen.potentialEDRHeadroom ?? 1)
+            let request = !forceSDR && pipelineState != nil && VernierDynamicRange.mayRequestEDR(
+                potential: potential, lowPower: isLowPower, thermal: thermalState
+            )
+            if metalLayer.wantsExtendedDynamicRangeContent != request {
+                metalLayer.wantsExtendedDynamicRangeContent = request
+            }
         }
 
-        let effectivePaused = externalPaused || window == nil
+        let effectivePaused = externalPaused || window == nil || window?.windowScene?.activationState == .background
         let nextDemand = AtmosphereRenderDemand.resolve(
             renderState: renderState,
             isPaused: effectivePaused,
@@ -390,8 +401,27 @@ final class VernierMetalHostView: UIView {
         }
     }
 
+    // A display link will retry active frames. For one-shot frozen updates, coalesce
+    // GPU back-pressure into one bounded retry task, without sleeping the main thread.
+    private func retryFrozenFrame() {
+        guard currentDemand == .frozen, frozenRetry == nil else { return }
+        frozenRetry = Task { @MainActor [weak self] in
+            defer { self?.frozenRetry = nil }
+            for delay in [16, 32, 64] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.window != nil,
+                      self.currentDemand == .frozen else { return }
+                if self.inFlightSemaphore.wait(timeout: .now()) == .success {
+                    self.inFlightSemaphore.signal()
+                    self.drawFrame()
+                    return
+                }
+            }
+        }
+    }
+
     private func drawFrame() {
-        guard window != nil,
+        guard window != nil, window?.windowScene?.activationState != .background,
               bounds.width >= 1, bounds.height >= 1,
               let sky,
               let commandQueue,
@@ -404,7 +434,8 @@ final class VernierMetalHostView: UIView {
         let drawableSize = metalLayer.drawableSize
         guard drawableSize.width >= 1, drawableSize.height >= 1 else { return }
 
-        guard inFlightSemaphore.wait(timeout: .now() + .milliseconds(32)) == .success else {
+        guard inFlightSemaphore.wait(timeout: .now()) == .success else {
+            retryFrozenFrame()
             return
         }
 
@@ -457,12 +488,14 @@ final class VernierMetalHostView: UIView {
         let nightWeight = Float(renderState?.nightWeight ?? max(0.0, min(1.0, (-2.0 - sky.sunElevation) / 8.0)))
         let cloudCover = Float(renderState?.cloudCover ?? sky.cloudCover)
         let stratusRatio = Float(renderState?.stratusRatio ?? 0.5)
-        let windVectorX = Float(renderState?.windVectorX ?? 0.15)
+        let eastTravel = Float(clockController.transport(at: now, state: renderState).east)
         let hazeIntensity = Float(renderState?.hazeExtinction ?? sky.hazeIntensity)
         let lunarPhase = Float(renderState?.lunarPhase ?? 0.35)
         let moonVisibility = Float(renderState?.moonVisibility ?? 0.0)
         let rainIntensity = Float(renderState?.precipitationIntensity ?? sky.rainIntensity)
 
+        // Screen headroom varies independently from changes to the brightness slider.
+        let dynamicRange: VernierDynamicRange = forceSDR ? .sdrFallback : .current(for: window)
         let edrEnabled: Float = dynamicRange.supportsEDR ? 1.0 : 0.0
         let safePeak = Float(dynamicRange.supportsEDR
             ? max(1.0, min(VernierDynamicRange.maximumHighlightPeak, dynamicRange.highlightPeak))
@@ -484,7 +517,7 @@ final class VernierMetalHostView: UIView {
                 Float(sky.sunAnchor.x),
                 Float(sky.sunAnchor.y),
                 Float(sky.sunElevation),
-                windVectorX
+                eastTravel
             ),
             weights: SIMD4<Float>(dayWeight, twilightWeight, nightWeight, Float(seed)),
             weather: SIMD4<Float>(cloudCover, stratusRatio, hazeIntensity, Float(flash.cloudGlow)),

@@ -25,6 +25,15 @@ struct RadarPage: View {
     private var frames: [RadarFrameSample] { store.radarTimeline?.frames ?? [] }
     private var nowIndex: Int { store.radarTimeline?.nowIndex ?? 0 }
 
+    private var hasLive: Bool { store.radarTimeline?.hasLivePast == true }
+    private var firstForecast: Int? { frames.firstIndex(where: { $0.isForecast }) }
+    private var loopStart: Int { nowIndex < frames.count - 1 ? nowIndex : 0 }
+    private var radarSources: String {
+        if hasLive && firstForecast != nil { return "观测 · RainViewer  /  预报 · Open-Meteo" }
+        if hasLive { return "仅观测 · RainViewer" }
+        return firstForecast == nil ? "降水数据" : "仅预报 · Open-Meteo"
+    }
+
     private var currentIndex: Int {
         guard !frames.isEmpty else { return 0 }
         return min(frames.count - 1, max(0, Int(visualPos.rounded())))
@@ -47,7 +56,20 @@ struct RadarPage: View {
         TimelineView(.animation(minimumInterval: nil, paused: !playing || !isActive || scenePhase != .active || frames.count < 2)) { timeline in
             let activePos = resolvedPlaybackPosition(at: timeline.date)
             Group {
-                if metrics.usesSplitColumns {
+                if frames.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            radarHeader
+                            Text(store.isRadarLoading ? "正在同步降水数据…" : "观测和预报暂不可用，无法判断是否有雨。请稍后重试。")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, metrics.horizontalPadding)
+                        .padding(.top, 10)
+                    }
+                    .refreshable { await store.reloadRadar(force: true, isDark: scheme == .dark) }
+                } else if metrics.usesSplitColumns {
                     expandedInstrumentLayout(pos: activePos)
                 } else {
                     verticalInstrumentLayout(pos: activePos)
@@ -64,6 +86,7 @@ struct RadarPage: View {
             syncVisualPosToNow()
         }
         .onChange(of: store.radarTimeline) { _, _ in
+            if frames.count < 2 { playing = false; dragging = false }
             if !dragging && !playing { syncVisualPosToNow() }
         }
         .onChange(of: isActive) { _, active in
@@ -235,7 +258,7 @@ struct RadarPage: View {
                         .id("radar-waveform")
                     legendRow
                         .id("radar-legend")
-                    Text("默认锚定「此刻」，向右滑动波形或顺时针旋转外圈直看未来 6 小时，向左可回看实况。")
+                    Text("滑动波形或转动外圈查看不同时间。点阵为区域示意，插值画面不是新增观测。")
                         .font(.caption)
                         .foregroundStyle(.primary.opacity(0.68))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,7 +285,7 @@ struct RadarPage: View {
 
     private var radarHeader: some View {
         HStack(alignment: .top) {
-            SectionHeader(title: "雷达", subtitle: "\(store.city.name) · \((store.radarTimeline?.hasLivePast ?? false) ? "实况与未来 6 小时" : "未来 6 小时降水推演")", swipe: swipe)
+            SectionHeader(title: "雷达", subtitle: "\(store.city.name) · \(radarSources)", swipe: swipe)
             VStack(alignment: .trailing, spacing: 5) {
                 Button {
                     playing = false
@@ -361,16 +384,19 @@ struct RadarPage: View {
             Spacer()
 
             HStack(spacing: 4) {
-                modePill(title: "此刻", active: !isForecast) {
-                    playing = false
-                    withAnimation(animate ? .smooth(duration: 0.22) : nil) { visualPos = Double(nowIndex) }
-                    if feedback { VernierHaptics.shared.confirm() }
+                if hasLive {
+                    modePill(title: "观测", active: !isForecast) {
+                        playing = false
+                        withAnimation(animate ? .smooth(duration: 0.22) : nil) { visualPos = Double(nowIndex) }
+                        if feedback { VernierHaptics.shared.confirm() }
+                    }
                 }
-                modePill(title: "推演", active: isForecast) {
-                    playing = false
-                    let target = min(max(0, frames.count - 1), nowIndex + 1)
-                    withAnimation(animate ? .smooth(duration: 0.22) : nil) { visualPos = Double(target) }
-                    if feedback { VernierHaptics.shared.confirm() }
+                if let target = firstForecast {
+                    modePill(title: "预报", active: isForecast) {
+                        playing = false
+                        withAnimation(animate ? .smooth(duration: 0.22) : nil) { visualPos = Double(target) }
+                        if feedback { VernierHaptics.shared.confirm() }
+                    }
                 }
             }
             .padding(4)
@@ -398,7 +424,7 @@ struct RadarPage: View {
 
     private func waveformCard(pos: Double) -> some View {
         let isForecast = currentFrame?.isForecast == true
-        let phaseLabel = currentIndex == nowIndex ? "此刻" : (isForecast ? "推演" : "实况")
+        let phaseLabel = isForecast ? "预报" : (currentIndex == nowIndex ? "最新观测" : "观测")
         let orange = VernierPalette.signalOrange(for: scheme)
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -448,7 +474,7 @@ struct RadarPage: View {
             HStack {
                 Text(frames.first?.labelTime ?? "--:--")
                 Spacer()
-                Text("此刻").fontWeight(.semibold).foregroundStyle(.primary)
+                Text(frames.value(at: frames.count / 2)?.labelTime ?? "--:--").fontWeight(.semibold).foregroundStyle(.primary)
                 Spacer()
                 Text(frames.last?.labelTime ?? "--:--")
             }
@@ -472,13 +498,13 @@ struct RadarPage: View {
                 RadarInstrumentVRule()
                 radarMetric("最强方位", metricsInfo?.hasEcho == true
                             ? (metricsInfo!.compassDirection == "城区" ? "城区上空" : "\(metricsInfo!.compassDirection) \(metricsInfo!.strongestDistanceKm)km")
-                            : "晴空")
+                            : "—")
             }
             RadarInstrumentRule()
             legendRow
-            Text("实况 · RainViewer · 推演 · Open-Meteo · 底图 · ArcGIS")
+            Text("点阵为区域示意，插值画面不是新增观测。")
                 .font(.caption2)
-                .foregroundStyle(.primary.opacity(0.58))
+                .foregroundStyle(.primary.opacity(0.68))
         }
         .padding(.top, 14)
         .overlay(alignment: .top) { RadarInstrumentRule() }
@@ -502,21 +528,26 @@ struct RadarPage: View {
         return VStack(spacing: 10) {
             RadarInstrumentRule()
             HStack {
-                legendItem("小雨", size: 5, opacity: 0.45, storm: false, orange: orange)
+                legendItem("弱", size: 5, opacity: 0.45, storm: false, orange: orange)
                 Spacer()
                 RadarInstrumentVRule(height: 20)
                 Spacer()
-                legendItem("中雨", size: 7, opacity: 0.72, storm: false, orange: orange)
+                legendItem("中", size: 7, opacity: 0.72, storm: false, orange: orange)
                 Spacer()
                 RadarInstrumentVRule(height: 20)
                 Spacer()
-                legendItem("大雨", size: 9, opacity: 0.94, storm: false, orange: orange)
+                legendItem("强", size: 9, opacity: 0.94, storm: false, orange: orange)
                 Spacer()
                 RadarInstrumentVRule(height: 20)
                 Spacer()
-                legendItem("暴雨", size: 9, opacity: 0.96, storm: true, orange: orange)
+                legendItem("很强", size: 9, opacity: 0.96, storm: true, orange: orange)
             }
             RadarInstrumentRule()
+            if store.radarBasemap != nil {
+                Text("底图 · Esri / [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -544,7 +575,7 @@ struct RadarPage: View {
             visualPos = visualPos.rounded()
         } else {
             if visualPos >= Double(frames.count - 1) - 0.05 {
-                visualPos = Double(nowIndex)
+                visualPos = Double(loopStart)
             }
             playStartPos = visualPos
             playStartTime = Date()
@@ -568,11 +599,11 @@ struct RadarPage: View {
         }
         // Loop from nowIndex -> maxIdx cleanly (never reverse interpolate)
         let loopElapsed = elapsed - firstSpan - endHold
-        let loopRange = max(1.0, maxIdx - Double(nowIndex))
+        let loopRange = max(1.0, maxIdx - Double(loopStart))
         let cycle = loopRange * stepDuration + endHold
         let phase = loopElapsed.truncatingRemainder(dividingBy: cycle)
         if phase < loopRange * stepDuration {
-            return min(maxIdx, Double(nowIndex) + phase / stepDuration)
+            return min(maxIdx, Double(loopStart) + phase / stepDuration)
         }
         return maxIdx
     }

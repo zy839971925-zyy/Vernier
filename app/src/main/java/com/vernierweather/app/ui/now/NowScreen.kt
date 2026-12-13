@@ -112,6 +112,7 @@ import com.vernierweather.app.ui.components.DailyAdviceStrip
 import com.vernierweather.app.ui.components.HourlyGlanceStrip
 import com.vernierweather.app.ui.components.KonghouDial
 import com.vernierweather.app.ui.components.LiveWeatherAtmosphereLayer
+import com.vernierweather.app.ui.components.systemAnimationsDisabled
 import com.vernierweather.app.ui.components.MinutelyPrecipStrip
 import com.vernierweather.app.ui.components.MultiDayTimeTape
 import com.vernierweather.app.ui.components.OdometerTempText
@@ -252,8 +253,13 @@ fun NowScreen(
     val angleAxis = remember(slots) { dialHourAxis(slots.map { it.localHour }) }
 
     val hasDialPulse = dialController.hasActivePulse
-    LaunchedEffect(dialController, hasDialPulse) {
+    val allowPulse = state.preferences.motionEnabled && isForeground && !systemAnimationsDisabled()
+    LaunchedEffect(dialController, hasDialPulse, allowPulse) {
         if (!hasDialPulse) return@LaunchedEffect
+        if (!allowPulse) {
+            dialController.decayPulses(1f)
+            return@LaunchedEffect
+        }
         var last = 0L
         while (isActive && dialController.hasActivePulse) {
             withFrameNanos { now ->
@@ -312,11 +318,13 @@ fun NowScreen(
     // The backdrop keeps tracking the continuous position. Freeze chrome and weather
     // decoration until release, so crossing a luminance or weather boundary cannot flash.
     var settledFrame by remember(dialController) { mutableStateOf(skyFrame) }
+    var settledSlot by remember(dialController) { mutableStateOf(activeSlot) }
     var settledGlyph by remember(dialController) { mutableStateOf(glyphType) }
     var settledDark by remember(dialController, usePhysicalSky) { mutableStateOf(skyFrame.isDarkSky) }
     var tapeHeld by remember(dialController) { mutableStateOf(false) }
     val scrubbing = tapeHeld || dialController.isEngaged
     val chromeFrame = if (scrubbing) settledFrame else skyFrame
+    val decorSlot = if (scrubbing) settledSlot else activeSlot
     val decorGlyph = if (scrubbing) settledGlyph else glyphType
     val liveDarkSky = if (!usePhysicalSky) baseColors.isDark else if (scrubbing) {
         settledDark
@@ -349,6 +357,7 @@ fun NowScreen(
     SideEffect {
         if (!scrubbing) {
             settledFrame = skyFrame
+            settledSlot = activeSlot
             settledGlyph = glyphType
             settledDark = liveDarkSky
         }
@@ -492,10 +501,10 @@ fun NowScreen(
             val safeDialSize = remember(windowLayout) { windowLayout.dialMaxDiameterDp }
 
             if (usePhysicalSky) {
-                val renderState = remember(bundle.city.id, activeSlot, decorGlyph, chromeFrame, state.preferences.thunderFlashEnabled, state.preferences.motionEnabled) {
+                val renderState = remember(bundle.city.id, decorSlot, decorGlyph, chromeFrame, state.preferences.thunderFlashEnabled, state.preferences.motionEnabled) {
                     WeatherRenderState.resolve(
                         city = bundle.city,
-                        slot = activeSlot,
+                        slot = decorSlot,
                         glyphType = decorGlyph,
                         skyFrame = chromeFrame,
                         allowThunderFlash = state.preferences.thunderFlashEnabled && state.preferences.motionEnabled
@@ -503,7 +512,7 @@ fun NowScreen(
                 }
                 LiveWeatherAtmosphereLayer(
                     glyphType = decorGlyph,
-                    windSpeedKmh = activeSlot.windSpeedKmh.toFloat(),
+                    windSpeedKmh = decorSlot.windSpeedKmh.toFloat(),
                     isDarkSky = chromeFrame.isDarkTop,
                     isTwilight = chromeFrame.isTwilight,
                     motionEnabled = state.preferences.motionEnabled && state.preferences.ambientMotionEnabled,
@@ -751,7 +760,8 @@ fun NowScreen(
                             ),
                             flowDir = state.flowDir,
                             motionEnabled = state.preferences.motionEnabled,
-                            pauseMotion = !animateBackdrop || scrubbing,
+                            pauseMotion = !isForeground || !animateBackdrop,
+                            allowThunderFlash = state.preferences.thunderFlashEnabled,
                             isScrubbing = scrubbing
                         )
                     }

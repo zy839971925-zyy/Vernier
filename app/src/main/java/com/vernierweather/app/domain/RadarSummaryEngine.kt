@@ -34,11 +34,17 @@ object RadarSummaryEngine {
             }
         }
 
+        // Probability-weighted Open-Meteo grids are not observed radar reflectivity.
+        if (cur.isForecast) {
+            return if (hot.centerVal >= 0.18f || hot.distKm <= 14f) "模式预报：城区附近可能有降水"
+            else "模式预报：城区" + compassZh(hot.bearingDeg) + "方向可能有降水"
+        }
+
         val intensityLabel = when {
-            hot.peakVal >= 0.72f -> "暴雨"
-            hot.peakVal >= 0.52f -> "大雨"
-            hot.peakVal >= 0.30f -> "中雨"
-            else -> "小雨"
+            hot.peakVal >= 0.72f -> "很强回波"
+            hot.peakVal >= 0.52f -> "强回波"
+            hot.peakVal >= 0.30f -> "中等回波"
+            else -> "弱回波"
         }
 
         val trendText = if (idx > 0) {
@@ -54,7 +60,7 @@ object RadarSummaryEngine {
                 else -> "移动缓慢"
             }
         } else {
-            if (cur.isForecast) "预报推演" else "实况观测"
+            "实况观测"
         }
 
         if (hot.centerVal >= 0.18f || hot.distKm <= 14f) {

@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.MotionDurationScale
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 import kotlin.math.exp
@@ -15,7 +17,7 @@ import kotlin.math.roundToInt
 
 /**
  * 精密外圈拨盘与时间带共用物理引擎：
- * - 单一事实源：visualVal 驱动约 60Hz 渲染层（DrawScope 读取，零重组）
+ * - 单一事实源：visualVal 驱动屏幕同步的渲染层（DrawScope 读取，零重组）
  * - 迟滞防抖：±0.44 施密特触发门限，杜绝整点中缝颤抖连击
  * - 真实有界多日轴：支持从今日跨午夜平滑进入明日，并在端点施加机械橡胶带阻尼（c = 0.32）
  * - 临界阻尼无过冲吸附：f(t) = 1 - (1 + (6.6 - v)t) * exp(-6.6t)，任意时刻可打断重接
@@ -104,7 +106,8 @@ class DialPhysicsController(
         if (isEngaged && revision == animationRevision) syncTo(detent)
     }
 
-    fun updateDragRaw(rawValue: Float, nowNanos: Long) {
+    fun updateDragRaw(rawValue: Float, nowNanos: Long, owner: Int = animationRevision) {
+        if (!isEngaged || owner != animationRevision || !rawValue.isFinite()) return
         val minF = minIndex().toFloat()
         val maxF = maxIndex().toFloat()
 
@@ -132,12 +135,13 @@ class DialPhysicsController(
             }
         }
 
-        val dtMs = ((nowNanos - lastStrokeNanos) / 1_000_000f).coerceAtLeast(8f)
-        if (lastStrokeNanos != 0L && abs(bounded - visualVal) > 1e-4f) {
-            val instV = ((bounded - visualVal) * 1000f / dtMs).coerceIn(-28f, 28f)
-            velocity = 0.42f * velocity + 0.58f * instV
-        } else if (lastStrokeNanos != 0L) {
-            velocity *= 0.42f
+        if (lastStrokeNanos != 0L && nowNanos > lastStrokeNanos) {
+            // A time constant, not a fixed blend per input event. 60/90/120 Hz touch
+            // sampling must not change the kinetic energy of the same stroke.
+            val dt = ((nowNanos - lastStrokeNanos) / 1_000_000_000f).coerceAtLeast(0.001f)
+            val v = ((bounded - visualVal) / dt).coerceIn(-28f, 28f)
+            val k = 1f - exp(-dt / 0.024f)
+            velocity += (v - velocity) * k
         }
         lastStrokeNanos = nowNanos
         // R09-03: threshhold publication so sub-perceptual drag movement does not
@@ -148,7 +152,7 @@ class DialPhysicsController(
         val micro = microIndexOf(bounded)
         val crossedMicro = micro != lastMicroIndex
         lastMicroIndex = micro
-        if (crossedMicro && !detentChanged) {
+        if (crossedMicro && !detentChanged && !hitBoundaryOnce) {
             val gapOk = lastMicroFeedbackNanos == 0L ||
                 nowNanos - lastMicroFeedbackNanos >= DIAL_FEEDBACK_MIN_GAP_NS
             if (gapOk) {
@@ -158,7 +162,32 @@ class DialPhysicsController(
         }
     }
 
-    private fun microIndexOf(v: Float): Int = floor(v / DIAL_MICRO_DETENT_STEP).toInt()
+    private fun microIndexOf(v: Float): Int =
+        floor(v.coerceIn(minIndex().toFloat(), maxIndex().toFloat()) / DIAL_MICRO_DETENT_STEP).toInt()
+
+    /** Only a deliberate recent flick can advance one extra detent. A hold cancels the coast. */
+    internal fun releaseTarget(nowNanos: Long): Int {
+        val age = nowNanos - lastStrokeNanos
+        if (age !in 0L..85_000_000L || abs(velocity) <= 3f) return detent
+        val lead = ((abs(velocity) - 3f) * 0.034f).coerceAtMost(0.31f) * (1f - age / 85_000_000f)
+        val projected = visualVal + if (velocity > 0f) lead else -lead
+        val step = when {
+            velocity > 0 && projected >= detent + 0.56f -> 1
+            velocity < 0 && projected <= detent - 0.56f -> -1
+            else -> 0
+        }
+        return (detent + step).coerceIn(minIndex(), maxIndex())
+    }
+
+    suspend fun release(owner: Int, nowNanos: Long, motionEnabled: Boolean, allowCoast: Boolean) {
+        if (!isEngaged || owner != animationRevision) return
+        val enabled = motionEnabled && (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
+        if (nowNanos - lastStrokeNanos !in 0L..85_000_000L) velocity = 0f
+        val target = if (enabled && allowCoast) releaseTarget(nowNanos) else detent
+        // Crossing an anchor during coast deserves its own hour feedback, never a second click.
+        val crossing = target != detent
+        animateToTarget(target, enabled, carryReleaseVelocity = true, coastCrossing = crossing)
+    }
 
     private fun commitDetentWithHysteresis(v: Float, force: Boolean): Boolean {
         val clampedForRound = v.coerceIn(minIndex().toFloat(), maxIndex().toFloat())
@@ -201,7 +230,8 @@ class DialPhysicsController(
     suspend fun animateToTarget(
         targetIndex: Int,
         motionEnabled: Boolean,
-        carryReleaseVelocity: Boolean = false
+        carryReleaseVelocity: Boolean = false,
+        coastCrossing: Boolean = false
     ) {
         val revision = ++animationRevision
         val clampedTarget = targetIndex.coerceIn(minIndex(), maxIndex())
@@ -210,7 +240,7 @@ class DialPhysicsController(
             val dir = if (clampedTarget > detent) 1 else -1
             detent = clampedTarget
             onDetentCommit(clampedTarget, dir)
-            if (carryReleaseVelocity) {
+            if (carryReleaseVelocity && !coastCrossing) {
                 lastDayOffset = dayOffsetOf(clampedTarget)
             } else {
                 dispatchDetentFeedback(clampedTarget)
@@ -220,10 +250,11 @@ class DialPhysicsController(
         val from = visualVal
         val to = clampedTarget.toFloat()
         val dist = abs(to - from)
-        if (!motionEnabled || dist <= 0.002f) {
-            if (abs(to - visualVal) >= 0.001f) visualVal = to
+        val systemScale = coroutineContext[MotionDurationScale]
+        if (!motionEnabled || (systemScale?.scaleFactor ?: 1f) <= 0f || dist <= 0.002f) {
+            if (to != visualVal) visualVal = to
             lastMicroIndex = microIndexOf(visualVal)
-            if (carryReleaseVelocity) onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
+            if (carryReleaseVelocity && !coastCrossing) onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             return
         }
 
@@ -241,14 +272,13 @@ class DialPhysicsController(
 
         try {
             val startNanos = withFrameNanos { it }
-            var nextVisualWriteNanos = startNanos + DIAL_VISUAL_FRAME_INTERVAL_NANOS
             while (true) {
                 val nowNanos = withFrameNanos { it }
                 if (revision != animationRevision) return
-                val t = ((nowNanos - startNanos) / 1_000_000_000f / durationSec).coerceIn(0f, 1f)
-                // Align state publication with ~60Hz even on higher-refresh displays.
-                if (t < 1f && nowNanos < nextVisualWriteNanos) continue
-                nextVisualWriteNanos = nowNanos + DIAL_VISUAL_FRAME_INTERVAL_NANOS
+                val t = if ((systemScale?.scaleFactor ?: 1f) <= 0f) 1f
+                    else ((nowNanos - startNanos) / 1_000_000_000f / durationSec).coerceIn(0f, 1f)
+                // This one-shot 180–255 ms snap already receives display pulses.
+                // A second rounded gate loses frames even at 60 Hz (16,666,666 ns).
                 val u = (1f - (1f + (6.6f - vNorm) * t) * exp(-6.6f * t)) / normDenom
                 val candidateVisualVal = if (t >= 1f) to else from + delta * u.coerceIn(0f, 1f)
                 if (t >= 1f || abs(candidateVisualVal - visualVal) >= 0.001f) {
@@ -257,7 +287,7 @@ class DialPhysicsController(
                 if (t >= 1f) break
             }
             lastMicroIndex = microIndexOf(visualVal)
-            if (carryReleaseVelocity) {
+            if (carryReleaseVelocity && !coastCrossing) {
                 onFeedback(DialFeedbackEvent.RELEASE_LOCK, velocity)
             }
         } catch (e: CancellationException) {
@@ -282,7 +312,6 @@ class DialPhysicsController(
 
 internal const val DIAL_MICRO_DETENT_STEP = 1f / 3f
 internal const val DIAL_FEEDBACK_MIN_GAP_NS = 33_000_000L
-internal const val DIAL_VISUAL_FRAME_INTERVAL_NANOS = 16_666_667L
 
 fun shortestDelta(delta: Float, period: Float): Float {
     val wrapped = ((delta + period * 0.5f) % period + period) % period

@@ -7,7 +7,7 @@ using namespace metal;
 
 struct VernierSkyUniforms {
     float4 resolutionAndTime; // xy = drawableSize, z = elapsed, w = highlightPeak
-    float4 sunAndWind;        // xy = sunAnchor, z = sunElevationDeg, w = windVectorX
+    float4 sunAndWind;        // xy = sunAnchor, z = sunElevationDeg, w = integrated eastward travel
     float4 weights;           // x = dayWeight, y = twilightWeight, z = nightWeight, w = deterministicSeed
     float4 weather;           // x = cloudCover, y = stratusRatio, z = hazeIntensity, w = thunderFlash
     float4 celestial;         // x = lunarPhase, y = moonVisibility, z = edrEnabled, w = rainIntensity
@@ -91,7 +91,7 @@ static inline float rotatedCloudFBM(float2 uv, float2 velocity, float time, floa
     float norm = 0.0;
     float2 p = uv;
     p.y *= mix(1.0, 1.85, stratusRatio);
-    float2 shift = velocity * time;
+    float2 shift = float2(velocity.x, velocity.y * time);
     const float2x2 rot = float2x2(0.80, -0.60, 0.60, 0.80);
 
     for (int i = 0; i < octaves; ++i) {
@@ -113,7 +113,7 @@ static inline float henyeyGreenstein(float cosTheta, float g) {
 // Multi-magnitude spectral starfield with atmospheric scintillation
 static inline float3 spectralStars(float2 uv, float aspect, float time, float seed) {
     float3 accum = float3(0.0);
-    float horizonFade = smoothstep(0.76, 0.05, uv.y);
+    float horizonFade = (1.0 - smoothstep(0.05, 0.76, uv.y));
     if (horizonFade <= 0.001) return accum;
 
     float scintillationAmp = mix(0.18, 0.55, smoothstep(0.05, 0.70, uv.y));
@@ -130,7 +130,7 @@ static inline float3 spectralStars(float2 uv, float aspect, float time, float se
             float d = length(f - jitter * 0.52);
             float mag = fract(rnd * 97.3);
             float radius = mix(0.07, 0.14, mag) * ((layer == 0) ? 1.0 : 0.72);
-            float core = smoothstep(radius, radius * 0.12, d);
+            float core = (1.0 - smoothstep(radius * 0.12, radius, d));
             float twinkle = 1.0 - scintillationAmp * (0.5 + 0.5 * sin(time * (1.1 + mag * 2.6) + rnd * 62.83));
 
             // Spectral temperature tint: cool O/B blue-white to warm K/M amber-white
@@ -143,15 +143,12 @@ static inline float3 spectralStars(float2 uv, float aspect, float time, float se
     return accum * horizonFade;
 }
 
-// Display-referred EDR/SDR tone mapper preserving SDR calibration <= 1.0
+// EDR knee at 1.0, SDR knee at 0.92. Both branches are continuous and monotonic.
 static inline float3 edrToneMap(float3 linearP3, float highlightPeak, bool edrEnabled) {
     float3 c = max(linearP3, float3(0.0));
     float lum = linearLuminance(c);
-    if (lum <= 1.0) {
-        return c;
-    }
-
     if (edrEnabled && highlightPeak > 1.01) {
+        if (lum <= 1.0) return c;
         float headroom = max(0.01, highlightPeak - 1.0);
         float excess = lum - 1.0;
         // Smooth asymptotic shoulder from [1.0, 4.0+] -> [1.0, highlightPeak]
@@ -165,7 +162,7 @@ static inline float3 edrToneMap(float3 linearP3, float highlightPeak, bool edrEn
             return c;
         }
         float over = lum - shoulderStart;
-        float mappedLum = shoulderStart + (1.0 - shoulderStart) * (over / (over + 0.28));
+        float mappedLum = shoulderStart + (1.0 - shoulderStart) * (over / (over + (1.0 - shoulderStart)));
         return c * (mappedLum / max(0.0001, lum));
     }
 }
@@ -202,7 +199,7 @@ fragment float4 vernierSkyFragment(
         clamp(sanitizeScalar(u.sunAndWind.y, 0.30), 0.0, 1.0)
     );
     float sunElevationDeg = clamp(sanitizeScalar(u.sunAndWind.z, 20.0), -90.0, 90.0);
-    float windVectorX = clamp(sanitizeScalar(u.sunAndWind.w, 0.0), -1.0, 1.0);
+    float eastTravel = sanitizeScalar(u.sunAndWind.w, 0.0);
 
     float dayWeight = clamp(sanitizeScalar(u.weights.x, 0.0), 0.0, 1.0);
     float twilightWeight = clamp(sanitizeScalar(u.weights.y, 0.0), 0.0, 1.0);
@@ -255,7 +252,8 @@ fragment float4 vernierSkyFragment(
         sky += sunGlowLin * (wideWash + midScatter + softAureole * 0.38) * clearSunFactor * sunAboveHorizon;
 
         // Twilight / low-sun horizon scattering band
-        float horizonBand = exp(-pow((uv.y - 0.86) / 0.22, 2.0));
+        float horizonHeight = (uv.y - 0.86) / 0.22;
+        float horizonBand = exp(-horizonHeight * horizonHeight);
         float horizAzimuth = exp(-abs(uv.x - sunAnchor.x) * 1.45);
         float twilightBoost = mix(0.035, 0.14, twilightWeight);
         sky += sunGlowLin * horizonBand * (0.04 + twilightBoost * horizAzimuth) * clearSunFactor;
@@ -278,7 +276,7 @@ fragment float4 vernierSkyFragment(
         float halo = exp(-mDist * 7.8) * 0.095 * moonVisibility;
         sky += float3(0.56, 0.68, 0.90) * halo;
 
-        float disc = smoothstep(moonR + 0.0025, moonR - 0.0018, mDist);
+        float disc = (1.0 - smoothstep(moonR - 0.0018, moonR + 0.0025, mDist));
         if (disc > 0.001) {
             float phaseAngle = lunarPhase * 6.2831853;
             float2 normP = md / moonR;
@@ -302,7 +300,8 @@ fragment float4 vernierSkyFragment(
     float upperFlashMask = 0.0;
 
     if (cloudCover > 0.04) {
-        float windVel = windVectorX * 0.020;
+        // Sample upstream so the visible cloud moves downwind with the particle layer.
+        float windShift = -eastTravel * 0.020;
         float2 seedOffset = float2(detSeed * 23.7, detSeed * 11.3);
 
         // Perspective foreshortening toward horizon
@@ -310,25 +309,25 @@ fragment float4 vernierSkyFragment(
         float2 baseUV = float2(uv.x * aspect * 1.25 * mix(1.0, 1.25, smoothstep(0.2, 0.95, uv.y)), uv.y * 1.85 * horizonProj) + seedOffset;
 
         // Layer A: High wispy cirrus
-        float cirrusRaw = rotatedCloudFBM(baseUV * 1.85 + float2(7.3, 4.1), float2(windVel * 1.45, 0.0018), time, 0.72, 3);
-        float cirrus = smoothstep(0.50, 0.84, cirrusRaw) * smoothstep(0.75, 0.05, uv.y) * (1.0 - stratusRatio * 0.55);
+        float cirrusRaw = rotatedCloudFBM(baseUV * 1.85 + float2(7.3, 4.1), float2(windShift * 1.45, 0.0018), time, 0.72, 3);
+        float cirrus = smoothstep(0.50, 0.84, cirrusRaw) * (1.0 - smoothstep(0.05, 0.75, uv.y)) * (1.0 - stratusRatio * 0.55);
 
         // Layer B: Mid cumulus / altocumulus
-        float cumRaw = rotatedCloudFBM(baseUV, float2(windVel, 0.0024), time, stratusRatio * 0.45, 4);
+        float cumRaw = rotatedCloudFBM(baseUV, float2(windShift, 0.0024), time, stratusRatio * 0.45, 4);
         float cumLow = mix(0.46, 0.28, cloudCover);
         float cumulus = smoothstep(cumLow, 0.86, cumRaw) * (1.0 - stratusRatio * 0.45);
 
         // Layer C: Low stratus / nimbus deck
-        float stratRaw = rotatedCloudFBM(baseUV * 0.72 + float2(3.1, 8.9), float2(windVel * 0.72, 0.0012), time, max(0.65, stratusRatio), 3);
+        float stratRaw = rotatedCloudFBM(baseUV * 0.72 + float2(3.1, 8.9), float2(windShift * 0.72, 0.0012), time, max(0.65, stratusRatio), 3);
         float stratus = smoothstep(mix(0.48, 0.22, stratusRatio), 0.82, stratRaw) * (0.35 + 0.65 * stratusRatio);
 
-        float verticalMask = smoothstep(0.97, 0.08, uv.y);
+        float verticalMask = (1.0 - smoothstep(0.08, 0.97, uv.y));
         float combinedDensity = clamp((cumulus * 0.68 + stratus * 0.56 + cirrus * 0.28) * verticalMask, 0.0, 1.0);
         upperFlashMask = clamp(cumulus * 0.7 + stratus * 0.6, 0.0, 1.0);
 
         // Directional sun-towards optical thickness sample for Beer-Lambert self-shadowing
         float2 sunStep = normalize(sunAnchor - uv + float2(1e-4, -1e-4)) * float2(0.032 * aspect, 0.032);
-        float shadowSample = rotatedCloudFBM(baseUV + sunStep * 2.2, float2(windVel, 0.0024), time, stratusRatio * 0.55, 3);
+        float shadowSample = rotatedCloudFBM(baseUV + sunStep * 2.2, float2(windShift, 0.0024), time, stratusRatio * 0.55, 3);
         float tau = max(0.0, (shadowSample - 0.32) * 2.4) * (0.5 + 0.8 * cloudCover);
         float beerTransmittance = exp(-tau * mix(1.25, 2.35, stratusRatio));
         float powder = 1.0 - exp(-combinedDensity * 2.6);
@@ -358,7 +357,7 @@ fragment float4 vernierSkyFragment(
     if (dayWeight + twilightWeight > 0.02 && sunAboveHorizon > 0.02) {
         float sunVis = (1.0 - cloudOcclusion * 0.82) * (1.0 - hazeIntensity * 0.55) * (1.0 - rainIntensity * 0.75) * sunAboveHorizon;
         // Solar disc + tight inner corona
-        float disc = smoothstep(0.026, 0.008, sunDist);
+        float disc = (1.0 - smoothstep(0.008, 0.026, sunDist));
         float innerCorona = exp(-sunDist * 16.0) * 0.48;
         float edrBoost = edrEnabled ? mix(0.35, safePeak - 0.65, 0.85) : 0.28;
         float solarEmission = (disc * 1.45 + innerCorona) * sunVis * scatterWeight * (1.0 + edrBoost);
@@ -381,7 +380,7 @@ fragment float4 vernierSkyFragment(
 
     // 7. Storm cloud-internal lightning core (non-periodic timeline from CPU)
     if (thunderFlash > 0.005) {
-        float upperArc = smoothstep(0.68, 0.02, uv.y);
+        float upperArc = (1.0 - smoothstep(0.02, 0.68, uv.y));
         float cellStructure = gradValueNoise(float2(uv.x * aspect * 2.6 + detSeed * 13.0, uv.y * 3.1));
         float coreBoost = edrEnabled ? mix(0.45, min(2.2, safePeak * 0.75), thunderFlash) : 0.32;
         float3 flashTint = float3(0.68, 0.80, 1.0);
@@ -391,7 +390,7 @@ fragment float4 vernierSkyFragment(
     // 8. Convert linear sRGB lighting result to linear Display P3
     float3 p3Linear = linearSRGBToDisplayP3(sky);
 
-    // 9. Display-referred tone mapping (SDR <= 1.0 untouched; EDR maps smoothly up to safePeak)
+    // 9. Display-referred tone mapping (SDR <= 0.92 untouched; EDR maps smoothly up to safePeak)
     p3Linear = edrToneMap(p3Linear, safePeak, edrEnabled);
 
     // 10. Triangular temporal dithering (1/1023 on 10-bit+ EDR, 1/255 on 8-bit SDR)

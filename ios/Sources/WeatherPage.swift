@@ -19,6 +19,8 @@ struct WeatherPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var snap: InstrumentSnap?
     @State private var scrollAnchorID: String? = "weather-header"
     @State private var showAlertSheet = false
 
@@ -33,6 +35,16 @@ struct WeatherPage: View {
                 singleColumnScrollBody
             }
         }
+        .task(id: snap) {
+            guard let current = snap else { return }
+            try? await Task.sleep(for: .milliseconds(280))
+            if !Task.isCancelled && snap == current { snap = nil }
+        }
+        .onChange(of: animate) { _, enabled in if !enabled { snap = nil } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { snap = nil; store.previewIndex = nil }
+        }
+        .onChange(of: store.city) { _, _ in snap = nil }
         .sheet(isPresented: $showAlertSheet) {
             WeatherAlertsSheet(alerts: store.activeAlerts, forecast: store.forecast)
         }
@@ -432,7 +444,7 @@ struct WeatherPage: View {
     private func instrument(_ forecast: Forecast, _ reading: Reading) -> some View {
         VStack(spacing: metrics.isShortHeight ? 8 : 14) {
             WeatherDial(reading: reading, forecast: forecast, selection: $store.selectedTime,
-                        previewIndex: $store.previewIndex, animate: animate, feedback: feedback)
+                        previewIndex: $store.previewIndex, snap: $snap, animate: animate, feedback: feedback)
                 .frame(maxWidth: metrics.dialMaxDiameter)
                 .padding(.top, 2)
                 .onChange(of: store.previewIndex) { _, val in
@@ -524,7 +536,10 @@ struct WeatherPage: View {
                     .foregroundStyle(.primary.opacity(0.68))
                 Spacer()
                 Button {
-                    withAnimation(animate ? .smooth(duration: 0.20) : nil) { store.selectedTime = nil }
+                    let now = Date.now
+                    let start = snap?.position(at: now) ?? Double(selectedIdx)
+                    snap = animate ? InstrumentSnap(start: now, from: start, target: nowIdx, velocity: 0) : nil
+                    store.selectedTime = nil
                     if feedback { VernierHaptics.shared.confirm() }
                 } label: {
                     Text(returnLabel)
@@ -540,7 +555,7 @@ struct WeatherPage: View {
             }
 
                 TimeTape(forecast: forecast, selected: $store.selectedTime,
-                         preview: $store.previewIndex, feedback: feedback)
+                         preview: $store.previewIndex, snap: $snap, feedback: feedback, animate: animate)
             }
         }
     }
@@ -647,6 +662,8 @@ func temperature(_ value: Double?, unit: String) -> String {
 }
 
 private struct HourlyStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("vernier.motion") private var motion = true
     let forecast: Forecast
     @Binding var selected: Date?
     let unit: String
@@ -730,7 +747,7 @@ private struct HourlyStrip: View {
             .scrollIndicators(.hidden)
             .onChange(of: selected) { _, date in
                 if let target = date ?? anchor {
-                    withAnimation(.easeOut(duration: 0.22)) {
+                    withAnimation(motion && !reduceMotion ? .easeOut(duration: 0.22) : nil) {
                         proxy.scrollTo(target, anchor: .center)
                     }
                 }
@@ -1009,6 +1026,7 @@ private struct DataProvenanceFooter: View {
     let updatedText: String
 
     private var activeSourceLabel: String {
+        if provenance == nil && mode != .openMeteoOnly { return "旧缓存 · 来源未记录" }
         switch mode {
         case .openMeteoOnly:
             return "Open-Meteo"
@@ -1041,19 +1059,13 @@ private struct DataProvenanceFooter: View {
                         .foregroundStyle(.orange)
                 }
 
-                let extraAttributions = (provenance?.attributions ?? []).filter { item in
-                    let lower = item.lowercased()
-                    return !lower.contains("open-meteo.com")
-                        && !lower.contains("rainviewer.com")
-                        && !lower.contains("dev.qweather.com")
-                }
+                let extraAttributions = provenance?.attributions ?? []
 
                 HStack(spacing: 12) {
                     if mode == .openMeteoOnly || mode == .hybridSupplement || provenance?.providerId == .openMeteo {
                         Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
                     }
-                    Link("RainViewer", destination: URL(string: "https://www.rainviewer.com/")!)
-                    if mode != .openMeteoOnly || provenance?.providerId == .qweather {
+                    if mode == .hybridSupplement || provenance?.providerId == .qweather {
                         Link("和风天气 QWeather", destination: URL(string: "https://dev.qweather.com/")!)
                     }
                 }
@@ -1070,12 +1082,14 @@ private struct DataProvenanceFooter: View {
                                     .font(.caption2)
                                     .foregroundStyle(.primary.opacity(0.56))
                                     .underline()
-                                    .lineLimit(1)
+                                    .lineLimit(nil)
+                                    .fixedSize(horizontal: false, vertical: true)
                             } else {
-                                Text(entry)
+                                Text(verbatim: entry)
                                     .font(.caption2)
                                     .foregroundStyle(.primary.opacity(0.56))
-                                    .lineLimit(2)
+                                    .lineLimit(nil)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }

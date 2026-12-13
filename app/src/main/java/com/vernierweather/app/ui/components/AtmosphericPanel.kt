@@ -2040,9 +2040,9 @@ private fun DataProvenanceFooter(
         }
         val attributions = provenance?.attributions.orEmpty()
         if (attributions.isNotEmpty()) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 attributions.forEach { attr ->
                     Text(
@@ -2052,10 +2052,8 @@ private fun DataProvenanceFooter(
                             fontSize = 9.5.sp,
                             color = colors.sub.copy(alpha = 0.78f)
                         ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .fillMaxWidth()
                             .clickable(enabled = attr.startsWith("https://")) {
                                 runCatching { uriHandler.openUri(attr) }
                             }

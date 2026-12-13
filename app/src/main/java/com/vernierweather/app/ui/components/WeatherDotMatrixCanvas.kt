@@ -6,6 +6,10 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.content.Context
 import android.os.PowerManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.vernierweather.app.core.optics.AtmosphereScheduler
+import com.vernierweather.app.core.optics.DisplayCadence
 import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +25,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -245,7 +248,8 @@ fun WeatherDotMatrixCanvas(
     motionEnabled: Boolean,
     isScrubbing: Boolean,
     modifier: Modifier = Modifier,
-    pauseMotion: Boolean = false
+    pauseMotion: Boolean = false,
+    allowThunderFlash: Boolean = true
 ) {
     val colors = KonghouTheme.colors
     val glass = LocalVernierEffects.current.glassLevel.amount
@@ -254,7 +258,7 @@ fun WeatherDotMatrixCanvas(
     val renderGeneration = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val latestParams = rememberUpdatedState(params)
     val latestScrubbing = rememberUpdatedState(isScrubbing)
-    val effectiveMotionState = remember { mutableStateOf(motionEnabled) }
+    val systemMotionOff = systemAnimationsDisabled()
 
     // R09-01: stop frame callbacks when the app is no longer visible/resumed or
     // in system power-save mode. The canvas still draws the last evaluated frame.
@@ -266,6 +270,7 @@ fun WeatherDotMatrixCanvas(
     var isPowerSaveMode by remember(powerManager) {
         mutableStateOf(powerManager?.isPowerSaveMode == true)
     }
+    ObserveVernierPowerMode(powerManager) { isPowerSaveMode = it }
     var isResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -283,7 +288,21 @@ fun WeatherDotMatrixCanvas(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val hardPaused = pauseMotion || !isResumed || isPowerSaveMode
+    var thermal by remember { androidx.compose.runtime.mutableIntStateOf(AtmosphereScheduler.currentThermalStatus(context)) }
+    DisposableEffect(context, powerManager) {
+        val listener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+            PowerManager.OnThermalStatusChangedListener { thermal = it }.also {
+                runCatching { powerManager.addThermalStatusListener(ContextCompat.getMainExecutor(context), it) }
+            }
+        } else null
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && listener != null && powerManager != null) {
+                runCatching { powerManager.removeThermalStatusListener(listener) }
+            }
+        }
+    }
+    val hardPaused = pauseMotion || !isResumed || isPowerSaveMode || thermal >= 4
+    val flashRestricted = params.type == com.vernierweather.app.domain.model.WeatherGlyphType.THUNDERSTORM && !allowThunderFlash
 
     val wellCache = remember { FrostedWellCache() }
     val ledPoints = remember(engine) { LedPointBatches(engine.count) }
@@ -291,38 +310,29 @@ fun WeatherDotMatrixCanvas(
     val lastBuiltSize = remember { mutableFloatStateOf(-1f) }
     val lastBuiltDark = remember { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(params, flowDir, motionEnabled) {
-        engine.setWeatherType(params.type, flowDir, animate = motionEnabled)
-        engine.evaluateFrame(params, timeSec = frameTimeSec.floatValue, motionEnabled = effectiveMotionState.value)
+    val animationAllowed = motionEnabled && !systemMotionOff && !flashRestricted
+    val runMotion = animationAllowed && !hardPaused
+    val interval = if (thermal >= 3) 50_000_000L else 33_333_333L
+    LaunchedEffect(params, flowDir, animationAllowed) {
+        // Pausing a visible scene alone must retain the current LED snapshot.
+        engine.setWeatherType(params.type, flowDir, animate = runMotion)
+        engine.evaluateFrame(params, timeSec = frameTimeSec.floatValue, motionEnabled = runMotion)
         renderGeneration.intValue++
     }
 
-    LaunchedEffect(motionEnabled, pauseMotion, hardPaused) {
-        val sysScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-        val effectiveMotion = motionEnabled && sysScale > 0f
-        effectiveMotionState.value = effectiveMotion
-        if (!effectiveMotion || hardPaused) {
-            engine.evaluateFrame(latestParams.value, timeSec = frameTimeSec.floatValue, motionEnabled = false)
-            renderGeneration.intValue++
-            return@LaunchedEffect
-        }
-        var lastNanos = 0L
-        var nextFrameNanos = 0L
+    LaunchedEffect(runMotion, interval) {
+        if (!runMotion) return@LaunchedEffect
+        val cadence = DisplayCadence(interval)
         while (isActive) {
             withFrameNanos { now ->
-                if (lastNanos == 0L) lastNanos = now
-                if (now >= nextFrameNanos && now > lastNanos) {
-                    val interval = 33_000_000L
-                    nextFrameNanos = maxOf(nextFrameNanos + interval, now - interval / 3)
-
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                val dt = cadence.elapsed(now).toFloat()
+                if (dt > 0f) {
                     val input = latestParams.value
                     val time = frameTimeSec.floatValue + dt
                     engine.advance(dt, input, fastMode = latestScrubbing.value)
                     engine.evaluateFrame(input, timeSec = time, motionEnabled = true)
                     frameTimeSec.floatValue = time
                     renderGeneration.intValue++
-                    lastNanos = now
                 }
             }
         }
@@ -382,7 +392,7 @@ fun WeatherDotMatrixCanvas(
             ledPoints.paint.color = colors.dotBase.toArgb()
             ledPoints.draw(
                 native, engine, cx, cy, matrixR, pitch, isDark,
-                effectiveMotionState.value && !latestScrubbing.value
+                runMotion && thermal < 2 && !latestScrubbing.value
             )
         }
     }

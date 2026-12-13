@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
             var powerSaveMode by remember(context) {
                 mutableStateOf((context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true)
             }
+            val powerManager = remember(context) { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+            com.vernierweather.app.ui.components.ObserveVernierPowerMode(powerManager) { powerSaveMode = it }
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner, context) {
                 val observer = LifecycleEventObserver { _, event ->

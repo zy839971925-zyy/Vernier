@@ -3,6 +3,7 @@ package com.vernierweather.app.data.remote
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import com.vernierweather.app.domain.model.RadarFrameSample
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -77,7 +78,7 @@ class RainViewerApi(private val client: OkHttpClient) {
             past.map { frame ->
                 async(tileDispatcher) {
                     val tileUrl = "${meta.host}${frame.path}/256/7/$latStr/$lonStr/2/0_0.png"
-                    val intensities = sampleTileToGrid(tileUrl)
+                    val intensities = sampleTileToGrid(tileUrl) ?: return@async null
                     val (mean50, peak50) = compute50kmStats(intensities, maxRadiusKm)
                     val zdt = Instant.ofEpochSecond(frame.time).atZone(zoneId)
                     RadarFrameSample(
@@ -90,26 +91,26 @@ class RainViewerApi(private val client: OkHttpClient) {
                         maxRadiusKm = maxRadiusKm
                     )
                 }
-            }.awaitAll()
+            }.awaitAll().filterNotNull().sortedBy { it.epochSeconds }
         }
     }
 
-    private suspend fun sampleTileToGrid(tileUrl: String): FloatArray {
+    private suspend fun sampleTileToGrid(tileUrl: String): FloatArray? {
         val grid = FloatArray(30 * 30)
         currentCoroutineContext().ensureActive()
-        runCatching {
+        try {
             val req = Request.Builder().url(tileUrl).build()
             val tileClient = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
             tileClient.newCall(req).execute().use { resp ->
                 currentCoroutineContext().ensureActive()
-                if (!resp.isSuccessful) return grid
-                val bytes = resp.body?.bytes() ?: return grid
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return grid
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
                 try {
                     currentCoroutineContext().ensureActive()
                     val w = bmp.width
                     val h = bmp.height
-                    if (w < 32 || h < 32) return grid
+                    if (w < 32 || h < 32) return null
                     // R09-06: batch the bitmap read. This keeps the 30x30 sampling
                     // path without 900 individual native getPixel calls.
                     val pixels = IntArray(w * h)
@@ -131,6 +132,11 @@ class RainViewerApi(private val client: OkHttpClient) {
                     bmp.recycle()
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            return null
         }
         currentCoroutineContext().ensureActive()
         return grid

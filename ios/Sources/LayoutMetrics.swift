@@ -38,6 +38,7 @@ enum VernierLayoutTier: String, Equatable, Hashable, Sendable {
 @MainActor
 final class LayoutTierAnchor {
     var lastTier: VernierLayoutTier?
+    var lastSplit: Bool?
 
     init(lastTier: VernierLayoutTier? = nil) {
         self.lastTier = lastTier
@@ -57,6 +58,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
     /// tier is downgraded one step and split columns are disabled so text
     /// scaling cannot squeeze the right deck (F-Layout-04 / A11Y-02).
     let usesAccessibilityLayout: Bool
+    let previousSplit: Bool?
 
     /// Container width minus horizontal safe area insets (landscape notches / home indicators).
     var usableWidth: CGFloat {
@@ -113,7 +115,12 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         let wantsSplit: Bool
         if hasActiveDivision && usableWidth >= 540 { wantsSplit = true }
         else if tier == .expandedStandard || tier == .expandedUltra { wantsSplit = true }
-        else { wantsSplit = tier == .medium && isLandscapeContainer && usableWidth >= 720 }
+        else {
+            // The medium/split threshold lives inside the tier, so tier hysteresis
+            // alone cannot prevent duplicate scroll/dial trees at 719 ↔ 721 pt.
+            let breakpoint: CGFloat = previousSplit.map { $0 ? 704 : 736 } ?? 720
+            wantsSplit = tier == .medium && isLandscapeContainer && usableWidth >= breakpoint
+        }
         return wantsSplit && candidateRightDeckWidth >= Self.minimumSplitDeckWidth
     }
 
@@ -199,7 +206,8 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         isVerticalBarPose: false,
         hasActiveDivision: false,
         avoidsCenteredNavigation: false,
-        usesAccessibilityLayout: false
+        usesAccessibilityLayout: false,
+        previousSplit: nil
     )
 
     /// Pure, O(1) tier resolution safe to call directly from parent `GeometryReader`.
@@ -210,6 +218,7 @@ struct VernierLayoutMetrics: Equatable, Sendable {
         hSizeClass: UserInterfaceSizeClass?,
         dynamicType: DynamicTypeSize,
         previousTier: VernierLayoutTier? = nil,
+        previousSplit: Bool? = nil,
         hasActiveDivision: Bool = false,
         avoidsCenteredNavigation: Bool = false
     ) -> VernierLayoutMetrics {
@@ -278,7 +287,8 @@ struct VernierLayoutMetrics: Equatable, Sendable {
             isVerticalBarPose: isVerticalBarPose,
             hasActiveDivision: hasActiveDivision,
             avoidsCenteredNavigation: avoidsCenteredNavigation,
-            usesAccessibilityLayout: accessibilityLayout
+            usesAccessibilityLayout: accessibilityLayout,
+            previousSplit: previousSplit
         )
     }
 }

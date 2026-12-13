@@ -28,7 +28,7 @@ object AtmosphericSkyShader {
         uniform float3 uSunGlowRGB;
         uniform float uCloudCover;
         uniform float uStratusRatio;
-        uniform float uWindVectorX;
+        uniform float uEastTravel;
         uniform float uHaze;
         uniform float uThunder;
         uniform float uDayWeight;
@@ -67,7 +67,7 @@ object AtmosphericSkyShader {
         float cloudFBM(float2 uv, float2 vel, float t, float stratus) {
             float v = 0.0;
             float amp = 0.52;
-            float2 shift = vel * t;
+            float2 shift = float2(vel.x, vel.y * t);
             uv.y *= mix(1.0, 1.85, stratus);
             for (int i = 0; i < 4; i++) {
                 v += amp * valueNoise(uv + shift);
@@ -194,19 +194,20 @@ object AtmosphericSkyShader {
 
             // 4. 3-layer perspective clouds with directional Beer-Lambert self-shadowing & silver lining
             if (safeCloud > 0.05) {
-                float windVel = clamp(uWindVectorX, -1.0, 1.0) * 0.022;
+                // Noise is sampled at uv + shift, so the visible cloud moves opposite the lookup.
+                float windShift = -uEastTravel * 0.022;
                 float persp = 1.0 + smoothstep(0.0, 0.88, uv.y) * 0.85;
                 float2 perspUV = float2(
                     (uv.x - 0.5) * aspect * persp + 0.5,
                     uv.y * 2.10 * (0.85 + 0.35 * uv.y)
                 ) + float2(uSeed * 13.7, uSeed * 7.3);
 
-                float cirrus = cloudFBM(perspUV * 1.85 + float2(7.3, 4.1), float2(windVel * 1.55, 0.0014), uTime, 0.22);
-                float cumulus = cloudFBM(perspUV, float2(windVel, 0.0024), uTime, safeStratus * 0.72);
-                float nimbus = cloudFBM(perspUV * 0.78 + float2(3.1, 11.7), float2(windVel * 0.72, 0.0032), uTime, max(safeStratus, 0.75));
+                float cirrus = cloudFBM(perspUV * 1.85 + float2(7.3, 4.1), float2(windShift * 1.55, 0.0014), uTime, 0.22);
+                float cumulus = cloudFBM(perspUV, float2(windShift, 0.0024), uTime, safeStratus * 0.72);
+                float nimbus = cloudFBM(perspUV * 0.78 + float2(3.1, 11.7), float2(windShift * 0.72, 0.0032), uTime, max(safeStratus, 0.75));
 
                 float2 sunDir2D = normalize((uSunAnchor - uv) * float2(aspect, 1.0) + float2(0.0001, -0.0001));
-                float cumulusSunSample = cloudFBM(perspUV + sunDir2D * 0.085, float2(windVel, 0.0024), uTime, safeStratus * 0.72);
+                float cumulusSunSample = cloudFBM(perspUV + sunDir2D * 0.085, float2(windShift, 0.0024), uTime, safeStratus * 0.72);
                 float opticalTau = cumulusSunSample * (1.15 + safeCloud * 1.35 + safeRain * 0.85);
                 float selfShadow = exp(-opticalTau);
                 float powder = 1.0 - exp(-cumulus * 3.0);
@@ -263,6 +264,7 @@ object AtmosphericSkyShader {
         width: Float,
         height: Float,
         timeSec: Float,
+        eastTravel: Float,
         skyFrame: AtmosphericOpticsEngine.SkyOpticalFrame,
         state: WeatherRenderState,
         hdrHeadroom: Float = HdrCapabilityResolver.SDR_HEADROOM,
@@ -305,7 +307,7 @@ object AtmosphericSkyShader {
         }
         shader.setFloatUniform("uCloudCover", state.cloudCover)
         shader.setFloatUniform("uStratusRatio", state.stratusRatio)
-        shader.setFloatUniform("uWindVectorX", state.windVectorX)
+        shader.setFloatUniform("uEastTravel", if (eastTravel.isFinite()) eastTravel else 0f)
         shader.setFloatUniform("uHaze", state.hazeExtinction)
         shader.setFloatUniform("uThunder", thunder)
         shader.setFloatUniform("uDayWeight", state.dayWeight)

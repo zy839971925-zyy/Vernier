@@ -498,7 +498,7 @@ class WeatherViewModel(
         stopRadarPlayback()
         dispatchFeedback(DialFeedbackEvent.CONTROL_TOGGLE, hostView)
         val st = _uiState.value
-        val target = (st.radarNowIndex + 1).coerceAtMost((st.radarFrames.lastIndex).coerceAtLeast(0))
+        val target = st.radarFrames.indexOfFirst { it.isForecast }.takeIf { it >= 0 } ?: return
         selectRadarFrame(target)
     }
 
@@ -766,8 +766,8 @@ class WeatherViewModel(
         val cached = radarTimelineCache[city.id]
         val isFresh = cached != null && (nowMs - cached.fetchedAtMs) < 5 * 60 * 1000L
 
-        // Stale-While-Revalidate：有旧帧立即可用，绝不置空画面
-        if (cached != null && _uiState.value.radarFrames.isEmpty()) {
+        // Never put an expired unlabelled observation back on the instrument.
+        if (isFresh && _uiState.value.radarFrames.isEmpty()) {
             val tl = cached.timeline
             _uiState.update {
                 it.copy(
@@ -791,6 +791,8 @@ class WeatherViewModel(
             if (cityEpoch.get() != epoch) return@launch
             if (timeline.frames.isNotEmpty()) {
                 radarTimelineCache[city.id] = RadarTimelineCacheEntry(System.currentTimeMillis(), timeline)
+            } else {
+                radarTimelineCache.remove(city.id)
             }
             _uiState.update { st ->
                 val keepUserPos = st.activeTab == AppTab.RADAR && st.radarFrames.isNotEmpty() && !forceRefresh
@@ -801,6 +803,7 @@ class WeatherViewModel(
                 }
                 st.copy(
                     radarFrames = timeline.frames,
+                    isRadarPlaying = st.isRadarPlaying && timeline.frames.size > 1,
                     radarNowIndex = timeline.nowIndex,
                     radarFrameIndex = nextIdx,
                     hasLiveRadarPast = timeline.hasLivePast,

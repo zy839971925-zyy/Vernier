@@ -12,7 +12,7 @@ struct RadarPipeline: Sendable {
             let cfg = URLSessionConfiguration.default
             cfg.timeoutIntervalForRequest = 12
             cfg.httpMaximumConnectionsPerHost = 4
-            cfg.httpAdditionalHeaders = ["User-Agent": "Vernier-iOS/1.2"]
+            cfg.httpAdditionalHeaders = ["User-Agent": "Vernier-iOS/7.1"]
             self.session = URLSession(configuration: cfg)
         }
     }
@@ -45,22 +45,8 @@ struct RadarPipeline: Sendable {
             )
         }
 
-        // Offline graceful fallback so radar canvas never crashes
-        let nowEpoch = Int64(Date().timeIntervalSince1970)
-        let emptyGrid = Array(repeating: Float(0), count: 900)
-        let fallbackFrames = (0..<7).map { offset -> RadarFrameSample in
-            let ts = nowEpoch + Int64(offset * 3600)
-            return RadarFrameSample(
-                epochSeconds: ts,
-                labelTime: Self.formatClock(epoch: ts, timezone: timezone),
-                isForecast: offset > 0,
-                intensities: emptyGrid,
-                echo50kmMean: 0,
-                echo50kmPeak: 0,
-                maxRadiusKm: maxRadiusKm
-            )
-        }
-        return RadarTimeline(frames: fallbackFrames, nowIndex: 0, hasLivePast: false, isFallback: true)
+        // Missing is not dry. Preserve a real decoded all-zero frame, never synthesize one.
+        return RadarTimeline(frames: [], nowIndex: 0, hasLivePast: false, isFallback: true)
     }
 
     // MARK: - RainViewer Live Past (6 frames, color=2 Universal Blue, 30x30 sampling)
@@ -93,7 +79,7 @@ struct RadarPipeline: Sendable {
                           let cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
                         return nil
                     }
-                    let grid = Self.sampleRainViewerGrid(cgImg)
+                    guard let grid = Self.sampleRainViewerGrid(cgImg) else { return nil }
                     let stats = Self.compute50kmStats(grid900: grid, maxRadiusKm: maxRadiusKm)
                     let ts = Int64(item.time)
                     return RadarFrameSample(
@@ -159,10 +145,13 @@ struct RadarPipeline: Sendable {
         let hourCount = min(times.count, 7)
         var frames: [RadarFrameSample] = []
 
-        for h in 0..<hourCount {
+        hourLoop: for h in 0..<hourCount {
             var coarse = Array(repeating: Float(0), count: 25)
             for idx in 0..<25 {
-                let mm = (replies[idx].hourly.precipitation?.value(at: h) ?? nil) ?? 0.0
+                let hour = replies[idx].hourly
+                guard hour.time.indices.contains(h), hour.time[h] == times[h],
+                      let amounts = hour.precipitation, amounts.indices.contains(h),
+                      let mm = amounts[h], mm.isFinite, mm >= 0 else { continue hourLoop }
                 let prob = (replies[idx].hourly.precipitation_probability?.value(at: h) ?? nil) ?? 0
                 if mm < 0.08 && prob < 35 {
                     coarse[idx] = 0
@@ -200,7 +189,8 @@ struct RadarPipeline: Sendable {
 
     // MARK: - Signal Processing Helpers
 
-    private static func sampleRainViewerGrid(_ image: CGImage) -> [Float] {
+    private static func sampleRainViewerGrid(_ image: CGImage) -> [Float]? {
+        guard image.width >= 32, image.height >= 32 else { return nil }
         let w = 256
         let h = 256
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
@@ -214,7 +204,7 @@ struct RadarPipeline: Sendable {
             space: cs,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
-            return Array(repeating: 0, count: 900)
+            return nil
         }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
 

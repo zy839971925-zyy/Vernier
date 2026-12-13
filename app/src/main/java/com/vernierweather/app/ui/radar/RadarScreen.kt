@@ -121,6 +121,13 @@ fun RadarScreen(
     val motion = state.preferences.motionEnabled
     val scope = rememberCoroutineScope()
     val frames = state.radarFrames
+    val hasForecast = frames.any { it.isForecast }
+    val sourceText = when {
+        state.hasLiveRadarPast && hasForecast -> "观测 · RainViewer  /  预报 · Open-Meteo"
+        state.hasLiveRadarPast -> "仅观测 · RainViewer"
+        hasForecast -> "仅预报 · Open-Meteo"
+        else -> "降水数据"
+    }
     val maxIdx = (frames.lastIndex).coerceAtLeast(0)
     val nowIdx = state.radarNowIndex.coerceIn(0, maxIdx)
     val activeIdx = state.radarFrameIndex.coerceIn(0, maxIdx)
@@ -169,10 +176,12 @@ fun RadarScreen(
     }
 
     // 60/120fps 匀速帧间插值回放（650ms/帧，末帧停顿 900ms 后直接回到此刻，绝不反向插值）
-    LaunchedEffect(state.isRadarPlaying, frames.size, nowIdx) {
+    LaunchedEffect(state.isRadarPlaying, frames, nowIdx) {
         if (!state.isRadarPlaying || frames.size <= 1) return@LaunchedEffect
         var cur = activeIdx.toFloat().coerceIn(0f, maxIdx.toFloat())
-        if (cur >= maxIdx.toFloat()) cur = nowIdx.toFloat()
+        val loopStart = if (nowIdx < maxIdx) nowIdx else 0
+        if (cur >= maxIdx.toFloat()) cur = loopStart.toFloat()
+        var published = activeIdx
         visualPos.snapTo(cur)
         var lastNanos = 0L
         while (isActive && state.isRadarPlaying) {
@@ -189,15 +198,17 @@ fun RadarScreen(
                 dialController.syncTo(maxIdx)
                 delay(900)
                 if (!isActive) break
-                cur = nowIdx.toFloat()
+                cur = loopStart.toFloat()
                 visualPos.snapTo(cur)
-                viewModel.selectRadarFrame(nowIdx)
-                dialController.syncTo(nowIdx)
+                viewModel.selectRadarFrame(loopStart)
+                dialController.syncTo(loopStart)
+                published = loopStart
                 lastNanos = 0L
             } else {
                 visualPos.snapTo(cur)
                 val fl = floor(cur).toInt().coerceIn(0, maxIdx)
-                if (fl != state.radarFrameIndex) {
+                if (fl != published) {
+                    published = fl
                     viewModel.selectRadarFrame(fl)
                     dialController.syncTo(fl)
                 }
@@ -212,9 +223,9 @@ fun RadarScreen(
 
     val stageLabel = when {
         frames.isEmpty() -> "同步中"
-        activeIdx == nowIdx && state.hasLiveRadarPast -> "此刻"
+        activeIdx == nowIdx && state.hasLiveRadarPast -> "最新观测"
         activeIdx < nowIdx -> "观测"
-        else -> "推演"
+        else -> "预报"
     }
     val isForecastActive = activeIdx > nowIdx || !state.hasLiveRadarPast
 
@@ -264,10 +275,7 @@ fun RadarScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "雷达", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = colors.ink)
                     Spacer(modifier = Modifier.height(3.dp))
-                    val sub = when {
-                        state.hasLiveRadarPast -> "${state.activeCity.name} · 实况与未来 6 小时"
-                        else -> "${state.activeCity.name} · 未来 6 小时降水推演"
-                    }
+                    val sub = state.activeCity.name + " · " + sourceText
                     Text(text = sub, fontSize = 13.sp, color = colors.sub)
                 }
 
@@ -292,6 +300,15 @@ fun RadarScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            if (frames.isEmpty()) {
+                Text(
+                    text = if (state.isRadarLoading) "正在同步降水数据…" else "观测和预报暂不可用，无法判断是否有雨。请稍后重试。",
+                    color = colors.sub,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
+                )
+                return@Column
+            }
 
             val radarConfiguration = LocalConfiguration.current
             val radarIsLandscape = radarConfiguration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -372,13 +389,13 @@ fun RadarScreen(
                         .border(0.5.dp, colors.hairline)
                         .padding(4.dp)
                 ) {
-                    SegmentButton(
-                        text = "此刻",
+                    if (state.hasLiveRadarPast) SegmentButton(
+                        text = "观测",
                         selected = !isForecastActive,
                         onClick = { viewModel.jumpRadarToNow(view) }
                     )
-                    SegmentButton(
-                        text = "推演",
+                    if (hasForecast) SegmentButton(
+                        text = "预报",
                         selected = isForecastActive,
                         onClick = { viewModel.jumpRadarToForecast(view) }
                     )
@@ -486,7 +503,7 @@ fun RadarScreen(
                             style = KonghouTheme.tabularNumberStyle.copy(fontSize = 11.sp, color = colors.sub)
                         )
                         Text(
-                            text = if (state.hasLiveRadarPast) "此刻" else frames[frames.size / 2].labelTime,
+                            text = frames[frames.size / 2].labelTime,
                             style = KonghouTheme.tabularNumberStyle.copy(
                                 fontSize = 11.sp,
                                 fontWeight = if (state.hasLiveRadarPast) FontWeight.SemiBold else FontWeight.Normal,
@@ -518,7 +535,7 @@ fun RadarScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val labels = listOf("小雨", "中雨", "大雨", "暴雨")
+                val labels = listOf("弱", "中", "强", "很强")
                 labels.forEachIndexed { idx, label ->
                     if (idx > 0) {
                         Box(modifier = Modifier.width(0.5.dp).height(18.dp).background(colors.hairline))
@@ -551,11 +568,21 @@ fun RadarScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "默认锚定「此刻」，向右滑动波形或顺时针旋转外圈直看未来 6 小时，向左可回看实况。",
+                text = "滑动波形或转动外圈查看不同时间。点阵为区域示意，插值画面不是新增观测。",
                 fontSize = 11.5.sp,
                 color = colors.sub.copy(alpha = 0.85f),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (state.radarBasemap != null) {
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                Text(
+                    text = "底图 · Esri / © OpenStreetMap contributors",
+                    fontSize = 11.sp, color = colors.sub,
+                    modifier = Modifier.fillMaxWidth().instrumentClickable(motion) {
+                        runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                    }.padding(vertical = 12.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(24.dp + navigationContentClearance()))
         }
     }
@@ -796,13 +823,13 @@ private fun radarFrameMetrics(frame: RadarFrameSample?): RadarMetricValues {
         }
     }
     val tierText = when {
-        peak < 0.11f -> "无回波"
-        peak < 0.30f -> "小雨"
-        peak < 0.52f -> "中雨"
-        peak < 0.72f -> "大雨"
-        else -> "暴雨"
+        peak < 0.11f -> "未见"
+        peak < 0.30f -> "弱"
+        peak < 0.52f -> "中"
+        peak < 0.72f -> "强"
+        else -> "很强"
     }
-    if (sumW <= 0.0) return RadarMetricValues(radiusText, tierText, "晴空")
+    if (sumW <= 0.0) return RadarMetricValues(radiusText, tierText, "—")
     val cx = sumU / sumW
     val cy = sumV / sumW
     val distKm = hypot(cx, cy) * frame.maxRadiusKm

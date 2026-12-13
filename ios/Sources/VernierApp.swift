@@ -173,6 +173,7 @@ struct VernierRoot: View {
     @State private var settings = false
     @State private var skyDark = true
     @State private var hasResolvedSkyDark = false
+    @State private var atmosphereClock = AtmosphereClockController()
     @State private var ambientReading: Reading?
     @State private var ambientSky: OpticalSky?
 
@@ -194,6 +195,7 @@ struct VernierRoot: View {
     @AppStorage("vernier.theme") private var theme = "system"
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDimFlashingLights) private var dimFlashes
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -209,10 +211,12 @@ struct VernierRoot: View {
             hSizeClass: horizontalSizeClass,
             dynamicType: dynamicTypeSize,
             previousTier: tierAnchor.lastTier,
+            previousSplit: tierAnchor.lastSplit,
             hasActiveDivision: reservedLayout.hasDivision,
             avoidsCenteredNavigation: reservedLayout.hasDivision || reservedLayout.hasOcclusion
         )
         tierAnchor.lastTier = resolved.tier
+        tierAnchor.lastSplit = resolved.usesSplitColumns
         return resolved
     }
 
@@ -235,29 +239,14 @@ struct VernierRoot: View {
         return store.currentSky
     }
 
-    // R09-07: memoize the resolved reading in a reference box keyed on
-    // (previewIndex, selectedTime, forecast) so geometry-only updates reuse it.
-    // A reference box avoids mutating @State from inside body evaluation.
-    private final class RenderReadingCache {
-        var key: String = ""
-        var value: Reading?
-    }
-    @State private var renderReadingCache = RenderReadingCache()
-
+    // Identical observation timestamps are common across cities/providers. A direct
+    // lookup avoids retaining the previous city's particles under a newly computed sky.
     private var renderReading: Reading? {
-        let key = "\(store.previewIndex.map { String($0) } ?? "x")|\(store.selectedTime?.timeIntervalSince1970 ?? -1)|\(store.forecast?.current.time.timeIntervalSince1970 ?? -1)"
-        if key == renderReadingCache.key, let cached = renderReadingCache.value { return cached }
-        let resolved: Reading?
         if let preview = store.previewIndex,
            let hours = store.forecast?.hours, !hours.isEmpty, preview.isFinite {
-            let index = Int(min(Double(hours.count - 1), max(0, preview)).rounded())
-            resolved = hours[index]
-        } else {
-            resolved = currentReading ?? ambientReading
+            return hours[Int(min(Double(hours.count - 1), max(0, preview)).rounded())]
         }
-        renderReadingCache.key = key
-        renderReadingCache.value = resolved
-        return resolved
+        return currentReading ?? ambientReading
     }
 
     private var activeRenderState: WeatherRenderState? {
@@ -266,7 +255,7 @@ struct VernierRoot: View {
             city: store.city,
             reading: reading,
             sky: sky,
-            allowThunderFlash: thunderFlash && !reduceMotion
+            allowThunderFlash: thunderFlash && !reduceMotion && !dimFlashes
         )
     }
 
@@ -372,7 +361,8 @@ struct VernierRoot: View {
                     renderState: activeRenderState,
                     animate: animate && ambientMotion,
                     paused: router.selectedTab != .weather || store.previewIndex != nil || isNarrowViewport,
-                    highlightPeak: 1.0
+                    highlightPeak: 1.0,
+                    clockController: atmosphereClock
                 )
             } else {
                 LinearGradient(
@@ -391,7 +381,8 @@ struct VernierRoot: View {
                     frame: frame,
                     renderState: state,
                     animate: animate && ambientMotion,
-                    paused: store.previewIndex != nil || isNarrowViewport
+                    paused: store.previewIndex != nil || isNarrowViewport,
+                    clockController: atmosphereClock
                 )
             }
 
@@ -610,6 +601,7 @@ struct FloatingNavigation: View {
 
     @State private var expanded = false
     @State private var collapseTask: Task<Void, Never>?
+    @State private var pendingTab: VernierTab?
     @Namespace private var selectionSpace
 
     var body: some View {
@@ -621,15 +613,21 @@ struct FloatingNavigation: View {
                         .glassEffectID("floatingNavShell", in: selectionSpace)
                 }
             } else {
-                controls.vernierGlassChrome(in: Capsule(), interactive: true)
+                controls.vernierGlassChrome(in: Capsule(), interactive: true, castsShadow: false)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("页面导航")
         // R05-06: an external tab switch (swipe, keyboard shortcut, deep link)
         // must collapse the expanded capsule like Android's bar does.
-        .onChange(of: selection) { _, _ in setExpanded(false) }
-        .onDisappear { collapseTask?.cancel() }
+        .onChange(of: selection) { _, selected in
+            if selected != pendingTab { setExpanded(false) }
+            pendingTab = nil
+        }
+        .onChange(of: animate) { _, enabled in
+            if !enabled && collapseTask != nil { setExpanded(false) }
+        }
+        .onDisappear { collapseTask?.cancel(); collapseTask = nil; pendingTab = nil }
     }
 
     private var controls: some View {
@@ -639,10 +637,12 @@ struct FloatingNavigation: View {
                     let isSelected = tab == selection
                     Button {
                         if isSelected, feedback { VernierHaptics.shared.confirm() }
+                        pendingTab = isSelected ? nil : tab
                         onSelect(tab)
                         scheduleCollapse()
                     } label: {
                         VernierIcon(tab.iconKind, size: 20)
+                            .matchedGeometryEffect(id: tab.rawValue, in: selectionSpace, properties: .position)
                             .frame(width: 46, height: 46)
                             .background {
                                 if isSelected {
@@ -661,6 +661,7 @@ struct FloatingNavigation: View {
                     setExpanded(true)
                 } label: {
                     VernierIcon(selection.iconKind, size: 20)
+                        .matchedGeometryEffect(id: selection.rawValue, in: selectionSpace, properties: .position)
                         .frame(width: 46, height: 46)
                         .contentShape(Circle())
                 }
@@ -670,6 +671,7 @@ struct FloatingNavigation: View {
         }
         .padding(4)
         .foregroundStyle(.primary)
+        .animation(animate && expanded ? .smooth(duration: 0.16) : nil, value: selection)
     }
 
     @ViewBuilder
@@ -692,6 +694,7 @@ struct FloatingNavigation: View {
     private func setExpanded(_ value: Bool) {
         collapseTask?.cancel()
         collapseTask = nil
+        pendingTab = nil
         withAnimation(animate ? .spring(response: 0.30, dampingFraction: 0.88) : nil) { expanded = value }
     }
 }

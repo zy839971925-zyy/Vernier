@@ -9,6 +9,8 @@ struct VernierDialFrame<CenterFace: View>: View {
     let onBeginDrag: () -> Void
     let onAngleDelta: (Double) -> Void
     let onEndDrag: () -> Void
+    let onCancelDrag: (() -> Void)?
+    let tracksSharedSnap: Bool
     private let centerFace: () -> CenterFace
 
     @Environment(\.colorScheme) private var scheme
@@ -26,6 +28,8 @@ struct VernierDialFrame<CenterFace: View>: View {
         onBeginDrag: @escaping () -> Void,
         onAngleDelta: @escaping (Double) -> Void,
         onEndDrag: @escaping () -> Void,
+        onCancelDrag: (() -> Void)? = nil,
+        tracksSharedSnap: Bool = false,
         @ViewBuilder centerFace: @escaping () -> CenterFace
     ) {
         self.angleRadians = angleRadians
@@ -35,6 +39,8 @@ struct VernierDialFrame<CenterFace: View>: View {
         self.onBeginDrag = onBeginDrag
         self.onAngleDelta = onAngleDelta
         self.onEndDrag = onEndDrag
+        self.onCancelDrag = onCancelDrag
+        self.tracksSharedSnap = tracksSharedSnap
         self.centerFace = centerFace
     }
 
@@ -79,13 +85,13 @@ struct VernierDialFrame<CenterFace: View>: View {
                 VStack {
                     Capsule()
                         .fill(VernierPalette.signalOrange(for: scheme))
-                        .frame(width: isDragging ? 3.5 : 3.0, height: side * 0.056)
+                        .frame(width: isDragging ? 3.5 : 3.0, height: side * 0.036)
+                        .padding(.top, side * 0.004)
                     Spacer(minLength: 0)
                 }
                 .frame(width: side, height: side)
-                .padding(.top, side * 0.004)
                 .rotationEffect(.radians(angleRadians))
-                .animation(animate && !reduceMotion && !isDragging ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angleRadians)
+                .animation(animate && !reduceMotion && !isDragging && !tracksSharedSnap ? .spring(response: 0.27, dampingFraction: 0.92) : nil, value: angleRadians)
                 .allowsHitTesting(false)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -101,15 +107,16 @@ struct VernierDialFrame<CenterFace: View>: View {
                     }
             )
             .onChange(of: gestureActive) { _, active in
-                if !active { finishDrag() }
+                if !active { finishDrag(cancelled: true) }
             }
-            .onDisappear { finishDrag() }
+            .onDisappear { finishDrag(cancelled: true) }
         }
         .aspectRatio(1, contentMode: .fit)
     }
 
     private func drawScale(in context: inout GraphicsContext, size: CGSize) {
-        let radius = min(size.width, size.height) * 0.47
+        let side = min(size.width, size.height)
+        let radius = side * 0.47
         let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
         let rawPtrDeg = angleRadians * 180.0 / .pi
         let ptrDeg = ((rawPtrDeg.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
@@ -127,9 +134,13 @@ struct VernierDialFrame<CenterFace: View>: View {
             let gauss = exp(-(dDeg * dDeg) / (2.0 * 16.0 * 16.0))
             let major = tick.isMultiple(of: 30)
             let medium = tick.isMultiple(of: 5)
-            let outer = radius * 0.94 + CGFloat(gauss * (isDragging ? 3.5 : 2.0))
+            // A 2 pt clear track includes the round cap, even while pressing.
+            let strokeWidth: CGFloat = (major ? 2.0 : 1.0) + CGFloat(gauss * 0.45)
+            let requestedOuter = radius * 0.94 + CGFloat(gauss * (isDragging ? 3.5 : 2.0))
+            let outer = min(requestedOuter, side * 0.46 - 2.0 - strokeWidth * 0.5)
             let baseLen = radius * (major ? 0.15 : medium ? 0.10 : 0.062)
-            let inner = outer - baseLen - CGFloat(gauss * (isDragging ? 4.0 : 2.2))
+            let requestedInner = outer - baseLen - CGFloat(gauss * (isDragging ? 4.0 : 2.2))
+            let inner = min(outer - 0.75, max(requestedInner, side * 0.36 + 1 + strokeWidth * 0.5))
 
             let tint = gauss * (isDragging ? 0.90 : 0.62)
             let r = baseRGB.0 * (1 - tint) + orangeRGB.0 * tint
@@ -143,7 +154,7 @@ struct VernierDialFrame<CenterFace: View>: View {
             context.stroke(
                 path,
                 with: .color(Color(red: r, green: g, blue: b, opacity: alpha)),
-                style: StrokeStyle(lineWidth: (major ? 2.0 : 1.0) + CGFloat(gauss * 0.45), lineCap: .round)
+                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
             )
         }
     }
@@ -182,8 +193,10 @@ struct VernierDialFrame<CenterFace: View>: View {
         previousTouchAngle = nextAngle
     }
 
-    private func finishDrag() {
-        if gestureLocked { onEndDrag() }
+    private func finishDrag(cancelled: Bool = false) {
+        if gestureLocked {
+            if cancelled, let onCancelDrag { onCancelDrag() } else { onEndDrag() }
+        }
         gestureLocked = false
         gestureRejected = false
         previousTouchAngle = nil
@@ -204,9 +217,11 @@ struct WeatherDial: View {
     let forecast: Forecast
     @Binding var selection: Date?
     @Binding var previewIndex: Double?
+    @Binding var snap: InstrumentSnap?
     let animate: Bool
     let feedback: Bool
 
+    @State private var stroke = InstrumentDrag()
     @State private var floatingIndex = 0.0
     @State private var dragging = false
     /// Last mechanical 5° detent position (1/3-hour units; 1 hour = 15°),
@@ -247,9 +262,10 @@ struct WeatherDial: View {
         }
     }
 
-    private var angle: Double {
-        if let previewIndex, !forecast.hours.isEmpty {
-            let pos = min(Double(forecast.hours.count - 1), max(0, previewIndex))
+    private func angle(at date: Date) -> Double {
+        let position = previewIndex ?? (snap?.target == index ? snap?.position(at: date) : nil)
+        if let position, !forecast.hours.isEmpty {
+            let pos = min(Double(forecast.hours.count - 1), max(0, position))
             let left = Int(pos)
             let right = min(left + 1, forecast.hours.count - 1)
             let a = phase(at: forecast.hours[left].time)
@@ -268,37 +284,20 @@ struct WeatherDial: View {
     }
 
     var body: some View {
-        VernierDialFrame(
-            angleRadians: angle,
-            isDragging: dragging,
-            animate: animate,
-            feedback: feedback,
-            onBeginDrag: {
-                floatingIndex = Double(index)
-                dragging = true
-                previewIndex = floatingIndex
-                lastDetent = detent(of: floatingIndex)
-                VernierHaptics.shared.resetThrottle()
-            },
-            onAngleDelta: { delta in
-                guard !forecast.hours.isEmpty else { return }
-                floatingIndex = min(Double(forecast.hours.count - 1), max(0, floatingIndex + delta * 12 / .pi))
-                previewIndex = floatingIndex
-                let detent = detent(of: floatingIndex)
-                if detent != lastDetent {
-                    lastDetent = detent
-                    let target = Int(floatingIndex.rounded())
-                    if target != index { fireHourFeedback(target: target) }
-                    else if feedback { VernierHaptics.shared.tick() }
-                }
-                commit(Int(floatingIndex.rounded()))
-            },
-            onEndDrag: {
-                if dragging { previewIndex = nil }
-                dragging = false
+        TimelineView(.animation(paused: snap == nil || !animate)) { time in
+            VernierDialFrame(
+                angleRadians: angle(at: time.date),
+                isDragging: dragging || previewIndex != nil,
+                animate: animate,
+                feedback: feedback,
+                onBeginDrag: beginDrag,
+                onAngleDelta: moveDrag,
+                onEndDrag: { endDrag(cancelled: false) },
+                onCancelDrag: { endDrag(cancelled: true) },
+                tracksSharedSnap: snap != nil
+            ) {
+                FlowingWeatherMatrix(reading: reading, animate: animate, scrubbing: previewIndex != nil)
             }
-        ) {
-            FlowingWeatherMatrix(reading: reading, animate: animate, scrubbing: previewIndex != nil)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("天气时间拨盘")
@@ -312,11 +311,54 @@ struct WeatherDial: View {
         }
     }
 
+    private func beginDrag() {
+        guard previewIndex == nil, !forecast.hours.isEmpty else { return }
+        let now = Date.now
+        floatingIndex = snap?.target == index ? (snap?.position(at: now) ?? Double(index)) : Double(index)
+        snap = nil
+        dragging = true
+        previewIndex = floatingIndex
+        stroke = InstrumentDrag()
+        lastDetent = detent(of: floatingIndex)
+        if feedback { VernierHaptics.shared.resetThrottle() }
+    }
+
+    private func moveDrag(_ delta: Double) {
+        guard dragging, !forecast.hours.isEmpty else { return }
+        let last = forecast.hours.count - 1
+        floatingIndex = min(Double(last), max(0, floatingIndex + delta * 12 / .pi))
+        previewIndex = floatingIndex
+        stroke.record(position: floatingIndex, at: .now)
+        let micro = detent(of: floatingIndex)
+        let target = InstrumentDrag.detent(floatingIndex, from: index, last: last)
+        if target != index {
+            fireHourFeedback(target: target)
+            commit(target)
+        } else if feedback && micro != lastDetent {
+            VernierHaptics.shared.tick()
+        }
+        lastDetent = micro
+    }
+
+    private func endDrag(cancelled: Bool) {
+        guard dragging else { return }
+        defer { previewIndex = nil; dragging = false }
+        guard !cancelled, animate, previewIndex != nil, !forecast.hours.isEmpty else { return }
+        let now = Date.now
+        let target = stroke.target(position: floatingIndex, detent: index, last: forecast.hours.count - 1, at: now)
+        if abs(floatingIndex - Double(target)) > 0.002 {
+            snap = InstrumentSnap(start: now, from: floatingIndex, target: target, velocity: stroke.velocity(at: now))
+        }
+        if target != index { fireHourFeedback(target: target); commit(target) }
+    }
+
     /// Selection update only — feedback is dispatched by the detent path
-    /// (`onAngleDelta` / accessibility) so one crossing fires exactly once.
+    /// (drag / accessibility) so one crossing fires exactly once.
     private func commit(_ target: Int) {
-        guard let hour = forecast.hours.value(at: target), hour.id != selection, target != index else { return }
-        selection = hour.id
+        guard let hour = forecast.hours.value(at: target) else { return }
+        // The dial, time tape and keyboard share nil as the live-reading anchor.
+        let next: Date? = target == nowIndex ? nil : hour.time
+        if selection != next { selection = next }
     }
 }
 

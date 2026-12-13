@@ -1,5 +1,8 @@
 package com.vernierweather.app
 
+import com.vernierweather.app.data.repository.mergeRadarFrames
+import com.vernierweather.app.domain.model.RadarFrameSample
+import com.vernierweather.app.domain.RadarSummaryEngine
 import com.vernierweather.app.core.optics.AtmosphereDemand
 import com.vernierweather.app.core.optics.AtmosphereScheduler
 import com.vernierweather.app.core.optics.AtmosphericOpticsEngine
@@ -30,6 +33,7 @@ import com.vernierweather.app.ui.theme.VernierAndroidLayoutTier
 import com.vernierweather.app.ui.theme.VernierWindowLayout
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -41,6 +45,66 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class WeatherProviderAndLayoutTests {
+    @Test
+    fun unavailableRadarTilesAreNotAcceptedAsDryFrames() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val meta = chain.request().url.encodedPath.endsWith("weather-maps.json")
+            val json = """{"host":"https://example.invalid","radar":{"past":[{"time":9000,"path":"/past"}]}}"""
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (meta) 200 else 503).message("fixture")
+                .body((if (meta) json else "unavailable").toResponseBody()).build()
+        }.build()
+        val samples = kotlinx.coroutines.runBlocking {
+            com.vernierweather.app.data.remote.RainViewerApi(client)
+                .fetchPastRadarFrames(31.23, 121.47, java.time.ZoneId.of("Asia/Shanghai"))
+        }
+        assertTrue(samples.isEmpty())
+    }
+
+    @Test
+    fun missingOrTimeShiftedGridCellDoesNotBecomeDry() {
+        val json = (0..24).joinToString(",", "[", "]") { i ->
+            val first = if (i == 2) "null" else "0.0"
+            val secondTime = if (i == 3) 12700 else 12600
+            """{"hourly":{"time":[9000,$secondTime,16200],"precipitation":[$first,0.0,0.0]}}"""
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("fixture").body(json.toResponseBody()).build()
+        }.build()
+        val frames = kotlinx.coroutines.runBlocking {
+            com.vernierweather.app.data.remote.OpenMeteoApi(client).fetchForecastPrecipGrid(31.23, 121.47)
+        }
+        assertEquals(listOf(16200L), frames.map { it.first })
+        assertTrue(frames.single().second.all { it == 0f })
+    }
+
+    @Test
+    fun neitherRadarSourceAvailableIsNotADryOrRainyObservation() {
+        val missing = mergeRadarFrames(emptyList(), emptyList())
+        assertTrue(missing.frames.isEmpty())
+        assertTrue(!missing.hasLivePast && missing.isFallback && missing.nowIndex == 0)
+        val dry = RadarFrameSample(9000L, "10:00", false, FloatArray(900))
+        val measured = mergeRadarFrames(listOf(dry), emptyList())
+        assertEquals(listOf(dry), measured.frames)
+        assertTrue(measured.hasLivePast && !measured.isFallback)
+    }
+
+    @Test
+    fun forecastOnlyAndMixedFramesNeverInventLiveTrends() {
+        val dry = RadarFrameSample(9000L, "10:00", false, FloatArray(900))
+        val near = dry.copy(epochSeconds = 9600L, isForecast = true)
+        val wet = near.copy(epochSeconds = 12600L, labelTime = "11:00", intensities = FloatArray(900) { 0.8f })
+        val forecast = mergeRadarFrames(emptyList(), listOf(wet))
+        assertEquals(listOf(wet), forecast.frames)
+        assertTrue(!forecast.hasLivePast)
+        val mixed = mergeRadarFrames(listOf(dry), listOf(near, wet))
+        assertEquals(listOf(dry, wet), mixed.frames)
+        assertEquals(0, mixed.nowIndex)
+        val summary = RadarSummaryEngine.summarize(mixed.frames, 1)
+        assertTrue(summary.contains("预报") && !summary.contains("正移入"))
+    }
+
 
     private val json = Json { ignoreUnknownKeys = true }
 
