@@ -8,7 +8,7 @@
 
 <a href="https://github.com/zy839971925-zyy/Vernier/releases">最新稳定版 Release</a>
 ·
-<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.0.0">v7.0.0 发布说明</a>
+<a href="https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.1.0">v7.1.0 发布说明</a>
 ·
 <a href="CHANGELOG.md">更新记录</a>
 
@@ -57,13 +57,13 @@ Vernier 把天气做成一台可以拨动的仪表：转动拨盘或滑动时间
 
 ## 下载与安装
 
-**v7.0.0（当前稳定版）**
+**v7.1.0（当前稳定版）**
 
-- Android 正式签名 APK：[vernier-7.0.0-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.0.0/vernier-7.0.0-release.apk)（当前正式证书，与 v6.2.1、v6.2.0、v6.1.4 相同，可覆盖升级 v6.2.1 / v6.2.0 / v6.1.4；从 v6.0.7 老证书升级需先卸载旧版，卸载会清除本地缓存与设置）。
-- 校验文件：[SHA256SUMS](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.0.0/SHA256SUMS)
-- iOS IPA：[Vernier-7.0.0-unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.0.0/Vernier-7.0.0-unsigned.ipa)（unsigned，不能直接装真机；需用 Apple 证书重签后安装）
+- Android 正式签名 APK：[vernier-7.1.0-release.apk](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.1.0/vernier-7.1.0-release.apk)（当前正式证书，与 v7.0.0、v6.2.1、v6.2.0、v6.1.4 相同，可覆盖升级 v7.0.0 / v6.2.1 / v6.2.0 / v6.1.4；从 v6.0.7 老证书升级需先卸载旧版，卸载会清除本地缓存与设置）。
+- 校验文件：[SHA256SUMS](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.1.0/SHA256SUMS)
+- iOS IPA：[Vernier-7.1.0-unsigned.ipa](https://github.com/zy839971925-zyy/Vernier/releases/download/v7.1.0/Vernier-7.1.0-unsigned.ipa)（unsigned，不能直接装真机；需用 Apple 证书重签后安装）
 
-**上一版**：[v6.2.1](https://github.com/zy839971925-zyy/Vernier/releases/tag/v6.2.1)（Android 6.2.1 + iOS 1.4.1）。
+**上一版**：[v7.0.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.0.0)（Android 7.0.0-Vernier + iOS 7.0.0）。
 
 **历史签名包**：[v6.0.7 签名 APK](https://github.com/zy839971925-zyy/Vernier/releases/download/v6.0.7/Vernier-6.0.7-release.apk)（老证书，可直接安装；不是当前版本）。
 
@@ -186,6 +186,6 @@ xcodebuild -project Vernier.xcodeproj -scheme Vernier \
 
 <div align="center">
 
-仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v7.0.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.0.0)
+仓库 · [GitHub: zy839971925-zyy/Vernier](https://github.com/zy839971925-zyy/Vernier) &nbsp;|&nbsp; Release 列表 · [releases](https://github.com/zy839971925-zyy/Vernier/releases) &nbsp;|&nbsp; 当前稳定版 · [v7.1.0](https://github.com/zy839971925-zyy/Vernier/releases/tag/v7.1.0)
 
 </div>

@@ -1,11 +1,12 @@
 # 更新记录
 
-## 7.1.0 候选源码（Android 28 + iOS 11）
+## 7.1.0（Android 7.1.0-Vernier + iOS 7.1.0）— 2026-12-13
+
+> 已发布：CI 双绿（Android run 49076835715 / iOS run 49076837544 @ f69e81a）；签名 APK 已 apksigner 核验（v2/v3 通过，证书 `215bcb41…3E:83`，包 `com.vernierweather.app` / versionCode 28 / 7.1.0-Vernier / minSdk 26，hash `b6335a47…d654` 与 SHA256SUMS 一致）；IPA hash `4f8bdfdb…acdaa`（unsigned，7.1.0/build 11，MinimumOS 17.0，无 `_CodeSignature`）；远端资产 digest 已复核一致，Release 见 v7.1.0。完整构建、签名及发布已核验；真机（iPad 窗口模式、EDR 高光、Android HDR/AGSL 功耗、无障碍与真实和风凭据在线请求）仍待验收。
 
 - 天气动画：风向改用连续位移积分，分离近远层速度与雨雪混合；低电量、减弱动态、后台状态限制刷新。iOS 点阵插值处理循环接缝。
 - 交互：拨盘与时间带共享连续位置，松手时短程吸附，反抓可接管；收敛底栏切页动效。iPad 中等横窗分栏增加进入与退出阈值。
 - 显示与数据：调整 EDR 高光控制，增加 Debug SDR 对照；改进来源标注、雷达与降水缺测处理。修正签名 IPA 导出路径和签名标志检测。
-- 完整构建、真机、签名及发布仍待核验，详见 [交接说明](RELEASE_HANDOFF.md)。下方旧版状态为当时交付记录。
 
 ## 7.0.0（Android 7.0.0-Vernier + iOS 7.0.0）— 2026-12-10
 
